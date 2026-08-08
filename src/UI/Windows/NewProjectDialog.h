@@ -2,7 +2,7 @@
 #include <JuceHeader.h>
 #include "ChromeWindow.h"
 
-// New-Project dialog (UI_DESIGN.md §8.x): asks for the project name, location
+// New-Project dialog (UiDesign.md §8.x): asks for the project name, location
 // folder, sample rate and bit depth before creating the project directory
 // (Name/Name.mxp + Audio/ + Cache/). Cancel runs nothing; onConfirm runs on
 // the message thread when the user clicks Create (the caller owns this window

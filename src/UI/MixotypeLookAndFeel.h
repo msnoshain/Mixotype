@@ -1,11 +1,11 @@
 #pragma once
 #include <JuceHeader.h>
 
-// Mixotype dark theme — the JUCE mapping of docs/UI_DESIGN.md.
+// Mixotype dark theme — the JUCE mapping of docs/UiDesign.md.
 //
-// Design tokens are centralised here (UI_DESIGN.md §2 colours / §3 fonts / §4
+// Design tokens are centralised here (UiDesign.md §2 colours / §3 fonts / §4
 // spacing & grid / §6 layout sizes); all widget drawing is reimplemented
-// below per UI_DESIGN.md §5. Components must never hard-code styles — always
+// below per UiDesign.md §5. Components must never hard-code styles — always
 // reference the constants of this class.
 //
 // The theme colour is accentColour: change this one spot to restyle the whole
@@ -16,7 +16,7 @@ class MixotypeLookAndFeel : public juce::LookAndFeel_V4
 public:
     MixotypeLookAndFeel();
 
-    // ---- UI_DESIGN.md §2.1 base palette ----
+    // ---- UiDesign.md §2.1 base palette ----
     static const juce::Colour backgroundColour; // --bg-base      #121218 window background
     static const juce::Colour panelColour;      // --bg-panel     #1A1A24 panel background (track list / mixer / plugin browser)
     static const juce::Colour surfaceColour;    // --bg-surface   #22222E widget base (button at rest / text editor / ComboBox)
@@ -24,28 +24,28 @@ public:
     static const juce::Colour hoverColour;      // --bg-hover     #303040 hover-state background
     static const juce::Colour activeColour;     // --bg-active    #38384A pressed/selected background
 
-    // ---- UI_DESIGN.md §2.2 theme colour (editable; change only here to retheme) ----
+    // ---- UiDesign.md §2.2 theme colour (editable; change only here to retheme) ----
     static const juce::Colour accentColour;     // --accent #6C5CE7 primary accent
 
-    // ---- UI_DESIGN.md §2.3 functional state colours (semantic: red = mute, yellow = solo, orange = bypass) ----
+    // ---- UiDesign.md §2.3 functional state colours (semantic: red = mute, yellow = solo, orange = bypass) ----
     static const juce::Colour stateSuccess;     // --state-success #00C853
     static const juce::Colour stateWarning;     // --state-warning #FFB300
     static const juce::Colour stateError;       // --state-error   #FF5252
     static const juce::Colour stateSolo;        // --state-solo    #FFD740
     static const juce::Colour stateBypass;      // --state-bypass  #FF8A65
 
-    // ---- UI_DESIGN.md §2.4 text hierarchy ----
+    // ---- UiDesign.md §2.4 text hierarchy ----
     static const juce::Colour textColour;       // --text-primary   #E8E8F0 primary text
     static const juce::Colour textSecondary;    // --text-secondary #9898AC secondary text
     static const juce::Colour textTertiary;     // --text-tertiary  #606078 disabled state / placeholder
 
-    // ---- UI_DESIGN.md §2.5 borders & dividers ----
+    // ---- UiDesign.md §2.5 borders & dividers ----
     static const juce::Colour borderSubtle;     // --border-subtle #2A2A3A inner panel dividers
     static const juce::Colour borderColour;     // --border-default #363648 widget borders
     static const juce::Colour dividerColour;    // --divider       #282838 section divider (1px)
 
     // Transport bar background: panel colour slightly brightened (to set it apart from the
-    // main area; see UI_DESIGN.md §10 #17)
+    // main area; see UiDesign.md §10 #17)
     static const juce::Colour transportBarColour;
 
     // Accent-derived colours (computed; track accentColour)
@@ -53,20 +53,20 @@ public:
     static juce::Colour accentMuted(float alpha = 0.25f) { return accentColour.withAlpha(alpha); } // --accent-muted
     static juce::Colour textOnAccent() { return juce::Colours::white; }       // --text-on-accent
 
-    // Backwards-compatible alias: fader/slider track background = --bg-surface (UI_DESIGN.md §5.4)
+    // Backwards-compatible alias: fader/slider track background = --bg-surface (UiDesign.md §5.4)
     static const juce::Colour faderTrackColour;
 
-    // ---- UI_DESIGN.md §3 font system ----
+    // ---- UiDesign.md §3 font system ----
     // Global font sizes: six steps, +2px over the original design (13/14/15/16/18/20px;
-    // see UI_DESIGN.md §10 #14)
+    // see UiDesign.md §10 #14)
     static constexpr float fontXs = 13.0f;   // --text-xs  smallest auxiliary text (level scale)
     static constexpr float fontSm = 14.0f;   // --text-sm  labels inside controls
     static constexpr float fontBase = 15.0f; // --text-base primary text
     static constexpr float fontMd = 16.0f;   // --text-md  secondary titles / track names
     static constexpr float fontLg = 18.0f;   // --text-lg  important values (position/BPM)
     static constexpr float fontXl = 20.0f;   // --text-xl  panel titles
-    static constexpr float fontTitle = 40.0f; // --text-title welcome-page headline (UI_DESIGN.md §8.7; 28px was too small per user feedback)
-    // Backwards-compatible aliases (semantics per UI_DESIGN.md §3.2: in-control labels / panel titles / numeric displays)
+    static constexpr float fontTitle = 40.0f; // --text-title welcome-page headline (UiDesign.md §8.7; 28px was too small per user feedback)
+    // Backwards-compatible aliases (semantics per UiDesign.md §3.2: in-control labels / panel titles / numeric displays)
     static constexpr float smallFontSize = fontXs;
     static constexpr float labelFontSize = fontSm;
     static constexpr float headerFontSize = fontLg;
@@ -102,7 +102,7 @@ public:
     // Message-thread only (UI drawing), so the cache needs no locking.
     static const juce::Image& getAppIcon(int size);
 
-    // ---- UI_DESIGN.md §4 spacing & grid (base unit 4px) ----
+    // ---- UiDesign.md §4 spacing & grid (base unit 4px) ----
     static constexpr int space1 = 4;   // --space-1 minimum inset within a control
     static constexpr int space2 = 8;   // --space-2 spacing within a control group
     static constexpr int space3 = 12;  // --space-3 spacing between related control groups
@@ -123,7 +123,7 @@ public:
     static constexpr float sliderTrackWidth = 4.0f; // track width
     static constexpr float sliderThumbSize = 12.0f; // thumb 12×12
 
-    // Mixer volume fader (UI_DESIGN.md §6.6, deviation log #26): the track is
+    // Mixer volume fader (UiDesign.md §6.6, deviation log #26): the track is
     // a thin bright white line (no accent fill while dragging) and the thumb
     // is wide/low with real-fader proportions.
     static constexpr float faderLineWidth = 2.0f;
@@ -135,9 +135,9 @@ public:
     static constexpr int mixerMeterWidth = 12;
     static constexpr int mixerMeterLeftGap = 6;
 
-    // ---- UI_DESIGN.md §6 resize & layout rules ----
+    // ---- UiDesign.md §6 resize & layout rules ----
     static constexpr int menuBarHeight = 28;        // --menu-bar-h fixed 28px
-    static constexpr int toolBarHeight = 36;        // --tool-bar-h fixed 36px top toolbar (controls 24px tall with 6px top/bottom padding, see UI_DESIGN.md §6.8)
+    static constexpr int toolBarHeight = 36;        // --tool-bar-h fixed 36px top toolbar (controls 24px tall with 6px top/bottom padding, see UiDesign.md §6.8)
     static constexpr int transportBarHeight = 52;   // --transport-bar-h fixed 52px transport bar (square play button 32px with 10px top/bottom padding)
     static constexpr int trackPanelWidth = 220;     // --track-panel-w fixed 220px (widened to fit row content after the font size increase, §10 change log #14)
     static constexpr int pluginBrowserWidth = 300;  // --plugin-browser-w default 300px (draggable 180-500)

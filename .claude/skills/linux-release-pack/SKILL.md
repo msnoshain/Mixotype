@@ -122,7 +122,7 @@ x86-64 Linux 发行版 + 图形环境（X11/Wayland）。安装运行依赖
 - 音频：使用系统默认音频设备（ALSA/PulseAudio/Jack），可在菜单
   "Audio Settings" 中调整设备与缓冲。
 - AI 控制接口：程序启动后监听本机 TCP 127.0.0.1:9832（JSON-RPC 2.0），
-  AI 程序可连接控制，接口手册见项目 docs/CONTROL_API.md。
+  AI 程序可连接控制，接口手册见项目 docs/ControlApi.md。
 - 插件：首次启动自动扫描系统 VST3 插件目录（~/.vst3、/usr/lib/vst3、
   /usr/local/lib/vst3 等）；未安装任何插件时显示 0 个属正常。
 - 退出：关闭主窗口即可；JSON-RPC 客户端断开连接不会影响程序运行。

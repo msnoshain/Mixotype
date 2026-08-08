@@ -50,7 +50,7 @@ public:
     void setMixerHeight(int newHeight);
     int getMixerHeight() const;
 
-    // UI_DESIGN.md §6.2: the mixer is vertically draggable, 300-800px;
+    // UiDesign.md §6.2: the mixer is vertically draggable, 300-800px;
     // 360px default (prototype).
     int mixerHeight = 360;
     static constexpr int minMixerHeight = 300;
@@ -79,7 +79,7 @@ private:
     static constexpr int scrollBarThickness = 8;
     static constexpr int splitterThickness = 4;
 
-    // Vertical height budget of a strip's two lists + fader (UI_DESIGN.md
+    // Vertical height budget of a strip's two lists + fader (UiDesign.md
     // §6.6): the fader keeps its minimum at any panel height, the send/post
     // list defaults to at most 2 rows, the insert list takes the rest;
     // user-dragged splitter values override the automatic distribution.
@@ -260,14 +260,14 @@ private:
         juce::Rectangle<int> insertLabelArea;
         juce::Rectangle<int> sendsLabelArea;
         // Level-meter column carved out of the fader area's left edge in
-        // resized(); painted in drawMeter (UI_DESIGN.md §6.6).
+        // resized(); painted in drawMeter (UiDesign.md §6.6).
         juce::Rectangle<int> meterArea;
     };
 
     // The master bus strip. TrackStrip-shaped (pre-fader inserts, M/S, pan,
     // fader-meter), plus a POST-FADER section in the same position as the
     // track strips' send section (below the inserts, above M/S, with the same
-    // draggable splitter bars) - UI_DESIGN.md §6.6. Backed by the master
+    // draggable splitter bars) - UiDesign.md §6.6. Backed by the master
     // Track (Engine::masterTrackId). No routing combo and no sends: the
     // master is the terminal output of the mix.
     class MasterStrip : public juce::Component

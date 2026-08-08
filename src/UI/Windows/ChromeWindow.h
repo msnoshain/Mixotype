@@ -1,7 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 
-// Custom-styled window (see UI_DESIGN.md §5.13 / §10 difference record #18):
+// Custom-styled window (see UiDesign.md §5.13 / §10 difference record #18):
 // a DocumentWindow without a native title bar - a slim title bar (26px) with the
 // "Mixotype" brand wordmark in bold accent colour on the left and the close button
 // on the far right; dragging the title bar moves the window.

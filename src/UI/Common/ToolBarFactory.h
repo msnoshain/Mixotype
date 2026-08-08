@@ -9,7 +9,7 @@
 // and one branch in createItem.
 // Module drag-reordering / per-module show-hide / layout persistence come from the standard
 // JUCE toolbar (edit mode / showCustomisationDialog + ToolbarItemPalette / toString).
-// See UI_DESIGN.md §6.8.
+// See UiDesign.md §6.8.
 class ToolBarFactory : public juce::ToolbarItemFactory
 {
 public:

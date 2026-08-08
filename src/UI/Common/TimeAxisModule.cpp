@@ -3,7 +3,7 @@
 
 namespace
 {
-    // Module width = sum of control widths + group spacings (UI_DESIGN.md §6.8 sizes; JUCE
+    // Module width = sum of control widths + group spacings (UiDesign.md §6.8 sizes; JUCE
     // Toolbar lays items out adjacent without gaps, so the total width is what
     // getToolbarItemSizes returns)
     constexpr int labelSigW = 70;    // "Time Sig" (scales with the enlarged font sizes)

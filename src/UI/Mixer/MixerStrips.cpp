@@ -13,12 +13,12 @@ namespace
 {
     // Shared peak-meter drawing for the track strips and the master strip.
     // meterRect is the full desired bar area (the strips pass the fader
-    // column, which the fader slider overlays - UI_DESIGN.md §6.6 fader-meter
+    // column, which the fader slider overlays - UiDesign.md §6.6 fader-meter
     // fusion). The bar grows on a dB scale (peakToMeterLevel, GainConversions):
     // 0 dBFS at the top, -60 dBFS at the bottom, with four segments getting
     // progressively finer towards the top (6 dB spans the top 20%). Band
     // thresholds are dBFS reference points: green < -12 dBFS, yellow
-    // -12..-6 dBFS, red ≥ -6 dBFS (UI_DESIGN.md §8.2).
+    // -12..-6 dBFS, red ≥ -6 dBFS (UiDesign.md §8.2).
     void drawPeakMeter(juce::Graphics& g, float level, juce::Rectangle<int> meterRect)
     {
         meterRect = meterRect.reduced(1, 4);
@@ -110,7 +110,7 @@ namespace
         }
     };
 
-    // The mixer volume fader (UI_DESIGN.md §6.6, deviation log #26): the
+    // The mixer volume fader (UiDesign.md §6.6, deviation log #26): the
     // level meter sits in a column LEFT of the fader, so this LAF draws no
     // background at all - just a thin bright white track line and a solid
     // wide/low thumb with real-fader proportions. No accent fill: the thumb
@@ -240,7 +240,7 @@ MixerPanel::TrackStrip::TrackStrip(int trackId_, MixerPanel& panelOwner)
 {
     nameLabel.setText("Track", juce::dontSendNotification);
     nameLabel.setJustificationType(juce::Justification::centred);
-    nameLabel.setFont(MixotypeLookAndFeel::uiFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .strip-name 14px Bold (name area 20px, UI_DESIGN.md §6.6)
+    nameLabel.setFont(MixotypeLookAndFeel::uiFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .strip-name 14px Bold (name area 20px, UiDesign.md §6.6)
     nameLabel.setColour(juce::Label::textColourId, juce::Colours::white);
     // The label swallows mouse events, so forward its double-clicks to this
     // strip (which starts the rename; single clicks are not used here).
@@ -394,7 +394,7 @@ void MixerPanel::TrackStrip::paint(juce::Graphics& g)
     // Name area (top 20px, matching nameLabel's bounds in resized): painted
     // with the track's own colour, like the colour bar in the track list
     // (prototype .strip-name: track-colour background). 20px fits a 14px Bold
-    // track name (scales with the font scale; UI_DESIGN.md §6.6).
+    // track name (scales with the font scale; UiDesign.md §6.6).
     g.setColour(isMuted ? colors.muted : colors.base);
     g.fillRect(juce::Rectangle<int>(0, 0, getWidth(), 20));
 
@@ -416,19 +416,19 @@ void MixerPanel::TrackStrip::updateMeter()
 
 void MixerPanel::TrackStrip::drawMeter(juce::Graphics& g)
 {
-    // Level meter LEFT of the fader (UI_DESIGN.md §6.6): a fixed-width column
+    // Level meter LEFT of the fader (UiDesign.md §6.6): a fixed-width column
     // with the same height as the fader area, carved out of it in resized().
     drawPeakMeter(g, meterLevel, meterArea);
 }
 
 void MixerPanel::TrackStrip::resized()
 {
-    // Fixed-width strip (UI_DESIGN.md §6.6), top to bottom:
+    // Fixed-width strip (UiDesign.md §6.6), top to bottom:
     // name area 20px → routing combo 24px → INSERT section (24px label row
     // + slot list) → splitter → SENDS section → splitter → M/S 28px → pan
     // 22px → fader (remaining height; the level meter is fused into the
     // fader area). The name area / label rows scale up with the font scale
-    // (UI_DESIGN.md §6.6, deviation log #14).
+    // (UiDesign.md §6.6, deviation log #14).
     auto area = getLocalBounds();
 
     nameLabel.setBounds(area.removeFromTop(20));
@@ -478,7 +478,7 @@ void MixerPanel::TrackStrip::resized()
     panSlider.setBounds(area.removeFromTop(panHeight).reduced(4, 2));
 
     // Fader area: a fixed-width level-meter column on the left (painted in
-    // drawMeter), the fader on the right (UI_DESIGN.md §6.6). The gap before
+    // drawMeter), the fader on the right (UiDesign.md §6.6). The gap before
     // the meter keeps breathing room off the strip's left edge.
     auto faderArea = area.reduced(4, 2);
     faderArea.removeFromLeft(MixotypeLookAndFeel::mixerMeterLeftGap);
@@ -655,7 +655,7 @@ MixerPanel::MasterStrip::MasterStrip(MixerPanel& panelOwner)
 void MixerPanel::MasterStrip::paint(juce::Graphics& g)
 {
     // Unified with the track strips: same panel background; only the name bar
-    // is accent-coloured to mark the master's identity (UI_DESIGN.md §6.6).
+    // is accent-coloured to mark the master's identity (UiDesign.md §6.6).
     g.fillAll(MixotypeLookAndFeel::panelColour);
     g.setColour(MixotypeLookAndFeel::accentColour);
     g.fillRect(juce::Rectangle<int>(0, 0, getWidth(), 20));
@@ -684,7 +684,7 @@ void MixerPanel::MasterStrip::drawMeter(juce::Graphics& g)
 
 void MixerPanel::MasterStrip::resized()
 {
-    // Master strip (UI_DESIGN.md §6.6), top to bottom: accent name bar 20px →
+    // Master strip (UiDesign.md §6.6), top to bottom: accent name bar 20px →
     // INSERT section (24px label row + pre-fader slot list) → splitter →
     // POST-FADER section (24px label row + post-fader slot list) → splitter →
     // M/S 28px → pan 22px → fader (remaining, min 130px) with the level meter

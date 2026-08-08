@@ -10,7 +10,7 @@ class Params;
 // (missing resources, illegal operations, external failures) so clients can
 // handle them programmatically. The standard codes keep their spec semantics:
 // -32602 is *only* a parameter-contract violation, -32603 *only* an internal
-// failure. See docs/CONTROL_API.md §5.
+// failure. See docs/ControlApi.md §5.
 namespace RpcErrorCode
 {
     // Standard JSON-RPC codes

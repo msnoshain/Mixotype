@@ -159,7 +159,7 @@ private:
         {
             setUsingNativeTitleBar(true);
             setContentNonOwned(&mainContent, true);
-            // UI_DESIGN.md §6.1: min 960×600, default 1280×800, freely resizable
+            // UiDesign.md §6.1: min 960×600, default 1280×800, freely resizable
             setResizeLimits(960, 600, 4000, 3000);
             centreWithSize(1280, 800);
             setVisible(true);

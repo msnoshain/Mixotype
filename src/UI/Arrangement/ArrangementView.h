@@ -88,7 +88,7 @@ public:
     int importFileAt(const juce::File& file, int trackId, juce::int64 time);
 
 private:
-    // Size constants all come from LookAndFeel (UI_DESIGN.md §6.5):
+    // Size constants all come from LookAndFeel (UiDesign.md §6.5):
     // ruler 30px, scrollbar 14px, bottom zoom strip 28px, right height strip 28px
     static constexpr int rulerHeight = MixotypeLookAndFeel::rulerHeight;
     static constexpr int scrollbarThickness = MixotypeLookAndFeel::scrollbarThickness;

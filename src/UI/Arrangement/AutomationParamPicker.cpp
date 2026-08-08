@@ -14,7 +14,7 @@ AutomationParamPicker::ParamItem::ParamItem(juce::String id, juce::String name,
 
 int AutomationParamPicker::ParamItem::getItemHeight() const
 {
-    return 24; // row height: 15px parameter-name text, scales with the font size (UI_DESIGN.md §8.5)
+    return 24; // row height: 15px parameter-name text, scales with the font size (UiDesign.md §8.5)
 }
 
 void AutomationParamPicker::ParamItem::paintItem(juce::Graphics& g, int width, int height)

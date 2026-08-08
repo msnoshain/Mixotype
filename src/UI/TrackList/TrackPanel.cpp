@@ -464,14 +464,14 @@ void TrackPanel::TrackRow::paint(juce::Graphics& g)
 
 void TrackPanel::TrackRow::resized()
 {
-    // Three-row header (UI_DESIGN.md §6.4): a 24px name row (colour-bar hit
+    // Three-row header (UiDesign.md §6.4): a 24px name row (colour-bar hit
     // zone | track name), a 24px M/S row (32×24 toggles, the mixer's §5.2
     // size) and a 24px combo row (automation combo + compact "+" add button),
     // with 8px gaps between the rows; all three rows are left-aligned at the
     // same 4px inset. Row height = lane height (40-320px); below 92px it
     // falls back to a centred compact layout (name + add button + combo, no
     // M/S) so the rows never overlap. Row-internal heights follow the font
-    // scale (UI_DESIGN.md §6.4, deviation log #14).
+    // scale (UiDesign.md §6.4, deviation log #14).
     auto area = getLocalBounds();
     area.removeFromLeft(colourBarHitZone);
 
@@ -487,7 +487,7 @@ void TrackPanel::TrackRow::resized()
         // colour-bar hit zone).
         nameLabel.setBounds(nameRow.reduced(MixotypeLookAndFeel::space1, 0));
 
-        // M/S row: 32×24 toggles (UI_DESIGN.md §5.2, same size as the mixer
+        // M/S row: 32×24 toggles (UiDesign.md §5.2, same size as the mixer
         // strips' buttons), left-aligned with an 8px gap between them.
         auto msArea = msRow.reduced(MixotypeLookAndFeel::space1, 0);
         muteBtn.setBounds(msArea.removeFromLeft(msBtnWidth));

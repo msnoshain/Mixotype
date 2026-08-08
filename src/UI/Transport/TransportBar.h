@@ -36,7 +36,7 @@ public:
     // self-drawn control - one compact framed box (surface background + border)
     // with a bare text editor inside and a narrow arrow column (14px) on the right
     // holding two small chevrons; fixes the 58px text box that truncated the 18px
-    // monospace digits with an ellipsis (see UI_DESIGN.md §10 difference record #17)
+    // monospace digits with an ellipsis (see UiDesign.md §10 difference record #17)
     class BpmSpinBox : public juce::Component
     {
     public:

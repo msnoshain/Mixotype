@@ -3,7 +3,7 @@
 
 namespace
 {
-    // Welcome-page content sizes (UI_DESIGN.md §8.7, 4px grid).
+    // Welcome-page content sizes (UiDesign.md §8.7, 4px grid).
     // Logo = headline font size × 2.625 (user feedback: 70px logo was too small
     // → 105px; 28px headline was too small → fontTitle is now 40px).
     constexpr int logoSize = 105;     // product icon (2.625 × fontTitle)

@@ -4,7 +4,7 @@
 >
 > 标记约定（贯穿全文）：**✅ 已实现**（可直接调用）；**➕ 设计定案、待实现**（调用返回 `-32601` Method not found）；**△ 未来预留**（仅设计意图）。
 >
-> 实现位置：`src/ControlAPI/JsonRpcServer.cpp`（传输层）、`src/ControlAPI/CommandDispatcher.cpp`（注册表分发）、`src/ControlAPI/methods/`（各域方法实现）。底层机制见 [ARCHITECTURE.md](ARCHITECTURE.md)；工程文件格式见 [PROJECT_FILE_FORMAT.md](PROJECT_FILE_FORMAT.md)。
+> 实现位置：`src/ControlAPI/JsonRpcServer.cpp`（传输层）、`src/ControlAPI/CommandDispatcher.cpp`（注册表分发）、`src/ControlAPI/methods/`（各域方法实现）。底层机制见 [Architecture.md](Architecture.md)；工程文件格式见 [ProjectFileFormat.md](ProjectFileFormat.md)。
 
 ---
 
@@ -249,7 +249,7 @@ v1 曾用 `-32602` 表示"资源不存在"、`-32603` 表示"加载失败"，语
 
 ### 6.1 `project.*` — 工程生命周期
 
-新建、保存、加载、离线导出。保存不要求传输停止；加载/导出要求停止。工程文件为 XML 格式，见 [PROJECT_FILE_FORMAT.md](PROJECT_FILE_FORMAT.md)。
+新建、保存、加载、离线导出。保存不要求传输停止；加载/导出要求停止。工程文件为 XML 格式，见 [ProjectFileFormat.md](ProjectFileFormat.md)。
 
 | 方法 | 参数 | 返回 | 状态 |
 |------|------|------|------|
@@ -360,9 +360,9 @@ v1 曾用 `-32602` 表示"资源不存在"、`-32603` 表示"加载失败"，语
 
 ### 6.5 `clip.*` — 片段
 
-**域定位**：片段是时间轴上**独立于轨道的对象**；当前实现模型中片段由宿主轨道持有（不可变快照 + 原子交换，见 ARCHITECTURE.md §4.3），因此所有方法以 `trackId + clipIndex` 定位——与 `automation.*` 的 `trackId + paramId` 同构。未来片段提升为独立对象（跨轨引用/共享片段）时方法签名不变。
+**域定位**：片段是时间轴上**独立于轨道的对象**；当前实现模型中片段由宿主轨道持有（不可变快照 + 原子交换，见 Architecture.md §4.3），因此所有方法以 `trackId + clipIndex` 定位——与 `automation.*` 的 `trackId + paramId` 同构。未来片段提升为独立对象（跨轨引用/共享片段）时方法签名不变。
 
-音频数据在导入时读入内存（控制线程）：源文件先按需**拷贝原始音频**到工程 `Audio/` 目录（若工程已保存为工程目录模式且文件不在目录内），再 **SRC 到工程采样率**（源采样率与工程不一致时；重采样缓存见 ARCHITECTURE.md §4.x，缓存命中时免转换），片段时间轴坐标以工程采样率为准。片段可放在时间轴任意位置，`start + length` 允许超过源文件长度（超出部分播放为静音）。**编组轨道不能持有片段**（`clip.import` 返回 `-32009`）。
+音频数据在导入时读入内存（控制线程）：源文件先按需**拷贝原始音频**到工程 `Audio/` 目录（若工程已保存为工程目录模式且文件不在目录内），再 **SRC 到工程采样率**（源采样率与工程不一致时；重采样缓存见 Architecture.md §4.x，缓存命中时免转换），片段时间轴坐标以工程采样率为准。片段可放在时间轴任意位置，`start + length` 允许超过源文件长度（超出部分播放为静音）。**编组轨道不能持有片段**（`clip.import` 返回 `-32009`）。
 
 | 方法 | 参数 | 返回 | 状态 |
 |------|------|------|------|

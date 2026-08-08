@@ -6,14 +6,14 @@
 
 // Timeline settings module (one of the modules loadable into the toolbar, registered with
 // juce::Toolbar via ToolBarFactory): three control groups — Time Sig
-// (numerator/denominator) + Snap + Follow; layout spec see UI_DESIGN.md §6.8.
+// (numerator/denominator) + Snap + Follow; layout spec see UiDesign.md §6.8.
 //
 // The module is a ToolbarItemComponent subclass with `isBeingUsedAsAButton = false` — as a
 // whole it is not a button and does not respond to clicks; its inner controls interact on
 // their own. Drag-reordering / per-module show-hide come from the standard JUCE toolbar
 // mechanism (edit mode / ToolbarItemPalette customisation dialog).
 // A 30Hz Timer polls the engine and arrangement-view state — the controls are projections
-// of engine state (AGENTS.md §2.4).
+// of engine state (Agents.md §2.4).
 class TimeAxisModule : public juce::ToolbarItemComponent,
                        public juce::Timer
 {

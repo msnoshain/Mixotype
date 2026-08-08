@@ -101,12 +101,12 @@ private:
 
         // Width of the "+" add-automation button in the bottom strip: a 15px
         // "+" glyph + padding fits in 24px (the former "Add Automation"
-        // button, 140px, was replaced by the compact "+" per UI_DESIGN.md
+        // button, 140px, was replaced by the compact "+" per UiDesign.md
         // §6.4).
         static constexpr int addBtnWidth = 24;
 
         // M/S toggle width (height fills the 24px row): matches the mixer
-        // strip buttons (UI_DESIGN.md §5.2, 32×24).
+        // strip buttons (UiDesign.md §5.2, 32×24).
         static constexpr int msBtnWidth = 32;
 
         // Last combo item set (enabled params) and last selection synced to
@@ -119,7 +119,7 @@ private:
         void startRename();
 
         // Row layout / hit-test geometry (must stay in step): the visible
-        // colour bar is 8px wide (UI_DESIGN.md §6.4; doubled from 4px per
+        // colour bar is 8px wide (UiDesign.md §6.4; doubled from 4px per
         // user request), but the clickable "colour zone" (and the space
         // resized() reserves for it) is 20px.
         static constexpr int colourBarWidth = 8;

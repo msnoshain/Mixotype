@@ -15,7 +15,7 @@
 // methods/, see Methods.h). dispatch() is a plain lookup: parse the request,
 // find the method, validate its parameter contract (validateParams), execute,
 // and convert any RpcError into the JSON-RPC error envelope. Adding a method
-// never touches this class - see docs/CONTROL_API.md §9.
+// never touches this class - see docs/ControlApi.md §9.
 class CommandDispatcher
 {
 public:

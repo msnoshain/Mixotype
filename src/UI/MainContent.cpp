@@ -241,7 +241,7 @@ void MainContent::resized()
         return;
     }
 
-    // Main layout (UI_DESIGN.md §6.2):
+    // Main layout (UiDesign.md §6.2):
     //   Menu Bar fixed 28px → Tool Bar fixed 36px → Track Panel 220px default
     //   (draggable 160-400) | Arrangement stretches | Plugin Browser 300px
     //   default (draggable 180-500) → Mixer height draggable (300-800) →

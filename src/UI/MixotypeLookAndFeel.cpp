@@ -3,7 +3,7 @@
 
 #include <map>
 
-// ---- colour tokens (UI_DESIGN.md §2) ----
+// ---- colour tokens (UiDesign.md §2) ----
 const juce::Colour MixotypeLookAndFeel::backgroundColour(0xFF121218); // --bg-base
 const juce::Colour MixotypeLookAndFeel::panelColour(0xFF1A1A24);      // --bg-panel
 const juce::Colour MixotypeLookAndFeel::surfaceColour(0xFF22222E);    // --bg-surface
@@ -155,7 +155,7 @@ MixotypeLookAndFeel::MixotypeLookAndFeel()
     // end truncation (standard DAW behaviour).
     juce::Font::setDefaultMinimumHorizontalScaleFactor(1.0f);
 
-    // Global ColourId mapping (UI_DESIGN.md §2.6 state mapping + §9.1 colour management)
+    // Global ColourId mapping (UiDesign.md §2.6 state mapping + §9.1 colour management)
     setColour(juce::DocumentWindow::backgroundColourId, backgroundColour);
     setColour(juce::ResizableWindow::backgroundColourId, backgroundColour);
 
@@ -172,7 +172,7 @@ MixotypeLookAndFeel::MixotypeLookAndFeel()
     setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
     setColour(juce::Label::textColourId, textColour);
 
-    // Text editor (rename overlay, UI_DESIGN.md §5.8): elevated background + normal border + accent border
+    // Text editor (rename overlay, UiDesign.md §5.8): elevated background + normal border + accent border
     // when focused
     setColour(juce::TextEditor::backgroundColourId, surfaceColour);
     setColour(juce::TextEditor::textColourId, textColour);
@@ -213,7 +213,7 @@ MixotypeLookAndFeel::MixotypeLookAndFeel()
 }
 
 //==============================================================================
-// widget drawing (UI_DESIGN.md §5)
+// widget drawing (UiDesign.md §5)
 
 void MixotypeLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& button,
                                                const juce::Colour&, bool highlighted, bool down)

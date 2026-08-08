@@ -3,7 +3,7 @@
 #include <cmath>
 
 // dB (logarithmic) scale conversions for the level meter, volume fader and
-// volume automation curve (UI_DESIGN.md §8.1/§8.2). The internal data model
+// volume automation curve (UiDesign.md §8.1/§8.2). The internal data model
 // stays linear (Track::volume 0..2 multiplier, outputPeak linear magnitude);
 // only the UI mapping layers apply dB scaling.
 //

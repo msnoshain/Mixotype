@@ -1,7 +1,7 @@
 # Mixotype DAW — 架构与关键技术文档
 
 > **面向接手开发的 agent**：本文档描述**实际实现**，是代码的权威说明。
-> 配套文档：产品介绍见 [PRODUCT_INTRODUCTION.md](PRODUCT_INTRODUCTION.md)；RPC 控制接口（设计与使用手册，含方法注册表架构）见 [CONTROL_API.md](CONTROL_API.md)；工程文件格式见 [PROJECT_FILE_FORMAT.md](PROJECT_FILE_FORMAT.md)。
+> 配套文档：产品介绍见 [ProductIntroduction.md](ProductIntroduction.md)；RPC 控制接口（设计与使用手册，含方法注册表架构）见 [ControlApi.md](ControlApi.md)；工程文件格式见 [ProjectFileFormat.md](ProjectFileFormat.md)。
 
 ---
 
@@ -29,7 +29,7 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 - **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 77 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/静音经 `Track::setSendVolume/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
 - **音频监听**：lock-free 环形缓冲，AI 进程可实时读取主输出
 - **工程管理**：**工程目录模式**（`Name/Name.mxp` + `Audio/` 原始素材副本 + `Cache/` SRC 缓存）保存/加载（含 loop/拍号/片段淡化）、**基于快照的 Undo/Redo**、未保存提示、音频导入（**自动 SRC 到播放采样率**）/导出（范围/位深/采样率可选）、**新建工程对话框**（采样率/位深/拷贝策略）与**自动设备采样率切换**
-- **UI**（结构概览；视觉/控件规格以 [UI_DESIGN.md](UI_DESIGN.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（`accentHover`/`accentMuted` 等辅助色计算派生）；控件绘制含常态/悬停/按下/选中状态，M/S/Bypass 按钮功能色分派；渲染层禁止文本水平压缩。**全 UI 使用字体 MiSans**（免费商用，见 `src/ThirdParty/Fonts/MiSans-LICENSE.txt`）——运行目录资源文件、不嵌入 exe，`getUiTypeface` 从 exe 目录惰性读取并缓存，缺失回退系统字体并记日志；数字等宽，数值列对齐不受影响。**产品图标**（`src/Assets/logo.png`，1024×1024 深底方图）双通道分发：exe 平台图标由 CMake `ICON_BIG` 在配置期生成（Windows `icon.ico` 嵌入 exe——任务栏/原生标题栏/资源管理器自动显示；macOS `.icns`/iOS xcassets），UI 绘制用副本与字体同模式拷贝到运行目录、经 `getAppIcon` 惰性读取（缺失跳过绘制并记日志）；**绘制走预缩放缓存变体 `getAppIcon(size)`**——渐进式减半缩放（每步面积平均）后 bicubic 收尾、按尺寸缓存，绘制为 1:1 blit（渲染器单次大幅缩小 1024px 原图会锯齿明显，见 UI_DESIGN.md 差异记录 #34）。**独立窗体**（插件浮动窗口、音频设置弹窗）为**自定义风格窗体 `ChromeWindow`**（非原生标题栏 DocumentWindow）：26px 细标题栏——最左侧产品图标（18px 方，`DocumentWindow::setIcon` + LAF 绘制）、其后主题色加粗 "Mixotype" 品牌字 + 窗口名、最右侧方形关闭按钮，拖动标题栏移动窗口、四周 1px 边框；纯 JUCE 实现（`ComponentDragger` 拖动 + LAF 绘制 `drawDocumentWindowTitleBar`/`createDocumentWindowButton`），无平台代码（规格 UI_DESIGN.md §5.13）。主界面分区（§6.2）：菜单栏 28px / **工具栏 36px（JUCE `juce::Toolbar` 标准体系——`ToolBarFactory` 注册模块，时间轴设置独立为 `TimeAxisModule` 模块，右键工具栏打开定制对话框：模块拖拽重排/单独显示隐藏/恢复默认）** / 轨道列表 220px 固定 / 编排视图拉伸 / 插件浏览器 300px 默认可拖 180–500 / 混音台 360px 默认可拖 300–800 / 走带栏 52px（单行居中：纯图形方形播放按钮 + BPM 合并控件 + 位置显示，底色 `transportBarColour` 微亮 + 上下边框区分）；窗口最小 960×600、默认 1280×800。核心交互：**启动开屏页**（`StartupSequence` 状态机：音频设备→引擎→插件扫描，完成或超时后才建主窗口）、轨道列表（行与 lane 对齐、自动化曲线下拉框、右键菜单）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入）、混音台（固定 110px 轨道条、insert/send 分割条、效果器右键菜单、双击改名）、插件浏览器（三模式 + 搜索）、全局快捷键、插件浮动窗口尺寸跟随插件 UI
+- **UI**（结构概览；视觉/控件规格以 [UiDesign.md](UiDesign.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（`accentHover`/`accentMuted` 等辅助色计算派生）；控件绘制含常态/悬停/按下/选中状态，M/S/Bypass 按钮功能色分派；渲染层禁止文本水平压缩。**全 UI 使用字体 MiSans**（免费商用，见 `src/ThirdParty/Fonts/MiSans-LICENSE.txt`）——运行目录资源文件、不嵌入 exe，`getUiTypeface` 从 exe 目录惰性读取并缓存，缺失回退系统字体并记日志；数字等宽，数值列对齐不受影响。**产品图标**（`src/Assets/logo.png`，1024×1024 深底方图）双通道分发：exe 平台图标由 CMake `ICON_BIG` 在配置期生成（Windows `icon.ico` 嵌入 exe——任务栏/原生标题栏/资源管理器自动显示；macOS `.icns`/iOS xcassets），UI 绘制用副本与字体同模式拷贝到运行目录、经 `getAppIcon` 惰性读取（缺失跳过绘制并记日志）；**绘制走预缩放缓存变体 `getAppIcon(size)`**——渐进式减半缩放（每步面积平均）后 bicubic 收尾、按尺寸缓存，绘制为 1:1 blit（渲染器单次大幅缩小 1024px 原图会锯齿明显，见 UiDesign.md 差异记录 #34）。**独立窗体**（插件浮动窗口、音频设置弹窗）为**自定义风格窗体 `ChromeWindow`**（非原生标题栏 DocumentWindow）：26px 细标题栏——最左侧产品图标（18px 方，`DocumentWindow::setIcon` + LAF 绘制）、其后主题色加粗 "Mixotype" 品牌字 + 窗口名、最右侧方形关闭按钮，拖动标题栏移动窗口、四周 1px 边框；纯 JUCE 实现（`ComponentDragger` 拖动 + LAF 绘制 `drawDocumentWindowTitleBar`/`createDocumentWindowButton`），无平台代码（规格 UiDesign.md §5.13）。主界面分区（§6.2）：菜单栏 28px / **工具栏 36px（JUCE `juce::Toolbar` 标准体系——`ToolBarFactory` 注册模块，时间轴设置独立为 `TimeAxisModule` 模块，右键工具栏打开定制对话框：模块拖拽重排/单独显示隐藏/恢复默认）** / 轨道列表 220px 固定 / 编排视图拉伸 / 插件浏览器 300px 默认可拖 180–500 / 混音台 360px 默认可拖 300–800 / 走带栏 52px（单行居中：纯图形方形播放按钮 + BPM 合并控件 + 位置显示，底色 `transportBarColour` 微亮 + 上下边框区分）；窗口最小 960×600、默认 1280×800。核心交互：**启动开屏页**（`StartupSequence` 状态机：音频设备→引擎→插件扫描，完成或超时后才建主窗口）、轨道列表（行与 lane 对齐、自动化曲线下拉框、右键菜单）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入）、混音台（固定 110px 轨道条、insert/send 分割条、效果器右键菜单、双击改名）、插件浏览器（三模式 + 搜索）、全局快捷键、插件浮动窗口尺寸跟随插件 UI
 
 ### 1.2 构建
 
@@ -145,7 +145,7 @@ src/
     ├── TrackColor.h/cpp          # HSL 轨道配色派生
     ├── AppLogger.h/cpp           # 文件日志（轮转）
     ├── NativeDialogs.h/cpp       # 跨平台原生弹窗封装（JUCE NativeMessageBox，消息线程调用）
-    ├── GainConversions.h         # dB 对数刻度转换（推子/电平表/自动化共用，UI_DESIGN.md §8.1/§8.2）
+    ├── GainConversions.h         # dB 对数刻度转换（推子/电平表/自动化共用，UiDesign.md §8.1/§8.2）
     └── CrashHandler.h/cpp        # 纯 Win32 崩溃捕获（minidump+符号栈）
 ```
 
@@ -323,8 +323,8 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 - 协议：换行分隔的 JSON-RPC 2.0；`StreamingSocket` 非阻塞读。客户端读循环：`waitUntilReady(true, 100)` 等待**可读**（socket 几乎总是可写，等可写会让循环在无数据时满转烧 CPU）+ `read(false)` 非阻塞读；**`read` 返回 0（对端关闭）或 <0（读错误）一律 break 断开**（JUCE 对 EAGAIN 返回 -1、仅 EOF 返回 0）——否则关闭的连接保持"可读"状态，循环以 100% CPU 空转（Linux 实测触发：冒烟测试的 nc 连接退出后两个客户端线程各烧满一核）。监听 socket 是服务器成员：`waitForNextConnection` 的 `accept` 为阻塞模式，`stop()` 关闭监听 socket 唤醒它（否则线程与 `join` 永久挂起、退出卡死）。
 - **客户端线程全量 join**：`stop()` 先 join 服务线程，再关闭全部存活客户端 socket（唤醒阻塞读）并 join 每个客户端线程，随后才销毁 dispatcher——detached 客户端线程会在 shutdown 后引用已析构的 dispatcher（use-after-free）。客户端不发 `\n` 时缓冲上限 1 MiB，超限断开。
 - `CommandDispatcher::dispatch` 全程持 `commandLock` 串行化所有命令（多客户端不并发改引擎）；再叠加 engineLock/controlLock 与 UI 线程协调。
-- **方法注册表分发**（取代 v1 的 if 链）：每个方法是一个 `RpcMethod` 子类（`methods/` 按域分组），在 `MethodRegistry` 按完整方法名注册（`registry.add<XxxMethod>("track.create")`，重复注册断言）。`dispatch` 流程固定：解析请求 → 注册表查找（未命中 `-32601`）→ `validateParams` 按方法的 `ParamSchema` 契约校验（缺必填/类型不符 → `-32602`）→ `execute(ctx, params)` → 捕获 `RpcError` 统一转错误信封。`params` 缺省等价于 `{}`（JSON-RPC 2.0 规范）。资源不存在等领域错误经 `ExecutionContext::requireTrack` 等助手抛出 `-32000` 系领域码（TrackNotFound/PluginNotFound/...，见 [CONTROL_API.md](CONTROL_API.md) §5）。新增方法 = 一个 `RpcMethod` 子类 + 一行注册，不触碰分发主逻辑。
-- 方法分组：`project.*` `transport.*` `track.*` `clip.*` `plugin.*` `automation.*` `audio.*` `system.*`（完整清单见 [CONTROL_API.md](CONTROL_API.md)）。
+- **方法注册表分发**（取代 v1 的 if 链）：每个方法是一个 `RpcMethod` 子类（`methods/` 按域分组），在 `MethodRegistry` 按完整方法名注册（`registry.add<XxxMethod>("track.create")`，重复注册断言）。`dispatch` 流程固定：解析请求 → 注册表查找（未命中 `-32601`）→ `validateParams` 按方法的 `ParamSchema` 契约校验（缺必填/类型不符 → `-32602`）→ `execute(ctx, params)` → 捕获 `RpcError` 统一转错误信封。`params` 缺省等价于 `{}`（JSON-RPC 2.0 规范）。资源不存在等领域错误经 `ExecutionContext::requireTrack` 等助手抛出 `-32000` 系领域码（TrackNotFound/PluginNotFound/...，见 [ControlApi.md](ControlApi.md) §5）。新增方法 = 一个 `RpcMethod` 子类 + 一行注册，不触碰分发主逻辑。
+- 方法分组：`project.*` `transport.*` `track.*` `clip.*` `plugin.*` `automation.*` `audio.*` `system.*`（完整清单见 [ControlApi.md](ControlApi.md)）。
 - 语义：读操作同步返回；变更操作（自动化）入队后立即确认（fire-and-confirm）；`project.load` 等重操作要求传输停止。
 - 无效 JSON 返回 `-32700`（id null）。
 
@@ -342,13 +342,13 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 
 ### 4.11 工程文件
 
-格式规范见 [PROJECT_FILE_FORMAT.md](PROJECT_FILE_FORMAT.md)。要点：ValueTree→XML；轨道按原 id 重建；插件按扫描 ID 重建并恢复参数/状态（Base64）/旁路；加载要求传输停止（自动化直接写 map 的前提）。
+格式规范见 [ProjectFileFormat.md](ProjectFileFormat.md)。要点：ValueTree→XML；轨道按原 id 重建；插件按扫描 ID 重建并恢复参数/状态（Base64）/旁路；加载要求传输停止（自动化直接写 map 的前提）。
 
 **工程目录模式**：`.mxp` 位于工程目录根，`Audio/` 存**原始素材副本**（导入时按工程设置 `copyAudioOnImport` 决定是否拷贝，拷贝时 clip 保存**相对路径** `Audio/xxx.wav`，否则绝对路径），`Cache/` 存 SRC 重采样缓存（文件名 = 源路径+大小+mtime 的 FNV-1a 哈希 + `@目标采样率.wav`；命中直接读、损坏/缺失自动重转；源文件变更自动失效——哈希含 mtime）。
 
 **采样率模型**：clip 播放以**设备（播放）采样率为准**（引擎对样本 buffer 1:1 索引），因此导入/加载的音频一律 SRC 到**当前设备采样率**（4 点 Lagrange 插值，控制线程一次性离线转换；JUCE 9 的 `GenericInterpolator::process` 第 4 参数是输出样本数、返回消耗的输入数，`speedRatio = 源采样率/目标采样率`）。工程采样率是**元数据**：新建时设置、加载时自动尝试 `AudioDeviceManager::setAudioDeviceSetup` 切换设备到工程采样率（失败仅记日志，clip 仍按实际设备率 SRC，播放速度正确）。旧工程（无采样率属性）以当前设备采样率为准。
 
-**无工程状态**：应用启动与 `ProjectManager::closeProject()` 后处于无工程状态（`isProjectOpen() == false`，引擎保持最小态——master 总线存活、无用户轨道）。`closeProject()` 清理引擎（clearAllTracks + 自动化 + 传输复位）与全部工程元数据（currentFile/名称/采样率/位深/撤销栈/dirty），**不建新工程、不切换音频设备**（与 `newProject` 的关键区别）。UI 侧由 `MainContent::updateLayoutForProjectState` 依此切换欢迎页/DAW 面板（UI_DESIGN.md §8.7）；RPC 的同步修改方法经 `beginUndoAction` 的无工程守卫自动失效（`isDirty()` 亦恒 false）。
+**无工程状态**：应用启动与 `ProjectManager::closeProject()` 后处于无工程状态（`isProjectOpen() == false`，引擎保持最小态——master 总线存活、无用户轨道）。`closeProject()` 清理引擎（clearAllTracks + 自动化 + 传输复位）与全部工程元数据（currentFile/名称/采样率/位深/撤销栈/dirty），**不建新工程、不切换音频设备**（与 `newProject` 的关键区别）。UI 侧由 `MainContent::updateLayoutForProjectState` 依此切换欢迎页/DAW 面板（UiDesign.md §8.7）；RPC 的同步修改方法经 `beginUndoAction` 的无工程守卫自动失效（`isDirty()` 亦恒 false）。
 
 ### 4.12 日志与崩溃捕获
 
@@ -403,7 +403,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 # 2. 冒烟：窗口出现、端口 9832 监听、日志写入 <exe>/logs/
 ./build/Mixotype_artefacts/Debug/Mixotype.exe
 
-# 3. JSON-RPC 冒烟（逐行发送 JSON，大响应按括号平衡读取，见 CONTROL_API.md §2）
+# 3. JSON-RPC 冒烟（逐行发送 JSON，大响应按括号平衡读取，见 ControlApi.md §2）
 # 4. 崩溃回归：检查 <exe>/crashes/ 无新增
 ```
 

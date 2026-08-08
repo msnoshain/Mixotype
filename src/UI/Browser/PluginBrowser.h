@@ -36,7 +36,7 @@ public:
     int getPanelWidth() const { return panelWidth; }
     void setPanelWidth(int w) { panelWidth = juce::jlimit(minPanelWidth, maxPanelWidth, w); }
 
-    // UI_DESIGN.md §6.2: 300px default, draggable between 180-500px
+    // UiDesign.md §6.2: 300px default, draggable between 180-500px
     static constexpr int preferredWidth = 300;
     static constexpr int minPanelWidth = 180;
     static constexpr int maxPanelWidth = 500;

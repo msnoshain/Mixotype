@@ -103,7 +103,7 @@ private:
     // own min/max range) and the drag direction: `growsWhenDraggedRight`
     // selects the panel on the bar's LEFT (drag right = widen) vs on its
     // RIGHT (drag right = shrink). Invisible (nothing is painted; the cursor
-    // alone signals the drag zone, UI_DESIGN.md §6.3).
+    // alone signals the drag zone, UiDesign.md §6.3).
     class PanelResizeBar : public juce::Component
     {
     public:
@@ -154,11 +154,11 @@ private:
     PanelResizeBar panelResizeBar;         // right edge: plugin browser
     PanelResizeBar trackPanelResizeBar;    // right edge: track panel
 
-    // Width of the invisible side-panel drag handles (UI_DESIGN.md §6.3).
+    // Width of the invisible side-panel drag handles (UiDesign.md §6.3).
     static constexpr int resizeBarWidth = 3;
 
     // Docked track-panel width (drag-resized by trackPanelResizeBar; clamped
-    // to [minTrackPanelWidth, maxTrackPanelWidth]). UI_DESIGN.md §6.3.
+    // to [minTrackPanelWidth, maxTrackPanelWidth]). UiDesign.md §6.3.
     int trackPanelWidth = MixotypeLookAndFeel::trackPanelWidth;
     static constexpr int minTrackPanelWidth = 160;
     static constexpr int maxTrackPanelWidth = 400;

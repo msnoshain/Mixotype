@@ -187,7 +187,7 @@ void PluginBrowser::rebuildTree()
 
 void PluginBrowser::resized()
 {
-    // Layout (UI_DESIGN.md §6.7): 32px search bar at the top → 28px tab
+    // Layout (UiDesign.md §6.7): 32px search bar at the top → 28px tab
     // bar → the tree fills the remainder.
     auto area = getLocalBounds();
 

@@ -44,7 +44,7 @@ void MixerPanel::paint(juce::Graphics& g)
 
 void MixerPanel::resized()
 {
-    // Track strips are fixed width, never stretched (UI_DESIGN.md
+    // Track strips are fixed width, never stretched (UiDesign.md
     // §6.6: blank space on the right); the master sits fixed on the right.
     auto area = getLocalBounds();
     area.removeFromTop(24);
@@ -183,7 +183,7 @@ MixerPanel::StripHeightBudget MixerPanel::computeStripHeightBudget(int available
                                                                     int userInsertH,
                                                                     int userFaderH)
 {
-    // Shared by both strip types (UI_DESIGN.md §6.6): the fader keeps its
+    // Shared by both strip types (UiDesign.md §6.6): the fader keeps its
     // minimum at any panel height, then pan/mutes/labels/splitters are fixed,
     // and the insert + send/post lists split the remainder (the send/post
     // list defaults to at most 2 visible rows; the insert list takes the

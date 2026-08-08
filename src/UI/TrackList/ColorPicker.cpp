@@ -3,7 +3,7 @@
 
 namespace
 {
-    // Preset grid layout (UI_DESIGN.md §8.6): 28×28 swatches, 4 columns, 5px
+    // Preset grid layout (UiDesign.md §8.6): 28×28 swatches, 4 columns, 5px
     // margin. Shared by the constructor (picker size) and resized (bounds).
     constexpr int swatchSize = 28;
     constexpr int columns = 4;

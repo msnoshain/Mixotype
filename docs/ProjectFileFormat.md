@@ -1,8 +1,8 @@
 # Mixotype 工程文件格式规范 v1.1（.mxp）
 
 > 本规范定义 Mixotype DAW 的工程文件（`.mxp`）格式。工程文件为 UTF-8 XML，由 JUCE `ValueTree` 序列化生成；导出音频为 WAV。
-> 实现位置：`src/App/ProjectManager.cpp`；相关接口见 [CONTROL_API.md](CONTROL_API.md) 的 `project.*` 方法。
-> 相关文档：工程保存/加载的引擎侧语义、采样率模型与 SRC/Cache 机制见 [ARCHITECTURE.md](ARCHITECTURE.md) §4.11。
+> 实现位置：`src/App/ProjectManager.cpp`；相关接口见 [ControlApi.md](ControlApi.md) 的 `project.*` 方法。
+> 相关文档：工程保存/加载的引擎侧语义、采样率模型与 SRC/Cache 机制见 [Architecture.md](Architecture.md) §4.11。
 
 ---
 
@@ -178,7 +178,7 @@
 
 ## 8. JSON-RPC 映射
 
-全部 RPC 方法的参数与返回见 [CONTROL_API.md](CONTROL_API.md) §4（`track.*`/`project.*`/`transport.*`）；本规范 §4 各元素与 RPC 方法的对应关系已在各节注明，不再重复列表。
+全部 RPC 方法的参数与返回见 [ControlApi.md](ControlApi.md) §4（`track.*`/`project.*`/`transport.*`）；本规范 §4 各元素与 RPC 方法的对应关系已在各节注明，不再重复列表。
 
 ## 9. 兼容性策略
 
