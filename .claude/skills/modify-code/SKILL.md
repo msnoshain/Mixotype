@@ -22,7 +22,7 @@ Mixotype 的文档体系是分层设计的：**动手前先读 docs/Agents.md（
   │
   5. 构建验证：cmake --build build --config Debug
   │
-  6. 同步 docs/ 与 docs/Agents.md（功能有增删改时必须检查）
+  6. 同步文档：按 docs-edit 技能流程更新 docs/ 与 docs/Agents.md（功能有增删改时必须检查）
   │
   7. 询问用户是否 git 提交，同意后提交（英文信息、无 AI 署名）
 ```
@@ -80,7 +80,7 @@ $cmake = "D:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\Comm
 
 ## 6. 同步文档
 
-每次功能增删改后检查并更新（如需要）：
+代码改动势必要同步文档——文档编辑的规范流程（红线、命名/引用约定、**无历史措辞原则**）见 **docs-edit** 技能：先定位内容归属哪份文档，编辑时只陈述当前标准，不写"经用户反馈""迭代"等历史措辞。每次功能增删改后检查并更新（如需要）：
 
 - `docs/Agents.md`：§3 结构速览、§7 开发状态（功能清单）
 - `docs/Architecture.md`：功能清单、线程模型、已知限制
