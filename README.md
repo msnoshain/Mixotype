@@ -4,6 +4,10 @@
 
 > A digital audio workstation built from the ground up for **AI-assisted mixing** 🤖 — an AI agent drives the mixer through a real-time JSON-RPC control interface, listens to the mix in real time to close the perception–action loop, and works on the **same project and the same undo stack** as the human — who keeps final control. 🎵
 
+<p align="center">
+  <img src="logo.png" alt="Mixotype logo" width="200"/>
+</p>
+
 ---
 
 ## 🤖 What is Mixotype
