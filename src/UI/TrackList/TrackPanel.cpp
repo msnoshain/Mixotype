@@ -471,7 +471,7 @@ void TrackPanel::TrackRow::resized()
     // same 4px inset. Row height = lane height (40-320px); below 92px it
     // falls back to a centred compact layout (name + add button + combo, no
     // M/S) so the rows never overlap. Row-internal heights follow the font
-    // scale (UiDesign.md §6.4, deviation log #14).
+    // scale (UiDesign.md §3.2).
     auto area = getLocalBounds();
     area.removeFromLeft(colourBarHitZone);
 

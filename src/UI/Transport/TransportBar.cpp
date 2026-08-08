@@ -113,8 +113,7 @@ void TransportBar::paint(juce::Graphics& g)
 {
     // Transport bar (prototype .transport-bar): slightly brightened panel colour
     // (transportBarColour token) with 1px --border-default borders at top and bottom,
-    // visually separating it from the mixer area above (see UiDesign.md §10
-    // difference record #17)
+    // visually separating it from the mixer area above (UiDesign.md §6.9)
     g.fillAll(MixotypeLookAndFeel::transportBarColour);
     g.setColour(MixotypeLookAndFeel::borderColour);
     g.fillRect(0, 0, getWidth(), 1);
@@ -123,8 +122,8 @@ void TransportBar::paint(juce::Graphics& g)
 
 void TransportBar::resized()
 {
-    // Transport controls on a single row, horizontally centred (the timeline
-    // settings moved into the ToolBar; see UiDesign.md §10 difference record #17).
+    // Transport controls on a single row, horizontally centred; the timeline
+    // settings live in the ToolBar (UiDesign.md §6.8).
     // Group gap 24px (--space-6), control gap 8px (--space-2).
     // Play buttons are square (bar height 52 minus 10px margins top and bottom);
     // the BPM composite control and the position display fill the full bar height

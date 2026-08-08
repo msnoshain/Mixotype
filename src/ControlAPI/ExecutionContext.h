@@ -14,8 +14,8 @@ class Track;
 // wired up by the application once available). Methods receive this context
 // from dispatch() and read dependencies from it directly.
 //
-// Also hosts the shared resource-lookup helpers that replace the v1
-// requireTrack() boilerplate: each helper resolves one resource and throws
+// Also hosts the shared resource-lookup helpers: each helper resolves one
+// resource and throws
 // the matching domain error (see RpcErrorCode) when it does not exist, so
 // methods are two lines shorter and the error codes are consistent.
 class ExecutionContext

@@ -262,8 +262,7 @@ void ArrangementView::drawWaveformInto(juce::Graphics& g, const Clip& clip,
     const float halfH = clipRect.getHeight() * 0.5f - 6.0f;
 
     // Waveform line: solid white for maximum contrast against the
-    // track-coloured clip fill (opacity raised 0.55 → 0.8 → 1.0 per user
-    // feedback; UiDesign.md §10 #40/#41)
+    // track-coloured clip fill (UiDesign.md §8.1)
     g.setColour(juce::Colours::white);
 
     for (int col = startCol; col < endCol; ++col)

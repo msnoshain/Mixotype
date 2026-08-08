@@ -3,7 +3,7 @@
 #include "ChromeWindow.h"
 #include "../../App/ProjectManager.h"
 
-// Export / Bounce dialog (UiDesign.md §8.x): output file, render range
+// Export / Bounce dialog (UiDesign.md §8.5): output file, render range
 // (whole project / loop region), bit depth and sample rate. The project's
 // bit depth and sample rate are the defaults; the caller owns this window and
 // destroys it inside onExport (which runs on the message thread).

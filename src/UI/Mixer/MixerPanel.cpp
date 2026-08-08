@@ -66,7 +66,7 @@ void MixerPanel::resized()
     auto area = getLocalBounds();
     area.removeFromTop(24);
 
-    const int stripWidth = 94; // 110 → 94 (-15%) per user feedback (UiDesign.md §10 #41)
+    const int stripWidth = 94; // fixed strip width (UiDesign.md §6.6)
     masterStrip->setBounds(area.removeFromRight(stripWidth).reduced(2));
     for (auto& strip : strips)
         strip->setBounds(area.removeFromLeft(stripWidth).reduced(2));
@@ -205,7 +205,7 @@ MixerPanel::StripHeightBudget MixerPanel::computeStripHeightBudget(int available
     // and the insert + send/post lists split the remainder (the send/post
     // list defaults to at most 2 visible rows; the insert list takes the
     // rest). User-dragged splitter values override the automatic split.
-    static constexpr int labelHeight = 20;      // section label row (24 → 20, UiDesign.md §10 #41)
+    static constexpr int labelHeight = 20;      // section label row (UiDesign.md §6.6)
     static constexpr int minFaderHeight = 130;
     static constexpr int panHeight = 22;
     static constexpr int mutesHeight = 28;

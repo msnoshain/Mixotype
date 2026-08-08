@@ -183,5 +183,5 @@
 ## 9. 兼容性策略
 
 - `version` 属性用于未来格式演进；未知属性/元素被忽略（ValueTree 天然容忍）。
-- **v1.0 → v1.1**：旧文件无 `sampleRate`/`bitDepth`/`copyAudioOnImport` 属性 → 缺省为当前设备采样率 / 32 / 拷贝开启；clip `file` 为绝对路径 → 原样加载（相对路径解析仅对相对值生效）。
+- **旧版（v1.0）文件兼容**：无 `sampleRate`/`bitDepth`/`copyAudioOnImport` 属性的文件 → 缺省为当前设备采样率 / 32 / 拷贝开启；clip `file` 为绝对路径 → 原样加载（相对路径解析仅对相对值生效）。
 - 采样率不写入轨道级处理数据；clip 音频始终以播放采样率为准（SRC 目标）。

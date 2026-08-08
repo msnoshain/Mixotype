@@ -37,10 +37,10 @@ MixerPanel::InsertSlot::InsertSlot(int idx, int parentTrackId, MixerPanel& panel
     // §5.10 slot text 12px (monospace, consistent with the whole UI).
     // No horizontal compression: oversized text is clipped rather than
     // squeezed (matches the global minimum scale of 1.0; belt and braces).
-    pluginNameLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs)); // 13px, UiDesign.md §5.9/#41
+    pluginNameLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs)); // 13px, UiDesign.md §5.9
     pluginNameLabel.setMinimumHorizontalScale(1.0f);
     // JUCE Labels default to a 5px internal border; zero it so the name
-    // starts right after the bypass LED (UiDesign.md §5.9, deviation log #42).
+    // starts right after the bypass LED (UiDesign.md §5.9).
     pluginNameLabel.setBorderSize({});
     pluginNameLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textColour);
     pluginNameLabel.addMouseListener(this, false);
@@ -67,8 +67,7 @@ void MixerPanel::InsertSlot::resized()
 {
     // Padding 2px 6px (§5.10); bypass LED: a 12px-wide, full-slot-height hit
     // area with the tiny dot centred inside; the name starts right after it
-    // (the label's border is zeroed in the constructor) — UiDesign.md §5.9,
-    // deviation log #42.
+    // (the label's border is zeroed in the constructor) — UiDesign.md §5.9.
     auto area = getLocalBounds().reduced(2, 2).withTrimmedRight(4);
     bypassBtn.setBounds(area.removeFromLeft(12));
     pluginNameLabel.setBounds(area);
@@ -183,7 +182,7 @@ MixerPanel::BypassDot::BypassDot()
 
 void MixerPanel::BypassDot::paintButton(juce::Graphics& g, bool isOver, bool isDown)
 {
-    // LED dot (UiDesign.md §5.9, deviation log #42): lit green when the
+    // LED dot (UiDesign.md §5.9): lit green when the
     // plugin is enabled (toggle OFF = not bypassed), dimmed grey when
     // bypassed. A thin ring on hover/press marks the click target.
     const bool enabled = !getToggleState();

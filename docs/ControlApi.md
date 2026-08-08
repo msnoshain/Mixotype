@@ -17,10 +17,9 @@
 5. [错误码体系](#5-错误码体系)
 6. [方法参考](#6-方法参考)
 7. [典型调用示例](#7-典型调用示例)
-8. [事件推送（v2 预留）](#8-事件推送v2-预留)
+8. [事件推送（预留）](#8-事件推送预留)
 9. [实现架构](#9-实现架构)
 10. [设计决策记录](#10-设计决策记录)
-11. [附录：v1 → v2 迁移对照](#11-附录v1--v2-迁移对照)
 
 ---
 
@@ -30,7 +29,7 @@ Mixotype 面向 AI 自动混音：AI agent 通过实时控制接口像专业混�
 
 接口设计遵循一个根本立场：**AI 是产品的一等公民**。接口面不是"实现了什么就暴露什么"的被动结果，而是从"AI 混音师完整工作流"倒推的完整清单，先定契约再实现——新增能力必须先在设计层面定案（本文档），再进入代码。
 
-历史上这套接口曾以大量 `if (method == "...")` 分支组织（v1），参数解析无类型校验，接口面零规划，文档与实现脱节。v2 起改为**方法注册表**架构（§9）：每个方法一个对象、参数契约显式声明、领域错误码可编程处理。
+接口以**方法注册表**架构实现（§9）：每个方法一个 `RpcMethod` 对象、参数契约显式声明（`ParamSchema`）、领域错误码可编程处理——文档与实现由同一契约约束，不会脱节。
 
 ---
 
@@ -53,7 +52,7 @@ Mixotype 面向 AI 自动混音：AI agent 通过实时控制接口像专业混�
 
 | 规则 | 说明 |
 |------|------|
-| **读写对称** | 任何 `set` 必有对应 `get`。v1 曾只有 `setBPM` 没有 `getBPM`——AI 无从得知当前速度，这类缺口已逐一补齐 |
+| **读写对称** | 任何 `set` 必有对应 `get`——AI 必须能读回当前状态（如 `setBPM`/`getBPM` 成对） |
 | **枚举优先** | 每个实体域先能 `list`，才能谈操作。AI 的第一步永远是枚举：不知道有哪些轨道/插件/片段，就无法操作它们 |
 | **聚合读取** | 状态类接口一次返回完整对象（如 `transport.getInfo` 一次给出播放状态/位置/速度/拍号/循环区/工程长度），减少 AI 的往返延迟 |
 | **契约显式** | 每个方法的参数表（名称/类型/必填/默认值）即规范本身。实现按契约校验参数，文档从契约生成——两者不可能脱节 |
@@ -70,7 +69,7 @@ Mixotype 面向 AI 自动混音：AI agent 通过实时控制接口像专业混�
 | `history.*` | 撤销/重做（与 UI 的 Ctrl+Z/Y 共享同一撤销栈） | ⑥ |
 | `transport.*` | 传输控制：播放/位置/速度/循环区/拍号 | ⑤ |
 | `track.*` | 轨道生命周期、参数、路由、发送、插件链挂载 | ①②④ |
-| `clip.*` | 片段（时间轴对象，v2 起独立成域） | ② |
+| `clip.*` | 片段（独立于轨道的时间轴对象） | ② |
 | `plugin.*` | 插件参数、旁路、链内排序 | ③ |
 | `automation.*` | 自动化曲线 | ④ |
 | `audio.*` | 主输出监听与电平 | ⑤ |
@@ -179,7 +178,7 @@ def call(s, method, params=None, next_id=[0]):
 
 ### 4.7 重操作前置条件
 
-`project.new` / `project.load` / `project.export` 要求传输处于**停止状态**（引擎侧硬性约束，v2 将返回 `-32010 TransportNotStopped`）。
+`project.new` / `project.load` / `project.export` 要求传输处于**停止状态**（引擎侧硬性约束；预留错误码 `-32010 TransportNotStopped`，当前由 `-32603` 携带消息）。
 
 ---
 
@@ -187,7 +186,7 @@ def call(s, method, params=None, next_id=[0]):
 
 ### 5.1 标准码（JSON-RPC 2.0 规范，语义已收敛）
 
-v1 曾用 `-32602` 表示"资源不存在"、`-32603` 表示"加载失败"，语义混乱。v2 起**标准码只承担规范语义**，资源类错误一律走领域码：
+**标准码只承担规范语义**（每个码语义唯一，不承载资源类错误），资源类错误一律走领域码（§5.2）——客户端可编程区分处理：
 
 | 码 | 名称 | 唯一语义 |
 |----|------|---------|
@@ -199,7 +198,7 @@ v1 曾用 `-32602` 表示"资源不存在"、`-32603` 表示"加载失败"，语
 
 ### 5.2 领域码（-32000 系）
 
-`-32000` 至 `-32099` 是 JSON-RPC 2.0 规范保留给"实现定义的服务器错误"的区间，v2 用它承载领域错误，客户端可编程处理（区分重试、跳轨、告警）。
+`-32000` 至 `-32099` 是 JSON-RPC 2.0 规范保留给"实现定义的服务器错误"的区间，用于承载领域错误，客户端可编程处理（区分重试、跳轨、告警）。
 
 **资源不存在**：
 
@@ -328,7 +327,7 @@ v1 曾用 `-32602` 表示"资源不存在"、`-32603` 表示"加载失败"，语
 | `track.setColor` | **`trackId`**, `color?` uint32 默认 `0xFF4FC3F7` | `true` | ✅ |
 | `track.getColors` | **`trackId`** | `{base, waveform, trackBackground, trackHeader, faderAccent, muted}`（各为 ARGB uint32） | ✅ |
 | `track.setOutput` | **`trackId`**, `outputTargetId?` int 默认 -1 | `true`（非法目标静默拒绝） | ✅ |
-| `track.getLevels` | **`trackId`** | `{outputPeak}` float（窗口 RMS 电平——逐 block RMS + 20ms 检测窗口平滑，UiDesign.md §8.2/差异记录 #39） | ✅ |
+| `track.getLevels` | **`trackId`** | `{outputPeak}` float（窗口 RMS 电平——逐 block RMS + 20ms 检测窗口平滑，UiDesign.md §8.2） | ✅ |
 | `track.list` | — | `[{id, name, type}]` | ✅ 枚举优先——AI 第一步总是先列出工程中的轨道（**不含 master 总线**；master 经 `trackId:-1` 显式寻址，见下注） |
 | `track.addSend` | **`trackId`**, **`targetId`** int | 新发送索引 | ✅ |
 | `track.removeSend` | **`trackId`**, **`sendIndex`** | `true` | ✅ |
@@ -366,11 +365,11 @@ v1 曾用 `-32602` 表示"资源不存在"、`-32603` 表示"加载失败"，语
 
 | 方法 | 参数 | 返回 | 状态 |
 |------|------|------|------|
-| `clip.list` | **`trackId`** | `[{index, filePath, start, length, level, fadeIn, fadeOut}]`（`filePath` 为**工程内相对路径**（工程目录模式）或绝对路径（外部引用），与 `.mxp` 中保存一致） | ✅（v2 迁移自 `track.getClips`，补 index/fade 字段） |
-| `clip.import` | **`trackId`**, **`filePath`** string, `startTime?` int64 默认 0, `level?` double 默认 1.0 | 新片段索引 | ✅（v2 迁移自 `track.importClip`） |
-| `clip.remove` | **`trackId`**, **`clipIndex`** | `true` | ✅（迁移） |
-| `clip.move` | **`trackId`**, **`clipIndex`**, **`startTime`** int64 | `true`（仅移动起点，长度不变） | ✅（迁移） |
-| `clip.resize` | **`trackId`**, **`clipIndex`**, **`startTime`** int64, **`length`** int64 | `true` | ✅（迁移） |
+| `clip.list` | **`trackId`** | `[{index, filePath, start, length, level, fadeIn, fadeOut}]`（`filePath` 为**工程内相对路径**（工程目录模式）或绝对路径（外部引用），与 `.mxp` 中保存一致） | ✅ |
+| `clip.import` | **`trackId`**, **`filePath`** string, `startTime?` int64 默认 0, `level?` double 默认 1.0 | 新片段索引 | ✅ |
+| `clip.remove` | **`trackId`**, **`clipIndex`** | `true` | ✅ |
+| `clip.move` | **`trackId`**, **`clipIndex`**, **`startTime`** int64 | `true`（仅移动起点，长度不变） | ✅ |
+| `clip.resize` | **`trackId`**, **`clipIndex`**, **`startTime`** int64, **`length`** int64 | `true` | ✅ |
 | `clip.setLevel` | **`trackId`**, **`clipIndex`**, `level?` double 默认 1.0 | `true`（片段增益 0–2） | ✅ |
 | `clip.setFades` | **`trackId`**, **`clipIndex`**, `fadeIn?` int64 默认 0, `fadeOut?` int64 默认 0 | `true`（线性淡化，采样点） | ✅ |
 | `clip.split` | **`trackId`**, **`clipIndex`**, **`splitTime`** int64 | `{newClipIndex}` | △（引擎分割能力实现后） |
@@ -388,7 +387,7 @@ v1 曾用 `-32602` 表示"资源不存在"、`-32603` 表示"加载失败"，语
 
 ### 6.6 `plugin.*` — 插件
 
-参数读写、旁路与链内排序。**`trackId` 为必填**——v1 实现已隐含要求但文档缺失，v2 修正为显式契约。插件定位键为 `pluginIndex`（**链内**序号，自 0 起）；兼容旧键名 `pluginId`（与 `pluginIndex` 二选一，同语义）。
+参数读写、旁路与链内排序。**`trackId` 为必填**（契约显式，§2）。插件定位键为 `pluginIndex`（**链内**序号，自 0 起）；兼容键名 `pluginId`（与 `pluginIndex` 二选一，同语义）。
 
 **双链（推子前/推子后）**：每条轨道有两条插件链——推子前链（图内位于推子 `TrackGainNode` 之前，`chain:"pre"`，默认）与推子后链（图内位于推子之后，`chain:"post"`）。除 `plugin.list` 外全部方法接受可选 `chain` 参数（`"pre"`/`"post"`，缺省 `"pre"`），`pluginIndex` 在所选链内寻址。**master 总线是 id `-1` 的轨道**（Group 型，见 §6.4 注），`plugin.list` 传 `trackId:-1` 可枚举 master 的双链插件。
 
@@ -557,9 +556,9 @@ call(s, "project.export", {"path": r"C:\projects\mix1.wav"})
 
 ---
 
-## 8. 事件推送（v2 预留）
+## 8. 事件推送（预留）
 
-v1/v2 协议为纯请求-响应：AI 无法感知**人类或其他 agent 的改动**。v2 引入服务端主动推送（JSON-RPC **notification**，无 `id`），配套 `system.subscribe` / `system.unsubscribe` 订阅模型：
+当前协议为纯请求-响应：AI 无法感知**人类或其他 agent 的改动**。预留服务端主动推送（JSON-RPC **notification**，无 `id`），配套 `system.subscribe` / `system.unsubscribe` 订阅模型：
 
 | 事件 | 载荷 | 触发时机 |
 |------|------|---------|
@@ -649,27 +648,9 @@ class GetBpmMethod final : public RpcMethod
 |---|------|------|------|
 | D1 | 撤销/重做域归属 | **独立 `history.*`** | 撤销是"编辑状态"而非"文件生命周期"；AI 与人类共享撤销栈是产品核心（人机同台），值得独立域 |
 | D2 | 插件排序接口形态 | **`plugin.setIndex(trackId, pluginIndex, newIndex)`** | 声明式目标位置，客户端无需推算相对步长；配套 `plugin.list` 提供排序前置（链上插件枚举） |
-| D3 | 事件推送 | **v2 预留**（§8） | 涉及订阅模型与协议层扩展，独立成期；事件名提前定案保证兼容 |
-| D4 | 错误码 | **引入 -32000 系领域码**（§5.2） | v1 中 -32602/-32603 语义被资源错误污染；领域码让客户端可编程处理 |
+| D3 | 事件推送 | **预留**（§8） | 涉及订阅模型与协议层扩展，独立成期；事件名提前定案保证兼容 |
+| D4 | 错误码 | **引入 -32000 系领域码**（§5.2） | 标准码语义唯一、不被资源错误污染；领域码让客户端可编程处理 |
 | D5 | 片段域 | **独立 `clip.*`** | 片段是时间轴上独立于轨道的对象；`trackId+clipIndex` 定位是当前实现模型的契约，未来片段独立化不改签名 |
-| D6 | 插件参数契约 | `trackId` 必填文档化 | 修复 v1 文档与实现脱节（实现已隐含要求） |
-| D7 | 枚举命名 | 统一 `list`（`track.list`/`clip.list`/`plugin.list`/`automation.getParams`/`system.listMethods`） | 动词表统一，避免 v1 的 `getClips`/`getSends` 混用 |
+| D6 | 插件参数契约 | `trackId` 必填文档化 | 契约显式：参数表即规范，文档与实现不可脱节 |
+| D7 | 枚举命名 | 统一 `list`（`track.list`/`clip.list`/`plugin.list`/`automation.getParams`/`system.listMethods`） | 动词表统一，避免同类接口动词混用 |
 
----
-
-## 11. 附录：v1 → v2 迁移对照
-
-v1 客户端迁移到 v2 时受影响的调用：
-
-| v1 方法 | v2 方法 | 变化 |
-|---------|---------|------|
-| `track.importClip` | `clip.import` | 域名迁移；参数不变 |
-| `track.removeClip` | `clip.remove` | 域名迁移 |
-| `track.moveClip` | `clip.move` | 域名迁移 |
-| `track.resizeClip` | `clip.resize` | 域名迁移 |
-| `track.getClips` | `clip.list` | 域名迁移；返回值补 `index`/`fadeIn`/`fadeOut` 字段（向后兼容） |
-| `plugin.*` | `plugin.*` | 参数补 `trackId`（必填，实现原本就要求） |
-| 资源类错误 `-32602`/`-32603` | `-32001`~`-32015` | 错误码语义收紧，见 §5 |
-| 其余方法 | 原域同名 | 方法名与语义不变，仅内部架构重构 |
-
-**兼容性说明**：v1 的 `pluginId` 键作为 `pluginIndex` 的别名继续接受；`params` 缺省等价于 `{}` 的行为与 v1 一致。

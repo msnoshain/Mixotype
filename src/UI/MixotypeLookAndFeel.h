@@ -45,7 +45,7 @@ public:
     static const juce::Colour dividerColour;    // --divider       #282838 section divider (1px)
 
     // Transport bar background: panel colour slightly brightened (to set it apart from the
-    // main area; see UiDesign.md §10 #17)
+    // main area; UiDesign.md §6.9)
     static const juce::Colour transportBarColour;
 
     // Accent-derived colours (computed; track accentColour)
@@ -57,15 +57,14 @@ public:
     static const juce::Colour faderTrackColour;
 
     // ---- UiDesign.md §3 font system ----
-    // Global font sizes: six steps, +2px over the original design (13/14/15/16/18/20px;
-    // see UiDesign.md §10 #14)
+    // Global font sizes: seven steps (13/14/15/16/18/20/40px; UiDesign.md §3.2)
     static constexpr float fontXs = 13.0f;   // --text-xs  smallest auxiliary text (level scale)
     static constexpr float fontSm = 14.0f;   // --text-sm  labels inside controls
     static constexpr float fontBase = 15.0f; // --text-base primary text
     static constexpr float fontMd = 16.0f;   // --text-md  secondary titles / track names
     static constexpr float fontLg = 18.0f;   // --text-lg  important values (position/BPM)
     static constexpr float fontXl = 20.0f;   // --text-xl  panel titles
-    static constexpr float fontTitle = 40.0f; // --text-title welcome-page headline (UiDesign.md §8.7; 28px was too small per user feedback)
+    static constexpr float fontTitle = 40.0f; // --text-title welcome-page headline (UiDesign.md §8.7)
     // Backwards-compatible aliases (semantics per UiDesign.md §3.2: in-control labels / panel titles / numeric displays)
     static constexpr float smallFontSize = fontXs;
     static constexpr float labelFontSize = fontSm;
@@ -123,14 +122,14 @@ public:
     static constexpr float sliderTrackWidth = 4.0f; // track width
     static constexpr float sliderThumbSize = 12.0f; // thumb 12×12
 
-    // Mixer volume fader (UiDesign.md §6.6, deviation log #26): the track is
+    // Mixer volume fader (UiDesign.md §8.2): the track is
     // a thin bright white line (no accent fill while dragging) and the thumb
     // is wide/low with real-fader proportions.
     static constexpr float faderLineWidth = 2.0f;
     static constexpr float faderThumbWidth = 20.0f;
     static constexpr float faderThumbHeight = 14.0f;
     // Fixed-width level-meter column LEFT of the fader (same height as the
-    // fader area; deviation log #26). The gap keeps breathing room between
+    // fader area; UiDesign.md §6.6). The gap keeps breathing room between
     // the strip's left edge and the meter.
     static constexpr int mixerMeterWidth = 12;
     static constexpr int mixerMeterLeftGap = 6;
@@ -197,7 +196,7 @@ public:
     juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override;
     juce::Font getPopupMenuFont() override;
 
-    // ---- custom window title bar (ChromeWindow, §5.13 / §10 #18) ----
+    // ---- custom window title bar (ChromeWindow, §5.13) ----
     // Every DocumentWindow with a non-native title bar goes through these two entry points:
     // the former paints the title bar (panel colour + 1px bottom divider + the product icon
     // (passed in via DocumentWindow::setIcon) + bold accent-coloured "Mixotype" brand text on

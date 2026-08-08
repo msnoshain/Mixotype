@@ -5,8 +5,8 @@
 #include "RpcMethod.h"
 
 // Central registry of all JSON-RPC methods, keyed by full method name
-// ("track.create"). This replaces the v1 prefix/method-name if-chains:
-// dispatch() does a single map lookup, so method names cannot collide
+// ("track.create"): dispatch() does a single map lookup, so method names
+// cannot collide
 // (duplicate registration fails an assert) and unknown names resolve to a
 // plain -32601 without any branching.
 //

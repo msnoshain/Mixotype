@@ -10,8 +10,7 @@
 // for the whole call, serialising all commands from all clients (the UI thread
 // does NOT take commandLock - the engine's own engineLock coordinates the two).
 //
-// Unlike the v1 prefix/method-name if-chains, every method is a RpcMethod
-// object registered by name in the MethodRegistry (one entry per domain under
+// Every method is a RpcMethod object registered by name in the MethodRegistry (one entry per domain under
 // methods/, see Methods.h). dispatch() is a plain lookup: parse the request,
 // find the method, validate its parameter contract (validateParams), execute,
 // and convert any RpcError into the JSON-RPC error envelope. Adding a method

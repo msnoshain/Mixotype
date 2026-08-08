@@ -12,9 +12,9 @@
 namespace
 {
     // Shared peak-meter drawing for the track strips and the master strip.
-    // meterRect is the full desired bar area (the strips pass the fader
-    // column, which the fader slider overlays - UiDesign.md §6.6 fader-meter
-    // fusion). The bar grows on a dB scale (peakToMeterLevel, GainConversions):
+    // meterRect is the full desired bar area (the strips pass the meter
+    // column left of the fader - UiDesign.md §6.6). The bar grows on a dB
+    // scale (peakToMeterLevel, GainConversions):
     // 0 dBFS at the top, -60 dBFS at the bottom, the most-used range
     // 0..-30 dBFS spans the top 75%, and the top 20% covers 0..-12 dBFS so
     // windowed-RMS loud material still reaches into it (reference points
@@ -112,7 +112,7 @@ namespace
         }
     };
 
-    // The mixer volume fader (UiDesign.md §6.6, deviation log #26): the
+    // The mixer volume fader (UiDesign.md §8.2): the
     // level meter sits in a column LEFT of the fader, so this LAF draws no
     // background at all - just a thin bright white track line and a solid
     // wide/low thumb with real-fader proportions. No accent fill: the thumb
@@ -401,7 +401,7 @@ void MixerPanel::TrackStrip::paint(juce::Graphics& g)
     g.fillRect(juce::Rectangle<int>(0, getHeight() - 20, getWidth(), 20));
 
     // Section label (prototype .section-label): 13px monospace SemiBold,
-    // secondary colour (shrunk from 14px per user feedback, UiDesign.md §10 #41).
+    // secondary colour (UiDesign.md §5.9).
     g.setColour(MixotypeLookAndFeel::textSecondary);
     g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs, juce::Font::bold));
     g.drawText("INSERT", insertLabelArea, juce::Justification::centredLeft);
@@ -430,7 +430,7 @@ void MixerPanel::TrackStrip::resized()
     // splitter → SENDS section → splitter → M/S 28px → pan 22px → fader
     // (remaining height; the level meter is fused into the fader area) →
     // name area 20px at the bottom. The name area / label rows scale up with
-    // the font scale (UiDesign.md §6.6, deviation log #14).
+    // the font scale (UiDesign.md §3.2).
     auto area = getLocalBounds();
 
     // Reserve the bottom name area first so the sections above keep their
@@ -441,7 +441,7 @@ void MixerPanel::TrackStrip::resized()
     outputRouting.setBounds(area.removeFromTop(24).reduced(4, 1)); // §5.7 routing combo 24px
     area.removeFromTop(2);
 
-    static constexpr int labelHeight = 20;  // section label row (24 → 20, UiDesign.md §10 #41)
+    static constexpr int labelHeight = 20;  // section label row (UiDesign.md §6.6)
     static constexpr int panHeight = 22;
     static constexpr int mutesHeight = 28;
     static constexpr int rowPitch = 28; // 26px slot + 2px gap (§5.10: slots 26px tall)
@@ -665,7 +665,7 @@ void MixerPanel::MasterStrip::paint(juce::Graphics& g)
     g.fillRect(juce::Rectangle<int>(0, getHeight() - 20, getWidth(), 20));
 
     // Section labels (prototype .section-label): 13px monospace SemiBold,
-    // secondary colour (shrunk from 14px per user feedback, UiDesign.md §10 #41).
+    // secondary colour (UiDesign.md §5.9).
     g.setColour(MixotypeLookAndFeel::textSecondary);
     g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs, juce::Font::bold));
     g.drawText("INSERT", preLabelArea, juce::Justification::centredLeft);
@@ -703,7 +703,7 @@ void MixerPanel::MasterStrip::resized()
     nameLabel.setBounds(area.removeFromBottom(20));
     area.removeFromBottom(2);
 
-    static constexpr int labelHeight = 20;  // section label row (24 → 20, UiDesign.md §10 #41)
+    static constexpr int labelHeight = 20;  // section label row (UiDesign.md §6.6)
     static constexpr int panHeight = 22;
     static constexpr int mutesHeight = 28;
     static constexpr int rowPitch = 28; // 26px slot + 2px gap

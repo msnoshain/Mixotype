@@ -280,8 +280,7 @@ void MixotypeLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton
     // §5.2 toggle buttons: surface + secondary-colour text when off; functional-colour
     // background + on-accent text when on. The functional colour is dispatched by button
     // semantics: M = mute red, S = solo yellow, anything else (Follow) = accent. (The
-    // plugin-slot bypass used to be a "B" chip here; it is a LED dot now — BypassDot,
-    // deviation log #42.)
+    // plugin-slot bypass is a LED dot — BypassDot, UiDesign.md §5.9.)
     auto bounds = button.getLocalBounds().reduced(2);
     const auto text = button.getButtonText();
 
@@ -566,7 +565,7 @@ juce::Font MixotypeLookAndFeel::getPopupMenuFont()
 }
 
 //==============================================================================
-// custom window title bar (ChromeWindow, §5.13 / §10 #18)
+// custom window title bar (ChromeWindow, §5.13)
 
 MixotypeLookAndFeel::ChromeCloseButton::ChromeCloseButton()
     : juce::Button("close")

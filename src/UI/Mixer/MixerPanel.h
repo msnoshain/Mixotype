@@ -106,8 +106,7 @@ private:
     void dragSplitter(bool isInsertSplitter, const juce::MouseEvent& e);
     void endSplitterDrag();
 
-    // Slot bypass indicator: a small LED dot replacing the old 20×20 "B"
-    // toggle chip (UiDesign.md §5.9, deviation log #42). The toggle state
+    // Slot bypass indicator: a small LED dot (UiDesign.md §5.9). The toggle state
     // keeps meaning "bypassed" (ON = bypassed, matching the engine state
     // sync); the dot is lit green when the plugin is ENABLED and dimmed when
     // bypassed. The button keeps a full-slot-height hit area — only the
