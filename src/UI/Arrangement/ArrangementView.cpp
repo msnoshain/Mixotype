@@ -1,0 +1,428 @@
+// The arrangement view: one lane per track showing clip rectangles with
+// waveform thumbnails, the automation envelope for the selected parameter,
+// a time ruler (bar/beat or seconds) and a moving playhead.
+//
+// This file holds the view's core: lifecycle, layout, geometry, scrollbars,
+// zoom/navigation state and the paint entry point. The heavy feature areas
+// live in sibling files:
+//   - ArrangementViewRendering.cpp      — ruler/lane/clip/waveform/automation drawing
+//   - ArrangementViewEditing.cpp        — mouse/keyboard interaction, clip editing, file import
+//   - ArrangementViewAutomationEditing.cpp — envelope point editing
+#include "ArrangementView.h"
+#include "../MixotypeLookAndFeel.h"
+#include <algorithm>
+
+ArrangementView::ArrangementView(Engine& e, ProjectManager& pm) : engine(e), projectManager(pm)
+{
+    setWantsKeyboardFocus(true);
+    startTimerHz(30);
+
+    addAndMakeVisible(hScrollBar);
+    addAndMakeVisible(vScrollBar);
+    hScrollBar.addListener(this);
+    vScrollBar.addListener(this);
+    // Visibility is managed explicitly in updateScrollbars(); otherwise the
+    // built-in auto-hide hides the bar whenever the content fits the view.
+    hScrollBar.setAutoHide(false);
+    vScrollBar.setAutoHide(false);
+
+    // Timeline zoom strip (bottom): samples per pixel, log-skewed so low
+    // values get resolution; synced back on the timer from wheel zooming.
+    zoomSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    zoomSlider.setRange(minSamplesPerPixel, maxSamplesPerPixel, 1.0);
+    zoomSlider.setSkewFactorFromMidPoint(3200.0);
+    zoomSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    zoomSlider.setValue(1000.0, juce::dontSendNotification);
+    zoomSlider.onDragStart = [this] { zoomSliderDragging = true; };
+    zoomSlider.onValueChange = [this] { setSamplesPerPixel(zoomSlider.getValue()); };
+    zoomSlider.onDragEnd = [this] { zoomSliderDragging = false; };
+    addAndMakeVisible(zoomSlider);
+
+    // Track-height strip (right, vertical)
+    heightSlider.setSliderStyle(juce::Slider::LinearVertical);
+    heightSlider.setRange(minLaneHeight, maxLaneHeight, 1.0);
+    heightSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    heightSlider.setValue(laneHeight, juce::dontSendNotification);
+    heightSlider.onDragStart = [this] { heightSliderDragging = true; };
+    heightSlider.onValueChange = [this] { setLaneHeight(heightSlider.getValue()); };
+    heightSlider.onDragEnd = [this] { heightSliderDragging = false; };
+    addAndMakeVisible(heightSlider);
+}
+
+ArrangementView::~ArrangementView() { stopTimer(); }
+
+//==============================================================================
+
+int ArrangementView::laneForY(float y) const
+{
+    return (int) ((y - rulerHeight + verticalScroll) / laneHeight);
+}
+
+Track* ArrangementView::trackForLane(int lane) const
+{
+    const auto tracks = engine.getAllTracks();
+    return (lane >= 0 && lane < (int) tracks.size()) ? tracks[lane] : nullptr;
+}
+
+juce::Rectangle<int> ArrangementView::contentRect() const
+{
+    // The bottom strip holds the zoom slider + horizontal scrollbar and the
+    // right strip the height slider + vertical scrollbar, so the content
+    // rect is stable (independent of scrollbar visibility).
+    auto r = getLocalBounds();
+    r.removeFromBottom(zoomStripHeight);
+    r.removeFromRight(heightStripWidth);
+    return r;
+}
+
+double ArrangementView::samplesPerBeat() const
+{
+    const double sampleRate = engine.getEffectiveSampleRate();
+    const double bpm = juce::jmax(1.0, engine.getBPM());
+    return sampleRate * 60.0 / bpm;
+}
+
+juce::int64 ArrangementView::snapTime(juce::int64 sample) const
+{
+    if (snapDivisor <= 0)
+        return sample;
+
+    // Grid in quarter-note beats: 16 -> beat/4, 8 -> beat/2, 4 -> beat,
+    // 2 -> 2 beats, 1 -> whole bar (4 beats).
+    const double gridSamples = samplesPerBeat() * 4.0 / snapDivisor;
+    if (gridSamples <= 0.0)
+        return sample;
+    return (juce::int64) std::round(sample / gridSamples) * (juce::int64) gridSamples;
+}
+
+juce::int64 ArrangementView::projectEnd() const
+{
+    juce::int64 end = 0;
+    for (auto* track : engine.getAllTracks())
+        track->forEachClip([&end](int, const Clip& clip)
+        {
+            end = juce::jmax(end, clip.startTime + clip.length);
+        });
+    return end;
+}
+
+juce::Rectangle<int> ArrangementView::laneRectFor(int lane, juce::Rectangle<int> content) const
+{
+    return juce::Rectangle<int>(0, rulerHeight + (int) (lane * laneHeight) - (int) verticalScroll,
+                                content.getWidth(), (int) laneHeight);
+}
+
+bool ArrangementView::findClipAt(juce::Point<float> pos, int& clipIndexOut,
+                                 bool& onLeftEdge, bool& onRightEdge) const
+{
+    auto* track = trackForLane(laneForY(pos.y));
+    if (track == nullptr)
+        return false;
+
+    bool found = false;
+    track->forEachClip([&](int i, const Clip& clip)
+    {
+        if (found)
+            return;
+        const auto xRange = clipXRange(clip);
+        if (pos.x >= xRange.getStart() - clipEdgeHitTolerance
+            && pos.x <= xRange.getEnd() + clipEdgeHitTolerance)
+        {
+            clipIndexOut = i;
+            onLeftEdge = std::abs(pos.x - xRange.getStart()) < pointHitTolerance;
+            onRightEdge = std::abs(pos.x - xRange.getEnd()) < pointHitTolerance;
+            found = true;
+        }
+    });
+    return found;
+}
+
+void ArrangementView::resized()
+{
+    // Bottom strip: fixed-width timeline-zoom slider on the left, the
+    // horizontal scrollbar filling the remaining width. Right strip:
+    // track-height slider at the top, the vertical scrollbar filling the
+    // remaining height. The label areas at the left of the bottom strip and
+    // the top of the right strip keep the sliders clear of the labels.
+    zoomSlider.setBounds(zoomStripLabelWidth, getHeight() - zoomStripHeight,
+                         zoomSliderWidth, zoomStripHeight);
+    hScrollBar.setBounds(zoomStripLabelWidth + zoomSliderWidth,
+                         getHeight() - zoomStripHeight
+                             + (zoomStripHeight - scrollbarThickness) / 2,
+                         juce::jmax(0, getWidth() - zoomStripLabelWidth - zoomSliderWidth
+                                          - heightStripWidth),
+                         scrollbarThickness);
+    heightSlider.setBounds(getWidth() - heightStripWidth, heightStripLabelHeight,
+                           heightStripWidth, heightSliderHeight);
+    vScrollBar.setBounds(getWidth() - heightStripWidth
+                             + (heightStripWidth - scrollbarThickness) / 2,
+                         heightStripLabelHeight + heightSliderHeight,
+                         scrollbarThickness,
+                         juce::jmax(0, getHeight() - zoomStripHeight - heightStripLabelHeight
+                                          - heightSliderHeight));
+
+    updateScrollbars();
+}
+
+void ArrangementView::timerCallback()
+{
+    // Drop stale clip selection when the clip was deleted or the track gone.
+    if (selectedClip.trackId >= 0)
+    {
+        auto* track = engine.getTrack(selectedClip.trackId);
+        if (track == nullptr
+            || selectedClip.clipIndex < 0
+            || selectedClip.clipIndex >= track->getClipCount())
+            selectedClip = ClipSelection{};
+    }
+
+    // Auto-follow: keep the playhead inside the view while playing.
+    if (followPlayhead && engine.isPlaying())
+    {
+        const auto content = contentRect();
+        const float playheadX = sampleToX(engine.getPosition());
+        const float leftMargin = content.getWidth() * (1.0f - followMargin);
+        if (playheadX < leftMargin || playheadX > content.getWidth() * followMargin)
+        {
+            viewStart = juce::jmax<juce::int64>(0,
+                engine.getPosition() - (juce::int64) (leftMargin * samplesPerPixel));
+            updateScrollbars();
+        }
+    }
+
+    // Track add/remove (track-panel buttons) and clip edits never trigger
+    // resized(), so re-sync the scrollbar ranges every tick; this is a
+    // no-op while nothing changed.
+    updateScrollbars();
+
+    // Keep the strip sliders in step with wheel/menu zooming (skip while the
+    // user is dragging them).
+    if (!zoomSliderDragging)
+        zoomSlider.setValue(samplesPerPixel, juce::dontSendNotification);
+    if (!heightSliderDragging)
+        heightSlider.setValue(laneHeight, juce::dontSendNotification);
+
+    repaint();
+}
+
+// Shared centre-anchored zoom (strip slider): delegates to the anchored
+// variant with the view centre as the anchor.
+void ArrangementView::setSamplesPerPixel(double spp)
+{
+    setSamplesPerPixelAround(spp, (float) contentRect().getWidth() * 0.5f);
+}
+
+void ArrangementView::setSamplesPerPixelAround(double spp, float anchorX)
+{
+    const double clamped = juce::jlimit(minSamplesPerPixel, maxSamplesPerPixel, spp);
+    if (clamped == samplesPerPixel)
+        return;
+    // Keep the sample under anchorX fixed on screen
+    const juce::int64 anchorSample = xToSample(anchorX);
+    samplesPerPixel = clamped;
+    viewStart = juce::jmax<juce::int64>(0,
+        anchorSample - (juce::int64) (anchorX * samplesPerPixel));
+    updateScrollbars();
+    repaint();
+}
+
+void ArrangementView::setLaneHeight(double height)
+{
+    if (juce::jlimit(minLaneHeight, maxLaneHeight, height) == laneHeight)
+        return;
+    // Keep the top-most visible lane anchored (same math as
+    // zoomTrackHeightAround).
+    zoomTrackHeightAround(height / laneHeight, juce::jmax(0, (int) (verticalScroll / laneHeight)));
+}
+
+//==============================================================================
+
+void ArrangementView::paint(juce::Graphics& g)
+{
+    // Arrangement view background: --bg-base (prototype .arrangement-view background)
+    g.fillAll(MixotypeLookAndFeel::backgroundColour);
+
+    const auto content = contentRect();
+
+    drawRuler(g, content);
+
+    const auto tracks = engine.getAllTracks();
+    const int firstLane = juce::jmax(0, (int) (verticalScroll / laneHeight));
+    const int lastLane = juce::jmin((int) tracks.size() - 1,
+        (int) ((verticalScroll + content.getHeight() - rulerHeight) / laneHeight) + 1);
+
+    // Clip the lanes below the ruler: a partially scrolled lane would
+    // otherwise extend into the ruler area and cover it (the lanes are drawn
+    // after the ruler), making the ruler look like it scrolls along.
+    g.saveState();
+    g.reduceClipRegion(0, rulerHeight, content.getWidth(), content.getHeight() - rulerHeight);
+    for (int lane = firstLane; lane <= lastLane; ++lane)
+        drawLane(g, lane, *tracks[lane], content);
+
+    // Loop region shading over the lanes
+    drawLoopRegion(g, content);
+
+    // OS drag & drop preview: highlight the drop lane
+    if (dragOver)
+    {
+        const int lane = laneForY((float) dragOverPos.y);
+        auto* track = trackForLane(lane);
+        if (track != nullptr)
+        {
+            const auto laneRect = laneRectFor(lane, content);
+            g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.25f));
+            g.fillRect(laneRect);
+            g.setColour(MixotypeLookAndFeel::accentColour);
+            g.drawRect(laneRect, 1);
+        }
+    }
+    g.restoreState();
+
+    // Playhead (prototype .playhead): 1px state-red line + 9x8 triangle cap at the top
+    const float playheadX = sampleToX(engine.getPosition());
+    if (playheadX >= 0 && playheadX <= (float) content.getWidth())
+    {
+        g.setColour(MixotypeLookAndFeel::stateError);
+        g.fillRect(playheadX - 0.5f, (float) rulerHeight, 1.0f, (float) content.getHeight());
+        juce::Path triangle;
+        triangle.addTriangle(playheadX - 4.5f, 0, playheadX + 4.5f, 0, playheadX, 8.0f);
+        g.fillPath(triangle);
+    }
+
+    // Bottom zoom strip (prototype .bottom-strip): panel background + 1px divider line at the top
+    const auto zoomStrip = juce::Rectangle<int>(0, getHeight() - zoomStripHeight,
+                                                getWidth(), zoomStripHeight);
+    g.setColour(MixotypeLookAndFeel::panelColour);
+    g.fillRect(zoomStrip);
+    g.setColour(MixotypeLookAndFeel::dividerColour);
+    g.fillRect(0, zoomStrip.getY(), getWidth(), 1);
+    g.setColour(MixotypeLookAndFeel::textSecondary);
+    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    g.drawText("Zoom", 4, zoomStrip.getY() + (zoomStripHeight - 14) / 2,
+               zoomStripLabelWidth - 6, 14, juce::Justification::centredLeft);
+
+    // Right height strip (prototype .right-strip): panel background + 1px divider line on the left
+    const auto heightStrip = juce::Rectangle<int>(getWidth() - heightStripWidth, 0,
+                                                  heightStripWidth,
+                                                  getHeight() - zoomStripHeight);
+    g.setColour(MixotypeLookAndFeel::panelColour);
+    g.fillRect(heightStrip);
+    g.setColour(MixotypeLookAndFeel::dividerColour);
+    g.fillRect(heightStrip.getX(), 0, 1, heightStrip.getHeight());
+    g.saveState();
+    // Vertical "Height" label: rotate a short horizontal text 90° clockwise
+    // around its own centre so it reads bottom-to-top inside the strip.
+    const auto hc = heightStrip.getCentre();
+    g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::halfPi,
+                                                   (float) hc.getX(), (float) hc.getY()));
+    g.setColour(MixotypeLookAndFeel::textSecondary);
+    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    g.drawText("Height",
+               juce::Rectangle<int>(heightStrip.getX() + 2, heightStrip.getY() + 3,
+                                    heightStripWidth - 4, heightStripLabelHeight),
+               juce::Justification::centred);
+    g.restoreState();
+}
+
+//==============================================================================
+// Scrollbars
+
+void ArrangementView::scrollBarMoved(juce::ScrollBar* bar, double newRangeStart)
+{
+    if (bar == &hScrollBar)
+    {
+        // Manual scrolling takes over from the auto-follow
+        followPlayhead = false;
+        viewStart = juce::jmax<juce::int64>(0, (juce::int64) newRangeStart);
+    }
+    else if (bar == &vScrollBar)
+        verticalScroll = juce::jmax(0.0, newRangeStart);
+    // resized() re-syncs the scrollbar ranges (no-op here: the bar just
+    // reported the same values) and repaint redraws the lanes.
+    resized();
+    repaint();
+}
+
+void ArrangementView::updateScrollbars()
+{
+    const auto content = contentRect();
+    const juce::int64 maxEnd = juce::jmax<juce::int64>(
+        projectEnd(),
+        (juce::int64) (engine.getEffectiveSampleRate() * minTimelineSeconds));
+
+    // Horizontal: standard JUCE semantics — the total range is the full
+    // content [0, maxEnd] and the visible range is the viewport
+    // [viewStart, viewStart + pageSize]. The thumb then shows the visible
+    // proportion and the drag range covers everything the view can scroll.
+    const double pageSize = (double) content.getWidth() * samplesPerPixel;
+    if ((double) maxEnd <= pageSize)
+    {
+        hScrollBar.setVisible(false);
+        viewStart = 0;
+    }
+    else
+    {
+        hScrollBar.setVisible(true);
+        hScrollBar.setRangeLimits(0.0, (double) maxEnd, juce::dontSendNotification);
+        hScrollBar.setCurrentRange(juce::jmin((double) viewStart, (double) maxEnd - pageSize),
+                                   pageSize, juce::dontSendNotification);
+        // Read back the clamped start so the member matches the bar
+        viewStart = (juce::int64) hScrollBar.getCurrentRangeStart();
+    }
+
+    // Vertical: lane content height vs. the lanes viewport. Kept visible
+    // whenever there is view room (like the horizontal bar) so the thumb is
+    // always shown; with little content the thumb fills the bar.
+    const auto tracks = engine.getAllTracks();
+    const double contentH = (double) tracks.size() * laneHeight;
+    const double viewH = (double) (content.getHeight() - rulerHeight);
+
+    vScrollBar.setVisible(viewH > 0.0);
+    vScrollBar.setRangeLimits(0.0, juce::jmax(contentH, viewH), juce::dontSendNotification);
+    vScrollBar.setCurrentRange(juce::jmin(verticalScroll, juce::jmax(contentH - viewH, 0.0)),
+                               viewH, juce::dontSendNotification);
+    verticalScroll = vScrollBar.getCurrentRangeStart();
+}
+
+//==============================================================================
+// Zoom / navigation
+
+void ArrangementView::zoomToFit()
+{
+    const auto tracks = engine.getAllTracks();
+    juce::int64 maxEnd = projectEnd();
+    if (maxEnd <= 0)
+        maxEnd = (juce::int64) (engine.getEffectiveSampleRate() * minTimelineSeconds);
+
+    samplesPerPixel = juce::jlimit(minSamplesPerPixel, maxSamplesPerPixel,
+                                   (double) maxEnd / contentRect().getWidth());
+    viewStart = 0;
+    verticalScroll = 0;
+    if (!tracks.empty())
+    {
+        const double viewH = contentRect().getHeight() - rulerHeight;
+        laneHeight = juce::jlimit(minLaneHeight, maxLaneHeight, viewH / (double) tracks.size());
+    }
+    resized(); // re-syncs the scrollbars
+    repaint();
+}
+
+void ArrangementView::zoomHorizontal(double factor)
+{
+    // Zoom around the view centre
+    setSamplesPerPixelAround(samplesPerPixel * factor,
+                             (float) contentRect().getWidth() * 0.5f);
+}
+
+void ArrangementView::zoomTrackHeightAround(double factor, int anchorLane)
+{
+    const double newLaneHeight = juce::jlimit(minLaneHeight, maxLaneHeight, laneHeight * factor);
+    if (newLaneHeight == laneHeight)
+        return;
+    const double oldTop = rulerHeight + anchorLane * laneHeight - verticalScroll;
+    laneHeight = newLaneHeight;
+    verticalScroll = juce::jmax(0.0,
+        verticalScroll + (rulerHeight + anchorLane * laneHeight - verticalScroll) - oldTop);
+    resized(); // re-syncs the scrollbars
+    repaint();
+}

@@ -1,0 +1,854 @@
+// The mixer's channel strips: TrackStrip (one per audio/midi/group track)
+// and MasterStrip (the master bus, unified with the track strips: INSERT and
+// POST-FADER plugin sections, M/S, pan, fused fader-meter). Covers strip
+// construction, layout, the 30 Hz engine-state sync, routing combo management
+// and the FX "+" buttons. The slot-level child components (insert/send slots,
+// add buttons, splitter bars) live in MixerStripComponents.cpp; the panel
+// itself in MixerPanel.cpp.
+#include "MixerPanel.h"
+#include "../MixotypeLookAndFeel.h"
+#include "../../Utils/GainConversions.h"
+
+namespace
+{
+    // Shared peak-meter drawing for the track strips and the master strip.
+    // meterRect is the full desired bar area (the strips pass the fader
+    // column, which the fader slider overlays - UI_DESIGN.md §6.6 fader-meter
+    // fusion). The bar grows on a dB scale (peakToMeterLevel, GainConversions):
+    // 0 dBFS at the top, -60 dBFS at the bottom, with four segments getting
+    // progressively finer towards the top (6 dB spans the top 20%). Band
+    // thresholds are dBFS reference points: green < -12 dBFS, yellow
+    // -12..-6 dBFS, red ≥ -6 dBFS (UI_DESIGN.md §8.2).
+    void drawPeakMeter(juce::Graphics& g, float level, juce::Rectangle<int> meterRect)
+    {
+        meterRect = meterRect.reduced(1, 4);
+
+        g.setColour(MixotypeLookAndFeel::surfaceColour);
+        g.fillRoundedRectangle(meterRect.toFloat(), 1.0f);
+
+        const float normalizedLevel = peakToMeterLevel(juce::jlimit(0.0f, 1.0f, level));
+        const float levelH = meterRect.getHeight() * normalizedLevel;
+        if (levelH <= 0.0f)
+            return;
+
+        const float fTop = (float) meterRect.getBottom() - levelH;
+        const float fullTop = (float) meterRect.getY();
+        const float fullH = (float) meterRect.getHeight();
+        // Band boundaries positioned by dBFS reference points (inverse of the
+        // level mapping, so a level at a boundary lights exactly up to it):
+        // red ≥ -6 dBFS (top 20%), yellow -12..-6 dBFS, green < -12 dBFS.
+        // Bands are non-overlapping slices of the full bar, each clipped to
+        // the fill [fTop, bottom] — a low level therefore shows green, a hot
+        // level shows red at the top.
+        const float errY  = fullTop + fullH * (1.0f - peakToMeterLevel(0.5f));  //  -6 dBFS
+        const float warnY = fullTop + fullH * (1.0f - peakToMeterLevel(0.25f)); // -12 dBFS
+
+        const auto drawBand = [&](float bandTop, float bandBottom, juce::Colour c)
+        {
+            const float top = juce::jmax(fTop, bandTop);
+            const float bottom = juce::jmin((float) meterRect.getBottom(), bandBottom);
+            if (bottom > top)
+            {
+                g.setColour(c);
+                g.fillRect((float) meterRect.getX(), top, (float) meterRect.getWidth(),
+                           bottom - top);
+            }
+        };
+        drawBand(fullTop, errY, MixotypeLookAndFeel::stateError);       // red   ≥ -6 dBFS
+        drawBand(errY, warnY, MixotypeLookAndFeel::stateWarning);       // yellow -12..-6 dBFS
+        drawBand(warnY, (float) meterRect.getBottom(), MixotypeLookAndFeel::stateSuccess); // green < -12 dBFS
+    }
+
+    // Peak hold with exponential decay; shared by both strip types.
+    float decayPeak(float current, float newPeak)
+    {
+        constexpr float decayFactor = 0.82f;
+        return juce::jmax(juce::jmin(1.0f, newPeak), current * decayFactor);
+    }
+
+    class PanSliderLookAndFeel : public MixotypeLookAndFeel
+    {
+    public:
+        void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
+                              float sliderPos, float minSliderPos, float maxSliderPos,
+                              const juce::Slider::SliderStyle style,
+                              juce::Slider& slider) override
+        {
+            if (style != juce::Slider::LinearHorizontal)
+            {
+                MixotypeLookAndFeel::drawLinearSlider(g, x, y, width, height, sliderPos,
+                                                      minSliderPos, maxSliderPos, style, slider);
+                return;
+            }
+
+            juce::Rectangle<float> track((float) x, (float) y + (height - sliderTrackWidth) * 0.5f,
+                                         (float) width, sliderTrackWidth);
+            g.setColour(faderTrackColour);
+            g.fillRoundedRectangle(track, 2.0f);
+
+            // Centre tick (prototype .pan-slider-center): a 1px × 8px vertical
+            // line at the 50% position.
+            const float centreX = (float) x + width * 0.5f;
+            g.setColour(textTertiary);
+            g.fillRect(centreX - 0.5f, (float) y + (height - 8.0f) * 0.5f, 1.0f, 8.0f);
+
+            // accent fill extends from the centre towards the current value
+            juce::Rectangle<float> accent = track;
+            if (sliderPos >= centreX)
+                accent = accent.withLeft(centreX).withRight(sliderPos);
+            else
+                accent = accent.withRight(centreX).withLeft(sliderPos);
+
+            g.setColour(accentColour.withAlpha(0.9f));
+            g.fillRoundedRectangle(accent, 2.0f);
+
+            juce::Rectangle<float> thumb(sliderPos - sliderThumbSize * 0.5f,
+                                         (float) y + (height - sliderThumbSize) * 0.5f,
+                                         sliderThumbSize, sliderThumbSize);
+            g.setColour(textColour);
+            g.fillRoundedRectangle(thumb, cornerRadius);
+        }
+    };
+
+    // The mixer volume fader (UI_DESIGN.md §6.6, deviation log #26): the
+    // level meter sits in a column LEFT of the fader, so this LAF draws no
+    // background at all - just a thin bright white track line and a solid
+    // wide/low thumb with real-fader proportions. No accent fill: the thumb
+    // position itself carries the value.
+    class FaderMeterLookAndFeel : public MixotypeLookAndFeel
+    {
+    public:
+        void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
+                              float sliderPos, float minSliderPos, float maxSliderPos,
+                              const juce::Slider::SliderStyle style,
+                              juce::Slider& slider) override
+        {
+            if (style != juce::Slider::LinearVertical)
+            {
+                MixotypeLookAndFeel::drawLinearSlider(g, x, y, width, height, sliderPos,
+                                                      minSliderPos, maxSliderPos, style, slider);
+                return;
+            }
+
+            // Track: a thin bright white line, centred in the fader column.
+            juce::Rectangle<float> track((float) x + (width - faderLineWidth) * 0.5f,
+                                         (float) y, faderLineWidth, (float) height);
+            g.setColour(juce::Colours::white.withAlpha(0.9f));
+            g.fillRoundedRectangle(track, 1.0f);
+
+            // Thumb: wide/low, real-fader proportions (§6.6).
+            juce::Rectangle<float> thumb((float) x + (width - faderThumbWidth) * 0.5f,
+                                         sliderPos - faderThumbHeight * 0.5f,
+                                         faderThumbWidth, faderThumbHeight);
+            g.setColour(textColour);
+            g.fillRoundedRectangle(thumb, cornerRadius);
+        }
+    };
+
+    // Shared M/S button wiring for both strip types (track strips / master):
+    // square toggle buttons bound to the track's mute/solo, one undo action
+    // per click. `getTrack` resolves the strip's track on every click, so the
+    // engine stays the single source of truth.
+    void setupMuteSoloButtons(juce::Component& owner, ProjectManager& projectManager,
+                              juce::ToggleButton& muteBtn, juce::ToggleButton& soloBtn,
+                              const std::function<Track*()>& getTrack)
+    {
+        muteBtn.setClickingTogglesState(true);
+        muteBtn.setButtonText("M");
+        muteBtn.setColour(juce::ToggleButton::textColourId, juce::Colours::white);
+        muteBtn.onClick = [&projectManager, &muteBtn, getTrack]
+        {
+            ProjectManager::UndoScope scope(projectManager);
+            if (auto* track = getTrack())
+                track->setMute(muteBtn.getToggleState());
+        };
+        owner.addAndMakeVisible(muteBtn);
+
+        soloBtn.setClickingTogglesState(true);
+        soloBtn.setButtonText("S");
+        soloBtn.setColour(juce::ToggleButton::textColourId, juce::Colours::white);
+        soloBtn.onClick = [&projectManager, &soloBtn, getTrack]
+        {
+            ProjectManager::UndoScope scope(projectManager);
+            if (auto* track = getTrack())
+                track->setSolo(soloBtn.getToggleState());
+        };
+        owner.addAndMakeVisible(soloBtn);
+    }
+
+    // Shared scrollable-list setup for the strips' viewports (inserts/sends
+    // on track strips, pre/post-fader on the master): thin scrollbar, no
+    // auto-hide, container attached.
+    void setupListViewport(juce::Viewport& viewport, juce::Component& container,
+                           juce::Component& owner, int scrollBarThickness)
+    {
+        viewport.setScrollBarsShown(true, false);
+        viewport.setScrollBarThickness(scrollBarThickness);
+        viewport.setViewedComponent(&container, false);
+        viewport.getVerticalScrollBar().setAutoHide(false);
+        owner.addAndMakeVisible(viewport);
+    }
+
+    // Shared fader + pan setup for both strip types (track strips / master):
+    // dB-tapered volume fader (normalizedToGain, GainConversions) and a
+    // centred pan slider, both wired to the engine through `getTrack` with
+    // one undo gesture per drag.
+    void setupFaderAndPan(juce::Component& owner, ProjectManager& projectManager,
+                          juce::Slider& volumeFader, juce::Slider& panSlider,
+                          std::unique_ptr<juce::LookAndFeel>& faderLookAndFeel,
+                          std::unique_ptr<juce::LookAndFeel>& panLookAndFeel,
+                          std::unique_ptr<ProjectManager::UndoScope>& undoScope,
+                          const std::function<Track*()>& getTrack)
+    {
+        panLookAndFeel = std::make_unique<PanSliderLookAndFeel>();
+        panSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        panSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        panSlider.setRange(-1.0, 1.0, 0.01);
+        panSlider.setDoubleClickReturnValue(true, 0.0);
+        panSlider.setLookAndFeel(panLookAndFeel.get());
+        ProjectManager::attachUndoGesture(panSlider, projectManager, undoScope);
+        panSlider.onValueChange = [&panSlider, getTrack]
+        {
+            if (auto* track = getTrack())
+                track->setPan((float) panSlider.getValue());
+        };
+        owner.addAndMakeVisible(panSlider);
+
+        faderLookAndFeel = std::make_unique<FaderMeterLookAndFeel>();
+        volumeFader.setSliderStyle(juce::Slider::LinearVertical);
+        volumeFader.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        // dB taper (GainConversions): the slider holds a normalized dB
+        // position 0..1 (bottom=-inf, top=+6 dB, 0 dB at ~1/3 from top); the
+        // linear gain is recovered by normalizedToGain. Both strip types use
+        // the same range, in lockstep with Track::setVolume's [0..2] clamp.
+        volumeFader.setRange(0.0, 1.0, 0.0);
+        // The fader draws on top of the meter (see paint/drawMeter): the LAF
+        // leaves the background transparent so the meter shows through.
+        volumeFader.setLookAndFeel(faderLookAndFeel.get());
+        ProjectManager::attachUndoGesture(volumeFader, projectManager, undoScope);
+        volumeFader.onValueChange = [&volumeFader, getTrack]
+        {
+            if (auto* track = getTrack())
+                track->setVolume(normalizedToGain((float) volumeFader.getValue()));
+        };
+        owner.addAndMakeVisible(volumeFader);
+    }
+}
+
+MixerPanel::TrackStrip::TrackStrip(int trackId_, MixerPanel& panelOwner)
+    : trackId(trackId_), owner(panelOwner)
+{
+    nameLabel.setText("Track", juce::dontSendNotification);
+    nameLabel.setJustificationType(juce::Justification::centred);
+    nameLabel.setFont(MixotypeLookAndFeel::uiFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .strip-name 14px Bold (name area 20px, UI_DESIGN.md §6.6)
+    nameLabel.setColour(juce::Label::textColourId, juce::Colours::white);
+    // The label swallows mouse events, so forward its double-clicks to this
+    // strip (which starts the rename; single clicks are not used here).
+    nameLabel.addMouseListener(this, false);
+    addAndMakeVisible(nameLabel);
+
+    rebuildRoutingItems();
+    outputRouting.onChange = [this]
+    {
+        ProjectManager::UndoScope scope(owner.projectManager);
+        if (auto* track = getTrack())
+        {
+            owner.engine.setTrackOutput(trackId, routingTargetForItemId(outputRouting.getSelectedId()));
+            // Re-align the combo to the engine's actual state immediately.
+            // The engine rejects invalid destinations silently, so on a
+            // rejected change this snaps the display back to the real target.
+            lastSyncedTarget = track->getOutputTarget();
+            outputRouting.setSelectedId(routingItemIdForTarget(lastSyncedTarget),
+                                        juce::dontSendNotification);
+        }
+    };
+    addAndMakeVisible(outputRouting);
+
+    addInsertBtn.onClick = [this] { showFxMenu(); };
+    addAndMakeVisible(addInsertBtn);
+
+    addSendBtn.onClick = [this] { owner.showSendMenu(trackId, -1); };
+    addAndMakeVisible(addSendBtn);
+
+    setupMuteSoloButtons(*this, owner.projectManager, muteBtn, soloBtn,
+                         [this] { return getTrack(); });
+
+    setupListViewport(insertViewport, insertContainer, *this, MixerPanel::scrollBarThickness);
+    setupListViewport(sendViewport, sendContainer, *this, MixerPanel::scrollBarThickness);
+
+    insertSplitter = std::make_unique<SplitterBar>(
+        [this](const juce::MouseEvent& e)
+        { owner.startSplitterDrag(insertViewport.getHeight(), volumeFader.getHeight(), true, e); },
+        [this](const juce::MouseEvent& e) { owner.dragSplitter(true, e); },
+        [this](const juce::MouseEvent& e) { owner.endSplitterDrag(); });
+    addAndMakeVisible(insertSplitter.get());
+    sendSplitter = std::make_unique<SplitterBar>(
+        [this](const juce::MouseEvent& e)
+        { owner.startSplitterDrag(insertViewport.getHeight(), volumeFader.getHeight(), false, e); },
+        [this](const juce::MouseEvent& e) { owner.dragSplitter(false, e); },
+        [this](const juce::MouseEvent& e) { owner.endSplitterDrag(); });
+    addAndMakeVisible(sendSplitter.get());
+
+    setupFaderAndPan(*this, owner.projectManager, volumeFader, panSlider,
+                     faderMeterLookAndFeel, panSliderLookAndFeel, undoScope,
+                     [this] { return getTrack(); });
+}
+
+Track* MixerPanel::TrackStrip::getTrack() const
+{
+    return owner.engine.getTrack(trackId);
+}
+
+MixerPanel::TrackStrip::~TrackStrip()
+{
+    // Detach the mouse listener from the label before this strip dies (the
+    // label is a member, destroyed after the destructor body).
+    nameLabel.removeMouseListener(this);
+}
+
+void MixerPanel::TrackStrip::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    // Only double-clicks on the name area start a rename; everything else in
+    // the strip is covered by its own child components (combos, sliders...).
+    if (e.eventComponent == &nameLabel)
+        startRename();
+}
+
+void MixerPanel::TrackStrip::startRename()
+{
+    if (renameOverlay.isEditing())
+        return;
+
+    if (auto* track = getTrack())
+        renameOverlay.show(*this, nameLabel.getBounds(), track->getName(),
+                           nameLabel.getFont(),
+                           [this](const juce::String& newName)
+        {
+            if (auto* t = getTrack())
+            {
+                if (newName != t->getName())
+                {
+                    ProjectManager::UndoScope scope(owner.projectManager);
+                    t->setName(newName);
+                }
+                nameLabel.setText(t->getName(), juce::dontSendNotification);
+            }
+        });
+}
+
+void MixerPanel::TrackStrip::rebuildRoutingItems()
+{
+    // Destinations: <None> (-2), the master bus (-1), then every group track
+    // in track id order. Rebuilding happens only when this set changed; the
+    // combo is otherwise left untouched so an open popup or pending selection
+    // survives.
+    std::vector<int> targets = { -2, -1 };
+    for (auto* t : owner.engine.getAllTracks())
+        if (t->getType() == Track::Type::Group)
+            targets.push_back(t->getId());
+
+    if (targets == routingTargets)
+        return;
+
+    routingTargets = std::move(targets);
+    outputRouting.clear(juce::dontSendNotification);
+    outputRouting.addItem("<None>", 1);
+    outputRouting.addItem("Master", 2);
+    for (int i = 2; i < (int) routingTargets.size(); ++i)
+        outputRouting.addItem(owner.engine.getTrack(routingTargets[i])->getName(), i + 1);
+
+    // Restore the selection after the rebuild (clear() drops it); do not
+    // re-enter onChange.
+    lastSyncedTarget = -2; // force the sync below to re-apply
+}
+
+int MixerPanel::TrackStrip::routingItemIdForTarget(int target) const
+{
+    for (int i = 0; i < (int) routingTargets.size(); ++i)
+        if (routingTargets[i] == target)
+            return i + 1;
+    return 0; // no matching item (e.g. stale target): combo shows nothing
+}
+
+int MixerPanel::TrackStrip::routingTargetForItemId(int itemId) const
+{
+    // The combo's items mirror routingTargets 1:1, so an out-of-range id is
+    // unreachable; fall back to master (-1) as a safe non-destructive default.
+    jassert(itemId > 0 && itemId <= (int) routingTargets.size());
+    if (itemId <= 0 || itemId > (int) routingTargets.size())
+        return -1;
+    return routingTargets[itemId - 1];
+}
+
+void MixerPanel::TrackStrip::paint(juce::Graphics& g)
+{
+    auto* track = getTrack();
+    if (track == nullptr)
+        return;
+
+    // Strip background (prototype .track-strip): panel colour.
+    const auto colors = track->getColors();
+    const bool isMuted = track->isMuted();
+    g.fillAll(MixotypeLookAndFeel::panelColour);
+
+    // Name area (top 20px, matching nameLabel's bounds in resized): painted
+    // with the track's own colour, like the colour bar in the track list
+    // (prototype .strip-name: track-colour background). 20px fits a 14px Bold
+    // track name (scales with the font scale; UI_DESIGN.md §6.6).
+    g.setColour(isMuted ? colors.muted : colors.base);
+    g.fillRect(juce::Rectangle<int>(0, 0, getWidth(), 20));
+
+    // Section label (prototype .section-label): 12px monospace SemiBold,
+    // secondary colour.
+    g.setColour(MixotypeLookAndFeel::textSecondary);
+    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::labelFontSize, juce::Font::bold));
+    g.drawText("INSERT", insertLabelArea, juce::Justification::centredLeft);
+    g.drawText("SENDS", sendsLabelArea, juce::Justification::centredLeft);
+
+    drawMeter(g);
+}
+
+void MixerPanel::TrackStrip::updateMeter()
+{
+    if (auto* track = getTrack())
+        meterLevel = decayPeak(meterLevel, track->getOutputPeak());
+}
+
+void MixerPanel::TrackStrip::drawMeter(juce::Graphics& g)
+{
+    // Level meter LEFT of the fader (UI_DESIGN.md §6.6): a fixed-width column
+    // with the same height as the fader area, carved out of it in resized().
+    drawPeakMeter(g, meterLevel, meterArea);
+}
+
+void MixerPanel::TrackStrip::resized()
+{
+    // Fixed-width strip (UI_DESIGN.md §6.6), top to bottom:
+    // name area 20px → routing combo 24px → INSERT section (24px label row
+    // + slot list) → splitter → SENDS section → splitter → M/S 28px → pan
+    // 22px → fader (remaining height; the level meter is fused into the
+    // fader area). The name area / label rows scale up with the font scale
+    // (UI_DESIGN.md §6.6, deviation log #14).
+    auto area = getLocalBounds();
+
+    nameLabel.setBounds(area.removeFromTop(20));
+    area.removeFromTop(2);
+
+    outputRouting.setBounds(area.removeFromTop(24).reduced(4, 1)); // §5.7 routing combo 24px
+    area.removeFromTop(2);
+
+    static constexpr int labelHeight = 24;  // section label row (prototype .section-header 24px)
+    static constexpr int panHeight = 22;
+    static constexpr int mutesHeight = 28;
+    static constexpr int rowPitch = 28; // 26px slot + 2px gap (§5.10: slots 26px tall)
+
+    // "INSERT" label row: text on the left, the transparent "+" add button
+    // right-aligned in the same row (label height, no background).
+    auto labelRow = area.removeFromTop(labelHeight);
+    insertLabelArea = labelRow.reduced(4, 0);
+    addInsertBtn.setBounds(labelRow.removeFromRight(18).reduced(2, 2));
+    area.removeFromTop(2);
+
+    // Height budget (shared with the master strip, see
+    // computeStripHeightBudget): the fader keeps its minimum at any panel
+    // height, then pan/mutes/send label/splitters are fixed, and the
+    // insert/send lists take what is left (sends at most 2 rows by default).
+    // The splitter bars let the user redistribute: the insert splitter moves
+    // height between the two lists, the send splitter moves height between
+    // the send list and the fader (mutes/pan stay fixed).
+    const auto budget = MixerPanel::computeStripHeightBudget(area.getHeight(),
+                                                             owner.userInsertH,
+                                                             owner.userFaderH);
+
+    insertViewport.setBounds(area.removeFromTop(budget.insertViewH));
+    insertSplitter->setBounds(area.removeFromTop(MixerPanel::splitterThickness));
+
+    auto sendLabelRow = area.removeFromTop(labelHeight);
+    sendsLabelArea = sendLabelRow.reduced(4, 0);
+    addSendBtn.setBounds(sendLabelRow.removeFromRight(18).reduced(2, 2));
+    area.removeFromTop(2);
+
+    sendViewport.setBounds(area.removeFromTop(budget.postViewH));
+    sendSplitter->setBounds(area.removeFromTop(MixerPanel::splitterThickness));
+
+    auto mutesArea = area.removeFromTop(mutesHeight);
+    muteBtn.setBounds(mutesArea.removeFromLeft(mutesArea.getWidth() / 2).reduced(2));
+    soloBtn.setBounds(mutesArea.reduced(2));
+
+    panSlider.setBounds(area.removeFromTop(panHeight).reduced(4, 2));
+
+    // Fader area: a fixed-width level-meter column on the left (painted in
+    // drawMeter), the fader on the right (UI_DESIGN.md §6.6). The gap before
+    // the meter keeps breathing room off the strip's left edge.
+    auto faderArea = area.reduced(4, 2);
+    faderArea.removeFromLeft(MixotypeLookAndFeel::mixerMeterLeftGap);
+    meterArea = faderArea.removeFromLeft(MixotypeLookAndFeel::mixerMeterWidth);
+    volumeFader.setBounds(faderArea);
+
+    // --- insert list content (all plugins; scrolls when space is short) ---
+    insertSlots.clear();
+    if (auto* track = getTrack())
+    {
+        const int numPlugins = track->getNumPlugins();
+        for (int i = 0; i < numPlugins; ++i)
+        {
+            auto slot = std::make_unique<InsertSlot>(i, trackId, owner);
+            auto* plugin = track->getPlugin(i);
+            if (plugin)
+                slot->pluginNameLabel.setText(plugin->getName(), juce::dontSendNotification);
+            slot->pluginInstance = plugin;
+            slot->bypassBtn.setToggleState(track->isPluginBypassed(i), juce::dontSendNotification);
+            insertContainer.addAndMakeVisible(slot.get());
+            insertSlots.add(std::move(slot));
+        }
+    }
+
+    const int insertContentH = insertSlots.size() * rowPitch;
+    // The bar is always shown, so the content must stay clear of its track.
+    const int insertListW = juce::jmax(0, insertViewport.getWidth() - MixerPanel::scrollBarThickness);
+    insertContainer.setBounds(0, 0, insertListW, insertContentH);
+    for (int i = 0; i < insertSlots.size(); ++i)
+        insertSlots[i]->setBounds(0, i * rowPitch, insertListW, 26);
+
+    // --- sends list content (one slot per configured send) ---
+    rebuildSendSlots();
+    const int sendContentH = sendSlots.size() * rowPitch;
+    const int sendListW = juce::jmax(0, sendViewport.getWidth() - MixerPanel::scrollBarThickness);
+    sendContainer.setBounds(0, 0, sendListW, sendContentH);
+    for (int i = 0; i < sendSlots.size(); ++i)
+        sendSlots[i]->setBounds(0, i * rowPitch, sendListW, 26);
+
+    // Force the bars to redraw after a layout pass: their visibility/range
+    // updates alone do not always schedule a repaint, leaving them invisible.
+    insertViewport.getVerticalScrollBar().repaint();
+    sendViewport.getVerticalScrollBar().repaint();
+}
+
+void MixerPanel::TrackStrip::updateFromTrack()
+{
+    auto* track = getTrack();
+    if (track == nullptr)
+        return;
+
+    volumeFader.setValue(gainToNormalized(track->getVolume()), juce::dontSendNotification);
+    panSlider.setValue(track->getPan(), juce::dontSendNotification);
+    muteBtn.setToggleState(track->isMuted(), juce::dontSendNotification);
+    soloBtn.setToggleState(track->isSoloed(), juce::dontSendNotification);
+
+    // Bypass state can change through other paths than the button itself
+    // (the insert-slot right-click menu, RPC commands, the FX menu), so each
+    // slot's button must be re-synced from the engine every tick - the button
+    // is a projection of the engine state, not an independent copy.
+    for (int i = 0; i < insertSlots.size(); ++i)
+    {
+        const bool bypassed = track->isPluginBypassed(i);
+        if (insertSlots[i]->bypassBtn.getToggleState() != bypassed)
+            insertSlots[i]->bypassBtn.setToggleState(bypassed, juce::dontSendNotification);
+    }
+
+    nameLabel.setText(track->getName(), juce::dontSendNotification);
+
+    // Keep the routing combo in sync: refresh its item list only when the set
+    // of destinations changed. The selection is only re-applied when the
+    // engine's target differs from the last synced one - otherwise a choice
+    // the user just made in the popup would be overwritten by this 30 Hz loop
+    // before the combo's asynchronous onChange has had a chance to apply it.
+    rebuildRoutingItems();
+    const int engineTarget = track->getOutputTarget();
+    if (engineTarget != lastSyncedTarget)
+    {
+        lastSyncedTarget = engineTarget;
+        outputRouting.setSelectedId(routingItemIdForTarget(engineTarget),
+                                    juce::dontSendNotification);
+    }
+
+    // The chain changed (a plugin was added/removed/moved while the strip was
+    // visible): flag the panel to rebuild this strip AFTER its timer loop has
+    // finished. Rebuilding here would destroy this strip mid-iteration
+    // (use-after-free). Move up/down swaps instances without changing the
+    // count, so the per-slot instance pointers are compared as well.
+    bool chainChanged = insertSlots.size() != track->getNumPlugins();
+    for (int i = 0; i < insertSlots.size() && !chainChanged; ++i)
+        chainChanged = (insertSlots[i]->pluginInstance != track->getPlugin(i));
+    if (chainChanged || sendSlots.size() != track->getNumSends())
+        needsRebuild = true;
+}
+
+void MixerPanel::TrackStrip::rebuildSendSlots()
+{
+    sendSlots.clear();
+    auto* track = getTrack();
+    if (track == nullptr)
+        return;
+
+    const auto targets = track->getSendTargets();
+    for (int i = 0; i < (int) targets.size(); ++i)
+    {
+        auto slot = std::make_unique<SendSlot>(i, trackId, owner);
+        slot->setTargetName(targetNameFor(targets[i]));
+        sendContainer.addAndMakeVisible(slot.get());
+        sendSlots.add(std::move(slot));
+    }
+}
+
+juce::String MixerPanel::TrackStrip::targetNameFor(int target) const
+{
+    if (target == -1)
+        return "Master";
+    if (auto* t = owner.engine.getTrack(target))
+        return t->getName();
+    return "?"; // stale destination (should not happen; engine cleans up)
+}
+
+void MixerPanel::TrackStrip::showFxMenu()
+{
+    // The "+" button pops the plugin browser (shared panel logic) to add a
+    // plugin to this track's pre-fader chain.
+    owner.showPluginBrowserFor(trackId, addInsertBtn.getScreenBounds(), false);
+}
+
+//==============================================================================
+
+MixerPanel::MasterStrip::MasterStrip(MixerPanel& panelOwner)
+    : owner(panelOwner)
+{
+    nameLabel.setText("Master", juce::dontSendNotification);
+    nameLabel.setJustificationType(juce::Justification::centred);
+    nameLabel.setFont(MixotypeLookAndFeel::uiFont(MixotypeLookAndFeel::fontSm, juce::Font::bold));
+    nameLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textOnAccent()); // prototype .master-strip .strip-name
+    addAndMakeVisible(nameLabel);
+
+    addPreBtn.onClick = [this] { showFxMenu(false); };
+    addAndMakeVisible(addPreBtn);
+    addPostBtn.onClick = [this] { showFxMenu(true); };
+    addAndMakeVisible(addPostBtn);
+
+    setupListViewport(preViewport, preContainer, *this, MixerPanel::scrollBarThickness);
+    setupListViewport(postViewport, postContainer, *this, MixerPanel::scrollBarThickness);
+
+    // Splitter bars, same roles as the track strips' insert/send splitters:
+    // the insert splitter redistributes height between the pre- and post-
+    // fader lists, the post splitter moves height between the post-fader
+    // list and the fader below. Both drive the shared panel-level heights,
+    // so all channels stay aligned.
+    insertSplitter = std::make_unique<SplitterBar>(
+        [this](const juce::MouseEvent& e)
+        { owner.startSplitterDrag(preViewport.getHeight(), volumeFader.getHeight(), true, e); },
+        [this](const juce::MouseEvent& e) { owner.dragSplitter(true, e); },
+        [this](const juce::MouseEvent& e) { owner.endSplitterDrag(); });
+    addAndMakeVisible(insertSplitter.get());
+    postSplitter = std::make_unique<SplitterBar>(
+        [this](const juce::MouseEvent& e)
+        { owner.startSplitterDrag(preViewport.getHeight(), volumeFader.getHeight(), false, e); },
+        [this](const juce::MouseEvent& e) { owner.dragSplitter(false, e); },
+        [this](const juce::MouseEvent& e) { owner.endSplitterDrag(); });
+    addAndMakeVisible(postSplitter.get());
+
+    setupMuteSoloButtons(*this, owner.projectManager, muteBtn, soloBtn,
+                         [this] { return owner.engine.getTrack(Engine::masterTrackId); });
+
+    setupFaderAndPan(*this, owner.projectManager, volumeFader, panSlider,
+                     faderMeterLookAndFeel, panSliderLookAndFeel, undoScope,
+                     [this] { return owner.engine.getTrack(Engine::masterTrackId); });
+}
+
+void MixerPanel::MasterStrip::paint(juce::Graphics& g)
+{
+    // Unified with the track strips: same panel background; only the name bar
+    // is accent-coloured to mark the master's identity (UI_DESIGN.md §6.6).
+    g.fillAll(MixotypeLookAndFeel::panelColour);
+    g.setColour(MixotypeLookAndFeel::accentColour);
+    g.fillRect(juce::Rectangle<int>(0, 0, getWidth(), 20));
+
+    // Section labels (prototype .section-label): 12px monospace SemiBold,
+    // secondary colour.
+    g.setColour(MixotypeLookAndFeel::textSecondary);
+    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::labelFontSize, juce::Font::bold));
+    g.drawText("INSERT", preLabelArea, juce::Justification::centredLeft);
+    g.drawText("POST-FADER", postLabelArea, juce::Justification::centredLeft);
+
+    drawMeter(g);
+}
+
+void MixerPanel::MasterStrip::updateMeter()
+{
+    meterLevel = decayPeak(meterLevel, owner.engine.getMasterPeak());
+}
+
+void MixerPanel::MasterStrip::drawMeter(juce::Graphics& g)
+{
+    // Level meter LEFT of the fader, same as the track strips: a fixed-width
+    // column with the same height as the fader area (resized() carved it out).
+    drawPeakMeter(g, meterLevel, meterArea);
+}
+
+void MixerPanel::MasterStrip::resized()
+{
+    // Master strip (UI_DESIGN.md §6.6), top to bottom: accent name bar 20px →
+    // INSERT section (24px label row + pre-fader slot list) → splitter →
+    // POST-FADER section (24px label row + post-fader slot list) → splitter →
+    // M/S 28px → pan 22px → fader (remaining, min 130px) with the level meter
+    // column on its left. The POST-FADER section sits where the track strips'
+    // send section sits, and the two splitter bars behave the same
+    // (computeStripHeightBudget + panel-level userInsertH/userFaderH), so the
+    // master's section heights track the other channels' layout. No routing
+    // combo and no sends: the master is the terminal output.
+    auto area = getLocalBounds();
+
+    nameLabel.setBounds(area.removeFromTop(20));
+    area.removeFromTop(2);
+
+    static constexpr int labelHeight = 24;  // section label row
+    static constexpr int panHeight = 22;
+    static constexpr int mutesHeight = 28;
+    static constexpr int rowPitch = 28; // 26px slot + 2px gap
+
+    auto insertLabelRow = area.removeFromTop(labelHeight);
+    preLabelArea = insertLabelRow.reduced(4, 0);
+    addPreBtn.setBounds(insertLabelRow.removeFromRight(18).reduced(2, 2));
+    area.removeFromTop(2);
+
+    // Same height budget as the track strips: fader keeps its minimum, then
+    // the post-fader list defaults to 2 rows, and the pre-fader list takes
+    // the rest (computeStripHeightBudget, panel-level splitter values).
+    const auto budget = MixerPanel::computeStripHeightBudget(area.getHeight(),
+                                                             owner.userInsertH,
+                                                             owner.userFaderH);
+
+    preViewport.setBounds(area.removeFromTop(budget.insertViewH));
+    insertSplitter->setBounds(area.removeFromTop(MixerPanel::splitterThickness));
+
+    auto postLabelRow = area.removeFromTop(labelHeight);
+    postLabelArea = postLabelRow.reduced(4, 0);
+    addPostBtn.setBounds(postLabelRow.removeFromRight(18).reduced(2, 2));
+    area.removeFromTop(2);
+
+    postViewport.setBounds(area.removeFromTop(budget.postViewH));
+    postSplitter->setBounds(area.removeFromTop(MixerPanel::splitterThickness));
+
+    auto mutesArea = area.removeFromTop(mutesHeight);
+    muteBtn.setBounds(mutesArea.removeFromLeft(mutesArea.getWidth() / 2).reduced(2));
+    soloBtn.setBounds(mutesArea.reduced(2));
+
+    panSlider.setBounds(area.removeFromTop(panHeight).reduced(4, 2));
+
+    // Fader area: level-meter column on the left, fader on the right. The
+    // gap before the meter keeps breathing room off the strip's left edge.
+    auto faderArea = area.reduced(4, 2);
+    faderArea.removeFromLeft(MixotypeLookAndFeel::mixerMeterLeftGap);
+    meterArea = faderArea.removeFromLeft(MixotypeLookAndFeel::mixerMeterWidth);
+    volumeFader.setBounds(faderArea);
+
+    // --- pre-fader slot list (all plugins; scrolls when space is short) ---
+    rebuildPreSlots();
+    const int preContentH = preSlots.size() * rowPitch;
+    const int preListW = juce::jmax(0, preViewport.getWidth() - MixerPanel::scrollBarThickness);
+    preContainer.setBounds(0, 0, preListW, preContentH);
+    for (int i = 0; i < preSlots.size(); ++i)
+        preSlots[i]->setBounds(0, i * rowPitch, preListW, 26);
+
+    // --- post-fader slot list ---
+    rebuildPostSlots();
+    const int postContentH = postSlots.size() * rowPitch;
+    const int postListW = juce::jmax(0, postViewport.getWidth() - MixerPanel::scrollBarThickness);
+    postContainer.setBounds(0, 0, postListW, postContentH);
+    for (int i = 0; i < postSlots.size(); ++i)
+        postSlots[i]->setBounds(0, i * rowPitch, postListW, 26);
+
+    // Force the bars to redraw after a layout pass (their visibility/range
+    // updates alone do not always schedule a repaint).
+    preViewport.getVerticalScrollBar().repaint();
+    postViewport.getVerticalScrollBar().repaint();
+}
+
+void MixerPanel::MasterStrip::refreshFromEngine()
+{
+    auto* master = owner.engine.getTrack(Engine::masterTrackId);
+    if (master == nullptr)
+        return;
+
+    volumeFader.setValue(gainToNormalized(master->getVolume()), juce::dontSendNotification);
+    panSlider.setValue(master->getPan(), juce::dontSendNotification);
+    muteBtn.setToggleState(master->isMuted(), juce::dontSendNotification);
+    soloBtn.setToggleState(master->isSoloed(), juce::dontSendNotification);
+
+    // Bypass state can change through other paths than the button itself
+    // (slot right-click menu, RPC commands, the FX menu), so each slot's
+    // button must be re-synced from the engine every tick - the button is a
+    // projection of the engine state, not an independent copy.
+    for (int i = 0; i < preSlots.size(); ++i)
+    {
+        const bool bypassed = master->isPluginBypassed(i);
+        if (preSlots[i]->bypassBtn.getToggleState() != bypassed)
+            preSlots[i]->bypassBtn.setToggleState(bypassed, juce::dontSendNotification);
+    }
+    for (int i = 0; i < postSlots.size(); ++i)
+    {
+        const bool bypassed = master->isPostFaderPluginBypassed(i);
+        if (postSlots[i]->bypassBtn.getToggleState() != bypassed)
+            postSlots[i]->bypassBtn.setToggleState(bypassed, juce::dontSendNotification);
+    }
+
+    // The chains changed (plugin added/removed/moved while the strip was
+    // visible): flag the panel to rebuild this strip AFTER its timer loop has
+    // finished (rebuilding here would destroy this strip mid-iteration).
+    // Move up/down swaps instances without changing the count, so the
+    // per-slot instance pointers are compared as well.
+    bool chainChanged = preSlots.size() != master->getNumPlugins();
+    for (int i = 0; i < preSlots.size() && !chainChanged; ++i)
+        chainChanged = (preSlots[i]->pluginInstance != master->getPlugin(i));
+    if (!chainChanged)
+    {
+        chainChanged = postSlots.size() != master->getNumPostFaderPlugins();
+        for (int i = 0; i < postSlots.size() && !chainChanged; ++i)
+            chainChanged = (postSlots[i]->pluginInstance != master->getPostFaderPlugin(i));
+    }
+    needsRebuild = chainChanged;
+}
+
+void MixerPanel::MasterStrip::rebuildPreSlots()
+{
+    preSlots.clear();
+    auto* master = owner.engine.getTrack(Engine::masterTrackId);
+    if (master == nullptr)
+        return;
+
+    const int numPlugins = master->getNumPlugins();
+    for (int i = 0; i < numPlugins; ++i)
+    {
+        auto slot = std::make_unique<InsertSlot>(i, Engine::masterTrackId, owner, false);
+        if (auto* plugin = master->getPlugin(i))
+            slot->pluginNameLabel.setText(plugin->getName(), juce::dontSendNotification);
+        slot->pluginInstance = master->getPlugin(i);
+        slot->bypassBtn.setToggleState(master->isPluginBypassed(i), juce::dontSendNotification);
+        preContainer.addAndMakeVisible(slot.get());
+        preSlots.add(std::move(slot));
+    }
+}
+
+void MixerPanel::MasterStrip::rebuildPostSlots()
+{
+    postSlots.clear();
+    auto* master = owner.engine.getTrack(Engine::masterTrackId);
+    if (master == nullptr)
+        return;
+
+    const int numPlugins = master->getNumPostFaderPlugins();
+    for (int i = 0; i < numPlugins; ++i)
+    {
+        auto slot = std::make_unique<InsertSlot>(i, Engine::masterTrackId, owner, true);
+        if (auto* plugin = master->getPostFaderPlugin(i))
+            slot->pluginNameLabel.setText(plugin->getName(), juce::dontSendNotification);
+        slot->pluginInstance = master->getPostFaderPlugin(i);
+        slot->bypassBtn.setToggleState(master->isPostFaderPluginBypassed(i), juce::dontSendNotification);
+        postContainer.addAndMakeVisible(slot.get());
+        postSlots.add(std::move(slot));
+    }
+}
+
+void MixerPanel::MasterStrip::showFxMenu(bool postFader)
+{
+    const auto anchor = postFader ? addPostBtn.getScreenBounds()
+                                  : addPreBtn.getScreenBounds();
+    owner.showPluginBrowserFor(Engine::masterTrackId, anchor, postFader);
+}

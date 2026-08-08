@@ -1,0 +1,818 @@
+#include "ProjectManager.h"
+#include "../Utils/AudioFileUtils.h"
+#include "../Utils/AppLogger.h"
+
+namespace
+{
+    const juce::Identifier projectTag("MixotypeProject");
+    const juce::Identifier transportTag("Transport");
+    const juce::Identifier trackTag("Track");
+    const juce::Identifier clipTag("Clip");
+    const juce::Identifier pluginTag("Plugin");
+    const juce::Identifier parameterTag("Parameter");
+    const juce::Identifier stateTag("State");
+    const juce::Identifier automationTag("Automation");
+    const juce::Identifier pointTag("Point");
+    const juce::Identifier sendTag("Send");
+
+    // The device currently runs at `rate`?
+    bool isDeviceRunningAt(juce::AudioDeviceManager& dm, double rate)
+    {
+        auto* device = dm.getCurrentAudioDevice();
+        if (device == nullptr)
+            return true; // no device: nothing to verify/switch
+        const double actual = device->getCurrentSampleRate();
+        return actual <= 0.0 || juce::approximatelyEqual(actual, rate);
+    }
+}
+
+ProjectManager::ProjectManager(Engine& e, PluginFactory& pf, juce::AudioDeviceManager& dm)
+    : engine(e), pluginFactory(pf), deviceManager(dm) {}
+
+void ProjectManager::attachUndoGesture(juce::Slider& slider, ProjectManager& pm,
+                                       std::unique_ptr<UndoScope>& scope)
+{
+    slider.onDragStart = [&pm, &scope] { scope = std::make_unique<UndoScope>(pm); };
+    slider.onDragEnd = [&scope] { scope.reset(); };
+}
+
+juce::Result ProjectManager::switchDeviceToSampleRate(double targetRate)
+{
+    if (targetRate <= 0.0 || isDeviceRunningAt(deviceManager, targetRate))
+        return juce::Result::ok();
+
+    auto setup = deviceManager.getAudioDeviceSetup();
+    if (setup.outputDeviceName.isEmpty() && setup.inputDeviceName.isEmpty())
+        return juce::Result::ok(); // no device configured: nothing to switch
+
+    setup.sampleRate = targetRate;
+    // Re-open the same device at the requested rate. treatAsChosenDevice=false
+    // keeps the user's chosen settings in Audio Settings untouched - the
+    // switch is a project-driven, temporary configuration.
+    const auto error = deviceManager.setAudioDeviceSetup(setup, false);
+
+    if (error.isNotEmpty() || !isDeviceRunningAt(deviceManager, targetRate))
+    {
+        const double actual = deviceManager.getCurrentAudioDevice() != nullptr
+            ? deviceManager.getCurrentAudioDevice()->getCurrentSampleRate() : 0.0;
+        return juce::Result::fail("Cannot set the audio device to "
+            + juce::String((int) juce::roundToInt(targetRate)) + " Hz"
+            + (actual > 0 ? " (device is running at " + juce::String((int) juce::roundToInt(actual)) + " Hz)" : "")
+            + ". Change it in Audio Settings.");
+    }
+    MIXO_LOG("project: audio device switched to " << (int) juce::roundToInt(targetRate) << " Hz");
+    return juce::Result::ok();
+}
+
+juce::Result ProjectManager::newProject(double sampleRate, int bitDepth)
+{
+    if (engine.isPlaying())
+        return juce::Result::fail("Stop transport first");
+
+    if (sampleRate > 0.0)
+    {
+        const auto deviceResult = switchDeviceToSampleRate(sampleRate);
+        if (deviceResult.failed())
+            return deviceResult; // refuse to create a project at a rate we cannot play
+    }
+
+    engine.clearAllTracks();
+    engine.getAutomation().clearAll();
+    engine.setBPM(120.0);
+    engine.setTimeSignature(4, 4);
+    engine.setLoopEnabled(false);
+    engine.setLoopRegion(0, 1);
+    engine.setMasterVolume(1.0f);
+    engine.setPosition(0);
+    projectSampleRate = sampleRate > 0.0 ? sampleRate : engine.getEffectiveSampleRate();
+    bitDepth = (bitDepth == 16 || bitDepth == 24) ? bitDepth : 32;
+    currentFile = juce::File();
+    undoStack.clear();
+    redoStack.clear();
+    pending.active = false;
+    dirty = false;
+    projectOpen = true;
+    return juce::Result::ok();
+}
+
+void ProjectManager::closeProject()
+{
+    if (engine.isPlaying())
+        engine.stop();
+
+    // Reset the engine to its minimal state (the master bus survives
+    // clearAllTracks, reset to its defaults) and drop every piece of project
+    // metadata. The audio device is intentionally left untouched.
+    engine.clearAllTracks();
+    engine.getAutomation().clearAll();
+    engine.setBPM(120.0);
+    engine.setTimeSignature(4, 4);
+    engine.setLoopEnabled(false);
+    engine.setLoopRegion(0, 1);
+    engine.setMasterVolume(1.0f);
+    engine.setPosition(0);
+    currentFile = juce::File();
+    projectName = "Mixotype Project";
+    projectSampleRate = 0.0;
+    bitDepth = 32;
+    undoStack.clear();
+    redoStack.clear();
+    pending.active = false;
+    dirty = false;
+    projectOpen = false;
+}
+
+juce::Result ProjectManager::save(const juce::File& file)
+{
+    const auto tree = buildProjectTree();
+    if (file.replaceWithText(tree.toXmlString()))
+    {
+        currentFile = file;
+        dirty = false;
+        return juce::Result::ok();
+    }
+    return juce::Result::fail("Cannot write project file: " + file.getFullPathName());
+}
+
+juce::Result ProjectManager::load(const juce::File& file)
+{
+    if (engine.isPlaying())
+        return juce::Result::fail("Stop transport before loading a project");
+
+    const auto xml = juce::XmlDocument::parse(file);
+    if (xml == nullptr)
+        return juce::Result::fail("Cannot parse project file: " + file.getFullPathName());
+
+    const auto tree = juce::ValueTree::fromXml(*xml);
+    if (!tree.hasType(projectTag))
+        return juce::Result::fail("Not a Mixotype project file");
+
+    // Project metadata; old files (no attributes) keep the current device rate.
+    projectSampleRate = tree.getProperty("sampleRate", 0.0);
+    bitDepth = static_cast<int>(tree.getProperty("bitDepth", 32));
+    copyAudioOnImport = static_cast<int>(tree.getProperty("copyAudioOnImport", 1)) != 0;
+
+    // Try to enforce the project sample rate; failure is not fatal - clips
+    // are loaded resampled to whatever rate the device actually runs at.
+    if (projectSampleRate > 0.0)
+    {
+        const auto deviceResult = switchDeviceToSampleRate(projectSampleRate);
+        if (deviceResult.failed())
+            MIXO_LOG("project: " << deviceResult.getErrorMessage());
+    }
+
+    const auto result = applyProjectTree(tree, file);
+    if (result.wasOk())
+    {
+        currentFile = file;
+        dirty = false;
+        projectOpen = true;
+    }
+    return result;
+}
+
+//==============================================================================
+// Undo / redo
+
+juce::String ProjectManager::captureStateXml() const
+{
+    return buildProjectTree().toXmlString();
+}
+
+juce::Result ProjectManager::restoreStateXml(const juce::String& xml)
+{
+    if (engine.isPlaying())
+        return juce::Result::fail("Stop transport before restoring");
+
+    const auto tree = juce::ValueTree::fromXml(xml);
+    if (!tree.hasType(projectTag))
+        return juce::Result::fail("Not a Mixotype project snapshot");
+    return applyProjectTree(tree, currentFile);
+}
+
+void ProjectManager::beginUndoAction()
+{
+    if (!projectOpen)
+        return; // nothing to undo while no project is open
+
+    // A previous action that never got an explicit end is finalised now,
+    // capturing the current state as its after-state.
+    if (pending.active)
+        endUndoAction();
+
+    pending.before = captureStateXml();
+    pending.active = true;
+}
+
+void ProjectManager::endUndoAction()
+{
+    if (!pending.active)
+        return;
+
+    const auto after = captureStateXml();
+    pushUndoEntry(pending.before, after);
+    pending.active = false;
+    dirty = true;
+}
+
+void ProjectManager::undo()
+{
+    if (pending.active)
+        endUndoAction(); // finalise any in-flight action first
+
+    if (undoStack.empty())
+        return;
+
+    const auto entry = undoStack.back();
+    undoStack.pop_back();
+    redoStack.push_back(entry.second);
+
+    engine.stop(); // restoring requires a stopped transport (spec §6)
+    const auto error = restoreStateXml(entry.first);
+    if (error.failed())
+        MIXO_LOG("undo: restore failed - " << error.getErrorMessage());
+    dirty = true;
+}
+
+void ProjectManager::redo()
+{
+    if (pending.active)
+        endUndoAction();
+
+    if (redoStack.empty())
+        return;
+
+    const auto after = redoStack.back();
+    redoStack.pop_back();
+    undoStack.emplace_back(captureStateXml(), after);
+
+    engine.stop();
+    const auto error = restoreStateXml(after);
+    if (error.failed())
+        MIXO_LOG("redo: restore failed - " << error.getErrorMessage());
+    dirty = true;
+}
+
+void ProjectManager::pushUndoEntry(const juce::String& before, const juce::String& after)
+{
+    // Skip no-op actions (nothing actually changed).
+    if (before == after)
+        return;
+
+    undoStack.emplace_back(before, after);
+    if (undoStack.size() > static_cast<size_t>(maxUndoEntries))
+        undoStack.erase(undoStack.begin());
+
+    redoStack.clear(); // a new action invalidates the redo history
+}
+
+//==============================================================================
+// Import / export
+
+juce::File ProjectManager::resolveProjectFile(const juce::String& storedPath) const
+{
+    juce::File f(storedPath);
+    if (!juce::File::isAbsolutePath(storedPath) && currentFile.existsAsFile())
+        f = currentFile.getParentDirectory().getChildFile(storedPath);
+    return f;
+}
+
+juce::File ProjectManager::getAudioFolder() const
+{
+    if (!currentFile.existsAsFile())
+        return {};
+    return currentFile.getParentDirectory().getChildFile("Audio");
+}
+
+juce::File ProjectManager::getCacheFolder() const
+{
+    if (!currentFile.existsAsFile())
+        return {};
+    return currentFile.getParentDirectory().getChildFile("Cache");
+}
+
+int ProjectManager::importClip(int trackId, const juce::File& source,
+                               juce::int64 startTime, float level)
+{
+    // 1. Copy the ORIGINAL audio into the project's Audio/ folder whenever the
+    // project setting asks for it, the project is saved (has a directory) and
+    // the source is outside it (the resampled audio only lives in memory;
+    // Cache/ holds it only as a speed-up).
+    juce::File stored = source;
+    const juce::File audioFolder = getAudioFolder();
+    if (copyAudioOnImport && currentFile.existsAsFile()
+        && !source.isAChildOf(currentFile.getParentDirectory()))
+    {
+        if (audioFolder.createDirectory().wasOk())
+        {
+            auto dest = audioFolder.getChildFile(source.getFileName()).getNonexistentSibling();
+            if (source.copyFileTo(dest))
+                stored = dest;
+            else
+                MIXO_LOG("project: could not copy " << source.getFileName() << " into " << audioFolder.getFullPathName());
+        }
+    }
+
+    // 2. Load resampled to the playback sample rate (SRC cache under Cache/,
+    // created on demand when the project is saved).
+    const double targetRate = engine.getEffectiveSampleRate();
+    std::shared_ptr<juce::AudioBuffer<float>> samples;
+    if (currentFile.existsAsFile())
+        samples = AudioFileUtils::loadAudioFileWithCache(stored, targetRate, getCacheFolder());
+    else
+        samples = AudioFileUtils::loadAudioFile(stored, targetRate);
+    if (samples == nullptr)
+        return -1;
+
+    // 3. Store the clip with the path as it will be persisted (relative when
+    // inside the project directory).
+    Clip clip;
+    clip.filePath = stored.isAChildOf(currentFile.getParentDirectory())
+                        ? stored.getRelativePathFrom(currentFile.getParentDirectory())
+                        : stored.getFullPathName();
+    clip.startTime = juce::jmax<juce::int64>(0, startTime);
+    clip.length = samples->getNumSamples();
+    clip.level = juce::jlimit(0.0f, 2.0f, level);
+    clip.samples = samples;
+
+    if (!engine.addClipToTrack(trackId, clip))
+        return -1;
+    if (auto* track = engine.getTrack(trackId))
+        return track->getClipCount() - 1;
+    return -1;
+}
+
+juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOptions& options)
+{
+    if (engine.isPlaying())
+        return juce::Result::fail("Stop transport before rendering");
+
+    // Make sure the target folder exists (e.g. the project's Export/ dir).
+    if (!file.getParentDirectory().isDirectory()
+        && !file.getParentDirectory().createDirectory().wasOk())
+        return juce::Result::fail("Cannot create the export folder: "
+                                  + file.getParentDirectory().getFullPathName());
+
+    // Render range: the loop region (loopStart..loopEnd) or the whole project
+    // (from position 0, matching mainstream DAW "export all" behaviour).
+    juce::int64 renderStart = 0;
+    juce::int64 numSamples = options.durationSamples;
+    if (options.useLoopRange)
+    {
+        const auto start = engine.getLoopStart(), end = engine.getLoopEnd();
+        if (end <= start)
+            return juce::Result::fail("The loop range is not set (enable and size a loop first)");
+        renderStart = start;
+        numSamples = end - start;
+    }
+    if (numSamples < 0)
+        numSamples = calculateProjectLength();
+    if (numSamples <= 0)
+        return juce::Result::fail("Nothing to render: the project has no clips");
+
+    const double renderRate = engine.getEffectiveSampleRate();
+    const double outRate = options.sampleRate > 0.0 ? options.sampleRate : getProjectSampleRate();
+    const int outBits = (options.bitDepth == 16 || options.bitDepth == 24)
+                            ? options.bitDepth : bitDepth;
+
+    // Render to a temporary WAV (playback rate, float32), then convert to the
+    // requested rate/bit depth. Two-pass keeps the offline render simple and
+    // lets SRC reuse the same pipeline as imports.
+    const juce::File renderTemp = file.getSiblingFile(
+        file.getFileNameWithoutExtension() + ".render.wav");
+    engine.setPosition(renderStart);
+    const auto renderResult = engine.renderToFile(renderTemp, numSamples);
+    if (renderResult.failed())
+    {
+        renderTemp.deleteFile();
+        return renderResult;
+    }
+
+    // No conversion needed: move the rendered file into place.
+    if (juce::approximatelyEqual(renderRate, outRate) && outBits == 32)
+    {
+        file.deleteFile(); // moveFileTo does not overwrite an existing target
+        renderTemp.moveFileTo(file);
+        MIXO_LOG("project: exported " << file.getFullPathName()
+                 << " (" << numSamples << " samples @ " << (int) juce::roundToInt(outRate) << " Hz, " << outBits << "-bit)");
+        return juce::Result::ok();
+    }
+
+    // Read the render back, resample if needed, write with the target bit
+    // depth (JUCE dithers when downconverting to 16/24-bit).
+    juce::AudioFormatManager readerManager;
+    readerManager.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(readerManager.createReaderFor(renderTemp));
+    if (reader == nullptr)
+    {
+        renderTemp.deleteFile();
+        return juce::Result::fail("Cannot read the rendered audio");
+    }
+
+    const int numChannels = juce::jmax(1, (int) reader->numChannels);
+    juce::AudioBuffer<float> rendered(numChannels, (int) reader->lengthInSamples);
+    const bool readOk = reader->read(&rendered, 0, (int) reader->lengthInSamples, 0, true, true);
+    reader.reset();
+    if (!readOk)
+    {
+        renderTemp.deleteFile();
+        return juce::Result::fail("Cannot read the rendered audio");
+    }
+    const int outLength = juce::approximatelyEqual(renderRate, outRate)
+                              ? rendered.getNumSamples()
+                              : juce::roundToInt(rendered.getNumSamples() * outRate / renderRate);
+
+    std::unique_ptr<juce::OutputStream> stream(file.createOutputStream());
+    if (stream == nullptr)
+    {
+        renderTemp.deleteFile();
+        return juce::Result::fail("Cannot create output file: " + file.getFullPathName());
+    }
+
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(
+        stream.release(), outRate, numChannels, outBits, {}, 0));
+    if (writer == nullptr)
+    {
+        renderTemp.deleteFile();
+        return juce::Result::fail("Cannot create WAV writer for: " + file.getFullPathName());
+    }
+
+    if (juce::approximatelyEqual(renderRate, outRate))
+    {
+        writer->writeFromAudioSampleBuffer(rendered, 0, outLength);
+    }
+    else
+    {
+        // Per-channel streaming SRC into the writer (4-point Lagrange, the
+        // same converter as imports; process() produces N outputs and returns
+        // the consumed inputs, see AudioFileUtils).
+        juce::AudioBuffer<float> converted(numChannels, outLength);
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            juce::LagrangeInterpolator interp;
+            const auto* in = rendered.getReadPointer(ch);
+            auto* dst = converted.getWritePointer(ch);
+            int srcPos = 0, dstPos = 0;
+            while (dstPos < outLength)
+            {
+                const int outChunk = juce::jmin(1024, outLength - dstPos);
+                const int available = rendered.getNumSamples() - srcPos;
+                if (available <= 0)
+                    break;
+                // speedRatio = input per output sample = renderRate / outRate
+                srcPos += interp.process(renderRate / outRate, in + srcPos, dst + dstPos,
+                                         outChunk, available, 0);
+                dstPos += outChunk;
+            }
+        }
+        writer->writeFromAudioSampleBuffer(converted, 0, outLength);
+    }
+    writer.reset();
+    renderTemp.deleteFile();
+
+    MIXO_LOG("project: exported " << file.getFullPathName()
+             << " (" << outLength << " samples @ " << (int) juce::roundToInt(outRate) << " Hz, " << outBits << "-bit)");
+    return juce::Result::ok();
+}
+
+//==============================================================================
+
+juce::int64 ProjectManager::calculateProjectLength() const
+{
+    juce::int64 end = 0;
+    for (auto* track : engine.getAllTracks())
+    {
+        for (const auto& clip : track->getClips())
+            end = juce::jmax(end, clip.startTime + clip.length);
+    }
+    return end + static_cast<juce::int64>(engine.getSampleRate()) * 2; // 2 s tail
+}
+
+juce::ValueTree ProjectManager::buildProjectTree() const
+{
+    juce::ValueTree root(projectTag);
+    root.setProperty("version", "1.1", nullptr);
+    root.setProperty("name", projectName, nullptr);
+    root.setProperty("sampleRate", projectSampleRate > 0 ? projectSampleRate : engine.getEffectiveSampleRate(), nullptr);
+    root.setProperty("bitDepth", bitDepth, nullptr);
+    root.setProperty("copyAudioOnImport", copyAudioOnImport ? 1 : 0, nullptr);
+
+    juce::ValueTree transport(transportTag);
+    transport.setProperty("bpm", engine.getBPM(), nullptr);
+    transport.setProperty("position", engine.getPosition(), nullptr);
+    transport.setProperty("timeSigNum", engine.getTimeSignatureNum(), nullptr);
+    transport.setProperty("timeSigDen", engine.getTimeSignatureDen(), nullptr);
+    transport.setProperty("loopEnabled", engine.isLoopEnabled() ? 1 : 0, nullptr);
+    transport.setProperty("loopStart", engine.getLoopStart(), nullptr);
+    transport.setProperty("loopEnd", engine.getLoopEnd(), nullptr);
+    root.appendChild(transport, nullptr);
+
+    for (auto* track : engine.getAllTracksIncludingMaster())
+    {
+        juce::ValueTree trackNode(trackTag);
+        trackNode.setProperty("id", track->getId(), nullptr);
+        trackNode.setProperty("name", track->getName(), nullptr);
+        trackNode.setProperty("type", Track::typeToString(track->getType()), nullptr);
+        trackNode.setProperty("volume", track->getVolume(), nullptr);
+        trackNode.setProperty("pan", track->getPan(), nullptr);
+        trackNode.setProperty("muted", track->isMuted() ? 1 : 0, nullptr);
+        trackNode.setProperty("soloed", track->isSoloed() ? 1 : 0, nullptr);
+        trackNode.setProperty("color", static_cast<juce::int64>(track->getColors().base.getARGB()), nullptr);
+        trackNode.setProperty("sampleRate", engine.getSampleRate(), nullptr);
+        trackNode.setProperty("outputTarget", track->getOutputTarget(), nullptr);
+
+        // Clips: clip.filePath is already the stored form (relative when the
+        // source lives inside the project directory, absolute otherwise).
+        for (const auto& clip : track->getClips())
+        {
+            juce::ValueTree clipNode(clipTag);
+            clipNode.setProperty("file", clip.filePath, nullptr);
+            clipNode.setProperty("start", clip.startTime, nullptr);
+            clipNode.setProperty("length", clip.length, nullptr);
+            clipNode.setProperty("level", clip.level, nullptr);
+            clipNode.setProperty("fadeIn", clip.fadeInSamples, nullptr);
+            clipNode.setProperty("fadeOut", clip.fadeOutSamples, nullptr);
+            trackNode.appendChild(clipNode, nullptr);
+        }
+
+        // Plugins. `chain` distinguishes the pre-fader ("pre", default for
+        // backward compatibility) and post-fader ("post") chains.
+        const auto appendPlugin = [&trackNode](const Track::PluginEntry& entry, const juce::String& chain)
+        {
+            if (entry.instance == nullptr)
+                return;
+
+            juce::ValueTree pluginNode(pluginTag);
+            pluginNode.setProperty("id", entry.pluginId, nullptr);
+            pluginNode.setProperty("bypassed", entry.bypassed->load() ? 1 : 0, nullptr);
+            pluginNode.setProperty("chain", chain, nullptr);
+
+            const auto& parameters = entry.instance->getParameters();
+            for (int i = 0; i < parameters.size(); ++i)
+            {
+                juce::ValueTree paramNode(parameterTag);
+                paramNode.setProperty("index", i, nullptr);
+                paramNode.setProperty("value", parameters[i]->getValue(), nullptr);
+                pluginNode.appendChild(paramNode, nullptr);
+            }
+
+            juce::MemoryBlock state;
+            entry.instance->getStateInformation(state);
+            juce::MemoryOutputStream encoded;
+            juce::Base64::convertToBase64(encoded, state.getData(), state.getSize());
+            juce::ValueTree stateNode(stateTag);
+            stateNode.setProperty("data", encoded.toString(), nullptr);
+            pluginNode.appendChild(stateNode, nullptr);
+
+            trackNode.appendChild(pluginNode, nullptr);
+        };
+
+        for (const auto& entry : track->getPluginEntries())
+            appendPlugin(entry, "pre");
+        for (const auto& entry : track->getPostFaderPluginEntries())
+            appendPlugin(entry, "post");
+
+        // Sends (post-plugins / pre-fader taps)
+        for (int sendTarget : track->getSendTargets())
+        {
+            juce::ValueTree sendNode(sendTag);
+            sendNode.setProperty("target", sendTarget, nullptr);
+            trackNode.appendChild(sendNode, nullptr);
+        }
+
+        // Enabled automation parameters (the UI dropdown state): comma-
+        // separated paramIds, plus the one currently shown in the arrangement
+        // view. The curves themselves are saved below under Automation.
+        const auto enabledParams = track->getEnabledAutomationParams();
+        if (!enabledParams.empty())
+        {
+            juce::StringArray paramIds;
+            for (const auto& p : enabledParams)
+                paramIds.add(p);
+            trackNode.setProperty("automationParams", paramIds.joinIntoString(","), nullptr);
+        }
+        const auto selectedParam = track->getSelectedAutomationParam();
+        if (selectedParam.isNotEmpty())
+            trackNode.setProperty("automationSelected", selectedParam, nullptr);
+
+        // Automation
+        for (const auto& key : engine.getAutomation().getCurveKeys())
+        {
+            if (key.first != track->getId())
+                continue;
+
+            const auto points = engine.getAutomation().getCurvePoints(key.first, key.second);
+            if (points.empty())
+                continue;
+
+            juce::ValueTree autoNode(automationTag);
+            autoNode.setProperty("paramId", key.second, nullptr);
+            for (const auto& pt : points)
+            {
+                juce::ValueTree pointNode(pointTag);
+                pointNode.setProperty("time", pt.time, nullptr);
+                pointNode.setProperty("value", pt.value, nullptr);
+                autoNode.appendChild(pointNode, nullptr);
+            }
+            trackNode.appendChild(autoNode, nullptr);
+        }
+
+        root.appendChild(trackNode, nullptr);
+    }
+
+    return root;
+}
+
+juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree, const juce::File& projectFile)
+{
+    engine.clearAllTracks();
+    engine.getAutomation().clearAll();
+
+    projectName = tree.getProperty("name", projectName).toString();
+
+    const auto transport = tree.getChildWithName(transportTag);
+    if (transport.isValid())
+    {
+        engine.setBPM(static_cast<double>(transport.getProperty("bpm", 120.0)));
+        engine.setTimeSignature(static_cast<int>(transport.getProperty("timeSigNum", 4)),
+                                static_cast<int>(transport.getProperty("timeSigDen", 4)));
+        engine.setLoopEnabled(static_cast<int>(transport.getProperty("loopEnabled", 0)) != 0);
+        engine.setLoopRegion(static_cast<juce::int64>(transport.getProperty("loopStart", 0)),
+                             static_cast<juce::int64>(transport.getProperty("loopEnd", 1)));
+    }
+
+    // SRC target = the playback (device) rate; the cache lives in the loaded
+    // project's directory (created on demand by the cache loader).
+    const double targetRate = engine.getEffectiveSampleRate();
+    const juce::File cacheDir = projectFile.getParentDirectory().getChildFile("Cache");
+    const bool hasProjectDir = projectFile.existsAsFile();
+
+    for (const auto& trackNode : tree)
+    {
+        if (!trackNode.hasType(trackTag))
+            continue;
+
+        const int id = static_cast<int>(trackNode.getProperty("id", -1));
+        const auto type = Track::typeFromString(
+            trackNode.getProperty("type", "audio").toString());
+
+        // The master bus already exists (created at initialise, preserved by
+        // clearAllTracks); a project file with a master <Track> element only
+        // restores its state in place. Old files without one keep the default.
+        auto* track = engine.getTrack(id);
+        if (track == nullptr)
+            track = engine.addTrack(type, id);
+        if (track == nullptr)
+            continue;
+
+        track->setName(trackNode.getProperty("name", "Track").toString());
+        track->setVolume(static_cast<float>(trackNode.getProperty("volume", 1.0)));
+        track->setPan(static_cast<float>(trackNode.getProperty("pan", 0.0)));
+        track->setMute(static_cast<int>(trackNode.getProperty("muted", 0)) != 0);
+        track->setSolo(static_cast<int>(trackNode.getProperty("soloed", 0)) != 0);
+        track->setColor(juce::Colour(static_cast<juce::uint32>(
+            static_cast<juce::int64>(trackNode.getProperty("color",
+                static_cast<juce::int64>(0xFF4FC3F7))))));
+
+        // Output routing. The graph is rebuilt once after all tracks have been
+        // created and their routing targets resolved (see requestGraphRebuild
+        // at the end); intermediate rebuilds from addTrack/addPlugin calls
+        // would otherwise wire a partially-restored routing.
+        track->setOutputTarget(static_cast<int>(trackNode.getProperty("outputTarget", -1)));
+
+        // Enabled automation parameters (the UI dropdown state). The curves
+        // are restored below; this list decides which curves are visible.
+        const auto paramsStr = trackNode.getProperty("automationParams", "").toString();
+        if (paramsStr.isNotEmpty())
+        {
+            for (const auto& p : juce::StringArray::fromTokens(paramsStr, ",", ""))
+                track->addEnabledAutomationParam(p.trim());
+        }
+        track->setSelectedAutomationParam(trackNode.getProperty("automationSelected", "").toString());
+
+        // Clips
+        for (const auto& clipNode : trackNode)
+        {
+            if (!clipNode.hasType(clipTag))
+                continue;
+
+            Clip clip;
+            // Stored form (relative when the source is inside the project
+            // directory); resolve to an absolute path for loading.
+            clip.filePath = clipNode.getProperty("file", "").toString();
+            const auto resolved = !juce::File::isAbsolutePath(clip.filePath)
+                                      ? projectFile.getParentDirectory().getChildFile(clip.filePath)
+                                      : juce::File(clip.filePath);
+            clip.startTime = static_cast<juce::int64>(clipNode.getProperty("start", 0));
+            clip.length = static_cast<juce::int64>(clipNode.getProperty("length", 0));
+            clip.level = static_cast<float>(clipNode.getProperty("level", 1.0));
+            clip.fadeInSamples = static_cast<int>(clipNode.getProperty("fadeIn", 0));
+            clip.fadeOutSamples = static_cast<int>(clipNode.getProperty("fadeOut", 0));
+            clip.samples = hasProjectDir
+                               ? AudioFileUtils::loadAudioFileWithCache(resolved, targetRate, cacheDir)
+                               : AudioFileUtils::loadAudioFile(resolved, targetRate);
+            // Clip length is preserved as saved: clips may legitimately extend
+            // past the source file (the tail plays silence).
+            engine.addClipToTrack(id, clip);
+        }
+
+        // Plugins
+        for (const auto& pluginNode : trackNode)
+        {
+            if (!pluginNode.hasType(pluginTag))
+                continue;
+
+            const auto pluginId = pluginNode.getProperty("id", "").toString();
+            if (pluginId.isEmpty())
+                continue;
+
+            const bool isPost = pluginNode.getProperty("chain", "pre").toString() == "post";
+
+            auto plugin = pluginFactory.createPlugin(pluginId);
+            if (plugin == nullptr)
+            {
+                MIXO_LOG("project: plugin not found on load, skipped: " << pluginId);
+                continue;
+            }
+
+            const int index = isPost
+                ? engine.addPostFaderPluginToTrack(id, std::move(plugin), pluginId)
+                : engine.addPluginInstanceToTrack(id, std::move(plugin), pluginId);
+            auto* instance = isPost ? track->getPostFaderPlugin(index)
+                                    : track->getPlugin(index);
+            if (instance == nullptr)
+                continue;
+
+            // Parameters
+            const auto& parameters = instance->getParameters();
+            for (const auto& paramNode : pluginNode)
+            {
+                if (!paramNode.hasType(parameterTag))
+                    continue;
+                const int paramIndex = static_cast<int>(paramNode.getProperty("index", 0));
+                if (paramIndex >= 0 && paramIndex < parameters.size())
+                    parameters[paramIndex]->setValue(
+                        static_cast<float>(paramNode.getProperty("value", 0.0)));
+            }
+
+            // Plugin state (must be applied before the first prepareToPlay)
+            const auto stateNode = pluginNode.getChildWithName(stateTag);
+            if (stateNode.isValid())
+            {
+                juce::MemoryOutputStream decoded;
+                if (juce::Base64::convertFromBase64(decoded,
+                        stateNode.getProperty("data", "").toString()))
+                    instance->setStateInformation(decoded.getData(), (int) decoded.getDataSize());
+            }
+
+            const bool bypassed = static_cast<int>(pluginNode.getProperty("bypassed", 0)) != 0;
+            if (isPost)
+                engine.setPostFaderPluginBypass(id, index, bypassed);
+            else
+                engine.setPluginBypass(id, index, bypassed);
+        }
+
+        // Automation
+        for (const auto& autoNode : trackNode)
+        {
+            if (!autoNode.hasType(automationTag))
+                continue;
+
+            const auto paramId = autoNode.getProperty("paramId", "volume").toString();
+            for (const auto& pointNode : autoNode)
+            {
+                if (!pointNode.hasType(pointTag))
+                    continue;
+                engine.getAutomation().setPoint(
+                    id, paramId,
+                    static_cast<double>(pointNode.getProperty("time", 0.0)),
+                    static_cast<float>(pointNode.getProperty("value", 0.0)));
+            }
+        }
+    }
+
+    // Second pass: restore sends. They are wired after ALL tracks exist,
+    // because a send destination must be an existing group track.
+    for (const auto& trackNode : tree)
+    {
+        if (!trackNode.hasType(trackTag))
+            continue;
+
+        const int id = static_cast<int>(trackNode.getProperty("id", -1));
+        for (const auto& sendNode : trackNode)
+        {
+            if (!sendNode.hasType(sendTag))
+                continue;
+
+            const int target = static_cast<int>(sendNode.getProperty("target", -1));
+            if (engine.addSendToTrack(id, target) < 0)
+                MIXO_LOG("project: send skipped (track " << id << " -> " << target << ")");
+        }
+    }
+
+    // Final graph rebuild so the restored output routing takes effect.
+    engine.requestGraphRebuild();
+
+    return juce::Result::ok();
+}

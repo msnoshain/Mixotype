@@ -1,0 +1,496 @@
+# Mixotype DAW — 架构与关键技术文档
+
+> **面向接手开发的 agent**：本文档描述**实际实现**，是代码的权威说明。
+> 配套文档：产品介绍见 [PRODUCT_INTRODUCTION.md](PRODUCT_INTRODUCTION.md)；RPC 控制接口（设计与使用手册，含方法注册表架构）见 [CONTROL_API.md](CONTROL_API.md)；工程文件格式见 [PROJECT_FILE_FORMAT.md](PROJECT_FILE_FORMAT.md)。
+
+---
+
+## 目录
+
+1. [项目速览](#1-项目速览)
+2. [代码组织架构](#2-代码组织架构)
+3. [线程模型](#3-线程模型)
+4. [关键技术实现](#4-关键技术实现)
+5. [修改代码必须遵守的红线](#5-修改代码必须遵守的红线)
+6. [已知限制与后续工作建议](#6-已知限制与后续工作建议)
+7. [验证清单](#7-验证清单)
+8. [附录：开发环境配置](#8-附录开发环境配置)
+
+---
+
+## 1. 项目速览
+
+Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）。AI agent 通过 TCP 上的 JSON-RPC 接口实时控制混音过程，可读取音频监听数据，最终由人工在图形界面中细调。技术栈：**C++17 + JUCE 9 + CMake**，Windows（MSVC / Visual Studio 2026）为主要平台。
+
+### 1.1 核心能力
+
+- **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益）；音量/声像/静音/独奏（全局 solo 生效）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/静音）；循环播放（loop 回绕）；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道与音频路由**：`Track::Type::Group` 不承载片段、仅作路由目标；每轨输出可路由到任一编组轨道/master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendLevelNode` 应用**每发送独立音量/静音**；图自动求和与拓扑排序
+- **插件宿主**：VST3 扫描（子进程 + 缓存 + 黑名单）、加载、参数读写、旁路、链内排序（上移/下移）、浮动编辑器窗口
+- **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 77 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/静音经 `Track::setSendVolume/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
+- **音频监听**：lock-free 环形缓冲，AI 进程可实时读取主输出
+- **工程管理**：**工程目录模式**（`Name/Name.mxp` + `Audio/` 原始素材副本 + `Cache/` SRC 缓存）保存/加载（含 loop/拍号/片段淡化）、**基于快照的 Undo/Redo**、未保存提示、音频导入（**自动 SRC 到播放采样率**）/导出（范围/位深/采样率可选）、**新建工程对话框**（采样率/位深/拷贝策略）与**自动设备采样率切换**
+- **UI**（结构概览；视觉/控件规格以 [UI_DESIGN.md](UI_DESIGN.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（`accentHover`/`accentMuted` 等辅助色计算派生）；控件绘制含常态/悬停/按下/选中状态，M/S/Bypass 按钮功能色分派；渲染层禁止文本水平压缩。**全 UI 使用字体 MiSans**（免费商用，见 `src/ThirdParty/Fonts/MiSans-LICENSE.txt`）——运行目录资源文件、不嵌入 exe，`getUiTypeface` 从 exe 目录惰性读取并缓存，缺失回退系统字体并记日志；数字等宽，数值列对齐不受影响。**产品图标**（`src/Assets/logo.png`，1024×1024 深底方图）双通道分发：exe 平台图标由 CMake `ICON_BIG` 在配置期生成（Windows `icon.ico` 嵌入 exe——任务栏/原生标题栏/资源管理器自动显示；macOS `.icns`/iOS xcassets），UI 绘制用副本与字体同模式拷贝到运行目录、经 `getAppIcon` 惰性读取（缺失跳过绘制并记日志）；**绘制走预缩放缓存变体 `getAppIcon(size)`**——渐进式减半缩放（每步面积平均）后 bicubic 收尾、按尺寸缓存，绘制为 1:1 blit（渲染器单次大幅缩小 1024px 原图会锯齿明显，见 UI_DESIGN.md 差异记录 #34）。**独立窗体**（插件浮动窗口、音频设置弹窗）为**自定义风格窗体 `ChromeWindow`**（非原生标题栏 DocumentWindow）：26px 细标题栏——最左侧产品图标（18px 方，`DocumentWindow::setIcon` + LAF 绘制）、其后主题色加粗 "Mixotype" 品牌字 + 窗口名、最右侧方形关闭按钮，拖动标题栏移动窗口、四周 1px 边框；纯 JUCE 实现（`ComponentDragger` 拖动 + LAF 绘制 `drawDocumentWindowTitleBar`/`createDocumentWindowButton`），无平台代码（规格 UI_DESIGN.md §5.13）。主界面分区（§6.2）：菜单栏 28px / **工具栏 36px（JUCE `juce::Toolbar` 标准体系——`ToolBarFactory` 注册模块，时间轴设置独立为 `TimeAxisModule` 模块，右键工具栏打开定制对话框：模块拖拽重排/单独显示隐藏/恢复默认）** / 轨道列表 220px 固定 / 编排视图拉伸 / 插件浏览器 300px 默认可拖 180–500 / 混音台 360px 默认可拖 300–800 / 走带栏 52px（单行居中：纯图形方形播放按钮 + BPM 合并控件 + 位置显示，底色 `transportBarColour` 微亮 + 上下边框区分）；窗口最小 960×600、默认 1280×800。核心交互：**启动开屏页**（`StartupSequence` 状态机：音频设备→引擎→插件扫描，完成或超时后才建主窗口）、轨道列表（行与 lane 对齐、自动化曲线下拉框、右键菜单）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入）、混音台（固定 110px 轨道条、insert/send 分割条、效果器右键菜单、双击改名）、插件浏览器（三模式 + 搜索）、全局快捷键、插件浮动窗口尺寸跟随插件 UI
+
+### 1.2 构建
+
+CMake 未加入系统 PATH，需用完整路径调用（详见[附录 §8](#8-附录开发环境配置)）：
+
+```powershell
+$cmake = "D:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+
+# 配置（首次或 CMakeLists.txt 变更后）
+& $cmake -B build -G "Visual Studio 18 2026" -A x64
+
+# Debug / Release 构建
+& $cmake --build build --config Debug
+& $cmake --build build --config Release
+```
+
+产物：`build/Mixotype_artefacts/Debug/Mixotype.exe`。
+
+### 1.3 持久化文件
+
+**所有持久化文件位于程序目录**（应用完全便携）：
+
+```
+<exe目录>/
+├── MiSans-Regular.ttf           # UI 字体资源（构建时复制，缺失回退系统字体，见 §1.1）
+├── MiSans-Bold.ttf              # UI 字体资源（同上）
+├── logo.png                     # 产品图标（构建时复制；UI 绘制用——ChromeWindow 标题栏/欢迎页经 getAppIcon 惰性读取；exe 自身的平台图标来自 ICON_BIG 生成的资源，与此文件无关）
+├── plugin-list.xml              # 插件扫描缓存（子进程写入，主进程读取）
+├── plugin-scan-deadman.txt      # 扫描崩溃插件黑名单（dead man's pedal）
+├── logs/                        # 运行日志（保留最近 5 个）
+└── crashes/                     # 崩溃报告 .txt + minidump .dmp
+```
+
+---
+
+## 2. 代码组织架构
+
+### 2.1 目录结构
+
+```
+src/
+├── App/                          # 应用入口与工程管理
+│   ├── Main.cpp                  # 入口；静态安装 CrashHandler（最早时机）
+│   ├── MixotypeApplication.h/cpp # JUCEApplication：装配全部组件（成员即依赖图）
+│   ├── StartupSequence.h/cpp     # 启动状态机：音频设备→引擎→插件扫描（Timer 驱动，开屏页进度）
+│   └── ProjectManager.h/cpp      # 工程 save/load/new、导出渲染、时长计算
+├── Assets/                       # 自产资源（非第三方）
+│   └── logo.png                  # 产品图标 1024×1024（CMake ICON_BIG 生成平台图标；运行目录拷贝供 UI 绘制）
+├── Audio/                        # 音频引擎核心
+│   ├── Engine.h                  # 引擎类定义（全部成员与声明）
+│   ├── Engine.cpp                # 生命周期、传输、命令队列、音频回调、离线渲染、延迟回收、自动化应用
+│   ├── EngineTrackManagement.cpp # 轨道/发送/插件/片段管理（控制线程 API，改动后触发图重建）
+│   ├── EngineGraph.cpp           # 图构建：快照发布、拓扑更新、节点连线、路由环检测
+│   ├── Track.h/cpp               # 轨道：参数/颜色/片段/插件链（推子前+推子后）/发送列表（控制线程持有）
+│   ├── AutomationSystem.h/cpp    # 自动化曲线存储与插值
+│   ├── TrackProcessor.h          # Track 的图包装节点（含播放位置指针，片段混音）
+│   ├── TrackGainNode.h           # 每轨推子节点：volume/pan + 输出电平表（推子后插件链在其后取信号）
+│   ├── PluginProcessorNode.h     # 插件实例的图包装节点（含旁路标志指针）
+│   └── SendLevelNode.h           # 每发送增益/静音节点（读 SendEntry 原子，平滑增益）
+├── PluginHost/                   # 插件扫描与实例化
+│   ├── PluginScanner.h/cpp       # 插件发现：子进程扫描 + XML 缓存 + 黑名单
+│   ├── PluginFactory.h/cpp       # 插件实例化（按路径/ID/描述）
+│   └── ScanProtector.cpp         # SEH 保护的扫描入口（子进程内）
+├── ControlAPI/                   # AI 控制层
+│   ├── JsonRpcServer.h/cpp       # TCP 服务器：逐行 JSON-RPC 2.0
+│   ├── CommandDispatcher.h/cpp   # 注册表分发：查找方法→契约校验→执行→错误信封（串行化）
+│   ├── RpcMethod.h               # 方法抽象基类 + RpcError 异常 + ParamSchema 参数契约 + -32000 系领域错误码
+│   ├── Params.h/cpp              # 类型安全参数解析器（validateParams 按契约校验）
+│   ├── MethodRegistry.h          # 方法名 → RpcMethod 注册表（构造时注册，重复注册断言）
+│   ├── ExecutionContext.h/cpp    # 依赖注入（Engine/PluginFactory/ProjectManager/设备/监听）+ requireTrack 等资源助手
+│   ├── Methods.h                 # 各域注册函数声明
+│   ├── methods/                  # 按域分组的方法实现（每方法一个 RpcMethod 子类 + 注册一行；9 域 77 方法）
+│   │   ├── ProjectMethods.cpp        ├── HistoryMethods.cpp
+│   │   ├── TransportMethods.cpp      ├── TrackMethods.cpp
+│   │   ├── ClipMethods.cpp           ├── PluginMethods.cpp
+│   │   ├── AutomationMethods.cpp     ├── AudioMethods.cpp
+│   │   └── SystemMethods.cpp
+│   └── AudioMonitor.h/cpp       # 主输出 → 环形缓冲（AI 监听；记录通道/采样率/容量供 getMonitorInfo）
+├── UI/                           # 界面组件（按功能域分子目录：Common/Windows/Arrangement/Mixer/TrackList/Browser/Transport）
+│   ├── MainContent.h/cpp         # 主界面框架：菜单栏 + 各面板布局 + 文件动作（各面板的组装点）
+│   ├── MixotypeLookAndFeel.h/cpp # 深色主题（全部样式 token 唯一来源，各子目录组件经 ../MixotypeLookAndFeel.h 引用）
+│   ├── RenameOverlay.h/cpp       # 共享双击改名浮层（轨道列表与混音台复用）
+│   ├── UiHelpers.h               # 共享 UI 辅助：菜单跟随鼠标锚点、清整条自动化曲线
+│   ├── Common/                   # 公用控件（跨域通用组件放此处）
+│   │   ├── ToolBarFactory.h/cpp  # 工具栏模块工厂（juce::ToolbarItemFactory 子类：模块注册表 + createItem，见 §1.1）
+│   │   └── TimeAxisModule.h/cpp  # 时间轴设置模块（juce::ToolbarItemComponent 子类：拍号/Snap/Follow，30Hz 轮询引擎）
+│   ├── Windows/                  # 独立窗体
+│   │   ├── ChromeWindow.h/cpp    # 自定义风格窗体基类：非原生标题栏 DocumentWindow（26px 细标题栏 + 最左侧产品图标 + 主题色 "Mixotype" 品牌字 + 关闭按钮，拖动标题栏移动；纯 JUCE 无平台代码，绘制在 LAF）
+│   │   ├── PluginWindow.h/cpp    # 插件编辑器浮动窗口（ChromeWindow 子类，editor host）
+│   │   ├── StartupWindow.h/cpp   # 启动开屏页（控制台文本显示，启动序列逐行输出）
+│   │   └── AudioSettingsPanel.h/cpp # 音频设备设置（菜单打开，宿主为 ChromeWindow）
+│   ├── Arrangement/              # 编排视图
+│   │   ├── ArrangementView.h/cpp # 类定义 + 核心：生命周期、布局、几何、滚动条、缩放、paint 入口
+│   │   ├── ArrangementViewRendering.cpp   # 内容绘制：标尺/lane/clip/波形/包络线/循环区
+│   │   ├── ArrangementViewEditing.cpp     # 交互：鼠标/键盘/文件拖放、clip 编辑、值编辑窗口、文件导入
+│   │   ├── ArrangementViewAutomationEditing.cpp # 自动化曲线编辑（加点/拖点/删点）
+│   │   └── AutomationParamPicker.h/cpp # 自动化参数选择树（基础/插入/发送 三类，CallOutBox 弹出）
+│   ├── Mixer/                    # 混音台
+│   │   ├── MixerPanel.h/cpp      # 面板级：布局、timer 同步、插件窗口、发送菜单、插件拖放
+│   │   ├── MixerStrips.cpp       # TrackStrip/MasterStrip：构建、布局、引擎状态同步、FX 菜单
+│   │   └── MixerStripComponents.cpp # 槽位组件：insert/send 槽、加号按钮、分割条与拖拽
+│   ├── TrackList/                # 左侧轨道列表
+│   │   ├── TrackPanel.h/cpp      # 轨道列表（悬浮表头：行与 lane 对齐、垂直滚动同步、rowsHost 容器裁剪滑出行；每行自动化下拉框 + 添加按钮）
+│   │   └── ColorPicker.h/cpp     # 轨道颜色选择
+│   ├── Browser/                  # 插件浏览器
+│   │   └── PluginBrowser.h/cpp   # 插件浏览器（三模式 + 搜索）
+│   └── Transport/                # 走带栏
+│       └── TransportBar.h/cpp    # 走带栏：播放控制（纯图形方形按钮）+ BPM 合并控件 + 位置
+└── Utils/                        # 通用工具
+    ├── AudioCommandQueue.h       # lock-free 命令队列（规格 S6）
+    ├── RingBuffer.h              # SPSC lock-free 环形缓冲
+    ├── AudioFileUtils.h/cpp      # 音频文件加载（共享）
+    ├── TrackColor.h/cpp          # HSL 轨道配色派生
+    ├── AppLogger.h/cpp           # 文件日志（轮转）
+    ├── NativeDialogs.h/cpp       # 跨平台原生弹窗封装（JUCE NativeMessageBox，消息线程调用）
+    ├── GainConversions.h         # dB 对数刻度转换（推子/电平表/自动化共用，UI_DESIGN.md §8.1/§8.2）
+    └── CrashHandler.h/cpp        # 纯 Win32 崩溃捕获（minidump+符号栈）
+```
+
+### 2.2 运行时依赖关系
+
+```
+MixotypeApplication
+├── AudioDeviceManager ──► Engine（注册为音频回调）
+├── Engine ──► AudioProcessorGraph
+│     ├── TrackProcessor（包装 Track，读 position 原子）
+│     ├── PluginProcessorNode（包装 Track 持有的插件实例）
+│     └── GainProcessorWrapper（读 masterVolume 原子）
+├── PluginScanner（子进程扫描 → plugin-list.xml）
+├── PluginFactory（按缓存实例化插件）
+├── ProjectManager（save/load/export，读 Engine 状态）
+├── CommandDispatcher（RPC 命令 → Engine/PluginFactory/ProjectManager/AudioMonitor）
+├── JsonRpcServer（TCP 9832 → CommandDispatcher）
+└── AudioMonitor（Engine 音频回调写入 → 环形缓冲）
+```
+
+### 2.3 数据流
+
+```
+AI agent ──JSON-RPC──► JsonRpcServer ──► CommandDispatcher
+                                          ├─ 读/写 Engine（engineLock 串行）
+                                          ├─ 自动化写 → AudioCommandQueue（lock-free）
+                                          └─ 工程操作 → ProjectManager
+音频设备 ◄──AudioDeviceManager──► Engine::audioDeviceIOCallbackWithContext
+              └─ 每 block：drain 命令队列 → updateAutomation → graph.processBlock
+                 → 输出到设备 + 写入 AudioMonitor 环形缓冲
+```
+
+---
+
+## 3. 线程模型
+
+**改动前必读**。本章描述三类线程的职责边界与共享数据的保护方式，是全部并发代码的基石。
+
+### 3.1 三类线程
+
+| 线程 | 职责 | 禁止 |
+|------|------|------|
+| **音频线程** | 设备回调：drain 队列、应用自动化、graph.processBlock、写监听 | **禁锁、禁分配、禁 I/O**（唯一例外见 §4.5） |
+| **消息线程** | UI、JUCE timer、graph 拓扑更新、插件编辑器 | 无特别限制，但不得阻塞过久 |
+| **RPC 线程**（每客户端） | JSON-RPC 处理 | 不得直接改 graph 拓扑（见 §4.1） |
+
+### 3.2 共享数据保护方式总表
+
+| 数据 | 保护方式 | 读写方 |
+|------|---------|--------|
+| volume/pan/mute/solo（Track） | `std::atomic` | 任意线程 |
+| masterVolume / position / bpm / playing | `std::atomic` | 任意线程 |
+| `Engine::tracks` 向量 | `engineLock`（CriticalSection） | 控制线程（UI+RPC），音频线程**不碰** |
+| 轨道指针快照 `audioTrackArray` | 原子指针交换 + 延迟回收 | 控制线程写，音频线程只读 |
+| 插件链向量（Track） | `controlLock` | 控制线程；音频线程经图节点间接访问实例 |
+| 插件实例 | Track 持有；图经 `PluginProcessorNode` 引用 | 控制线程管理生命周期，音频线程经节点调用 |
+| Clip 列表 | 不可变快照 + 原子指针交换 + 延迟回收 | 控制线程写，音频线程只读 |
+| 自动化 curves map | `juce::SpinLock`；**音频线程是唯一写者** | 写：音频线程（drain 时）；读：音频线程（免锁）+ RPC（持锁拷贝） |
+| 命令队列 | SPSC ring（生产者互斥串行，消费者免锁） | 生产者=RPC/UI，消费者=音频线程 |
+| 名称/颜色/片段（Track 控制侧） | `controlLock` | 控制线程 |
+| AudioMonitor 环形缓冲 | SPSC 原子指针 | 写=音频线程，读=AI 进程线程 |
+
+### 3.3 锁顺序（防死锁）
+
+- 统一顺序：`commandLock → engineLock → controlLock`
+- **禁止**在持有 engineLock 时等待消息线程（互等会死锁，见 §4.1）
+- 音频线程从不持任何互斥锁（SpinLock try-lock 除外）
+
+---
+
+## 4. 关键技术实现
+
+### 4.1 AudioProcessorGraph 托管与拓扑更新
+
+**图拓扑**（`Engine::rebuildGraph`）：
+
+```
+audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFaderPluginₙ ─┬→ TrackGainNode(推子) → PostFaderPlugin₁ → ... → PostFaderPluginₙ → 输出目标
+          → TrackProcessor(轨道2) → ...                                       ├─┬───────────────────────► master
+          → TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │ │  发送（插件后、推子前取信号）
+              ▲ 子轨输出/发送连到编组轨道输入（图自动求和）                     └─┴─► 编组轨道 / master
+```
+
+构建为两遍：先为全部轨道创建 `TrackProcessor` 节点与 `TrackGainNode`（推子）节点（各自存入 `trackId → node` 映射），再按序连线。每轨的链为 `TrackProcessor → 推子前插件链 → 发送分支（pre-fader 复制）→ TrackGainNode（volume/pan/电平表）→ 推子后插件链 → 输出目标`：
+
+- **输入**：普通轨道连 `inputNode`；编组轨道（`Type::Group`）不连（音频仅来自路由，不承载片段）。
+- **发送**：从推子前插件链末端连接各 `sendTargets`（`-1`=master 或 group 轨道）——**在推子之前**取信号，因此发送不受该轨音量/声像影响。
+- **推子后插件链**（`Track::postFaderPlugins`）：位于 `TrackGainNode` 之后、输出目标之前，处理推子后的信号（自动化 paramId 前缀 `"postfader:<i>:<p>"`，与推子前链的 `"plugin:<i>:<p>"` 区分）。普通轨道引擎已支持；UI 目前仅在 Master Strip 暴露 POST-FADER 插槽区。
+- **输出**：`Track::outputTargetId` 原子（`-2`=`<None>` 不输出、`-1`=master、≥0=group 轨道）。
+- **推子节点**（`TrackGainNode.h`）：`volume`/`pan` 由原子读入 dsp::Gain/Panner（平滑），并写 `outputPeak` 电平表——自动化曲线仍写入轨道原子，经推子节点生效。
+
+**Master 总线即一条轨道**：`Engine::masterTrackId`（固定 `-1`，`Type::Group` 型轨道，`initialise()` 时创建、`clearAllTracks()` 保留并复位、不可删除、不出现在 `getAllTracks()`/RPC `track.list`）。其链路与普通轨同构：**所有路由到 `-1` 的轨道输出/发送接入 master 的 `TrackProcessor`（图自动求和）→ master 推子前插件 → master `TrackGainNode`（volume/pan，替代旧 `GainProcessorWrapper` + `masterVolume` 原子）→ master 推子后插件 → `outputNode`**。master 的 M/S/Pan/推子/插件链全部复用 Track 基础设施（撤销/自动化/序列化免费获得）；master 独奏标志不参与全局 solo 计算（编组轨语义，见 §3 音频线程回调中 `anySoloActive` 的计算跳过 `masterTrackId`）；master 主电平表由音频回调在输出缓冲上测量（含推子后插件后的最终信号），非推子节点。
+
+环检测（`wouldCreateRoutingCycle`）沿**输出边 ∪ 发送边** BFS，拒绝成环目标；`setTrackOutput`/`addSendToTrack`/`setSendTargetOnTrack` 共用。删除编组轨道时指向它的输出回退 master、发送被移除。
+
+**通道路由**（`Engine::connectNodes`）：直接映射重叠通道；单声道源复制到双声道目标；立体声源→单声道目标时两通道求和（downmix）。
+
+**关键约束——拓扑更新必须在消息线程**：JUCE 的 `AudioProcessorGraph` 内部有异步更新机制（`handleAsyncUpdate` 在消息线程遍历节点构建渲染序列签名）。从 RPC 线程直接调 `graph.addNode/clear` 会与它并发导致容器损坏、程序崩溃。因此：
+
+- 所有 graph 变更经 `Engine::runTopologyUpdate(op)`：消息线程直接执行；其他线程 `callAsync` + 同步等待（5s 超时防御，等待状态在堆上——超时后消息线程仍能安全执行）。
+- **不得在持有 engineLock 时等待**（消息线程的 timer 需要 engineLock，互等会死锁）。
+- **`rebuildGraph` 进入时取 `engineLock`**：它遍历 `tracks` 与 `getPluginEntries`，与 RPC 线程持锁的向量修改互斥（`getTrack` 等访问器也取同一把锁，故 rebuildGraph 内部只能直接遍历向量、不得回调 getTrack）；音频线程从不取 engineLock，持锁重建不会卡住音频回调。
+- 渲染序列交换（`RenderSequenceExchange`）保证：音频线程在 block 起始换入新序列，旧序列（含节点）由消息线程延迟回收——这是 §4.2 延迟回收模式的基础。
+- **轨道+自动化快照发布**：`rebuildGraph` 起始调用 `rebuildTrackSnapshot`（消息线程），把轨道指针数组与**自动化目标快照**（每轨的插件参数指针/发送原子指针及预构建 paramId 字符串）一并原子发布。音频线程在 block 起始换入新快照与新渲染序列，二者保持同步；插件/发送变更（`addPlugin`/`addSend` 等）都会触发 rebuildGraph，快照随之刷新。
+
+### 4.2 延迟回收（graveyard）模式——本项目最重要的模式
+
+**为什么需要**：graph 的旧渲染序列在音频线程换出后仍被引用，其持有的节点（TrackProcessor/PluginProcessorNode）引用 Track 和插件实例。若控制线程立即销毁这些对象，音频线程可能仍在处理 → 悬垂崩溃。
+
+**机制**：被移除的对象先进入"回收站"（graveyard），仅当**音频线程渲染块数**（`audioBlockCount`）超过移除时的计数 + 2 后，由消息线程的 100ms timer 统一销毁。
+
+**实例**：
+
+1. `Engine::graveyard` — 被删除的轨道（`removeTrack`/`clearAllTracks`）
+2. `Engine::retiredTrackArrays` — 旧的轨道指针快照（`rebuildTrackSnapshot`；快照含自动化目标数组 `automationSnapshots`——插件参数指针与发送原子指针，随快照一起延迟销毁）
+3. `Track::retiredClipLists` — 旧的 Clip 快照（`swapClipList`）
+4. `Track::pluginGraveyard` + `bypassGraveyard` — 被移除的插件实例**及其旁路标志**（包装节点仍引用标志）
+5. `Track::sendVolumeGraveyard` + `sendMuteGraveyard` — 被移除发送的音量/静音原子（`SendLevelNode` 与自动化快照仍引用）
+
+**必须遵守**：交换出的旧指针**一律进回收站延迟销毁，绝不立即 delete**——即使它就是控制侧当前副本。音频线程每 block 起始 load 一次指针并持续渲染整个 block；交换后立即删除旧指针会在音频线程处理中途造成 use-after-free 崩溃。即时删除只允许用于**从未发布给音频线程**的初始副本（如 `controlTrackArray` 首次交换前的空数组）。回收站统一由 `flushRetired` 在 block 计数超过阈值后销毁（阈值 = 交换时计数 + 2）。
+
+### 4.3 Clip 模型（不可变快照 + 原子交换）
+
+- `Clip`（路径/起始/长度/电平/`shared_ptr<AudioBuffer>`）在控制线程创建并载入音频数据（磁盘 I/O 绝不在音频线程）。
+- `ClipList` 是不可变快照：控制线程构建新列表 → `audioClips.exchange(newList)` 原子发布 → 旧列表进回收站。
+- 音频线程每 block `load` 指针，只读遍历。
+- UI/工程保存通过 `Track::getClips()`（controlLock 下拷贝）读取——**禁止**直接持有 ClipList 指针跨线程使用。
+
+### 4.4 插件链（包装节点模式，推子前/推子后双链）
+
+- 插件**实例**由 Track 持有（控制线程管理，controlLock）。**双链结构**：`plugins`（推子前，图内位于 `TrackProcessor` 之后、发送抽头/推子之前）+ `postFaderPlugins`（推子后，图内位于 `TrackGainNode` 之后、输出目标之前）。两条链各自独立的 graveyard（`pluginGraveyard`/`postFaderPluginGraveyard` + 旁路标志回收），操作 API 全部成对镜像（`addPlugin`/`addPostFaderPlugin`、`movePlugin`/`movePostFaderPlugin`、…）。
+- 图内放置 `PluginProcessorNode`（包装实例）：`prepareToPlay`/`processBlock` 委托给实例，`getLatencySamples` 上报实例延迟（图自动补偿），`getTailLengthSeconds` 透传。
+- **旁路**：JUCE 9 移除了 `AudioProcessor::setBypassed`——改为包装节点读取 Track 记录的 `std::atomic<bool>` 旁路标志；标志**堆分配**（`unique_ptr<atomic>`），随实例一起延迟回收（包装节点在旧序列中仍引用它）。
+- 参数访问：RPC/UI 直接读写实例参数（`AudioProcessor::getParameters()` 参数树，非废弃的索引 API）；插件参数内部为原子锁存，宿主标准行为。
+- 实例**创建必须发生在消息线程**（JUCE VST3 硬性要求：`VST3PluginInstance::initialise` 含 `JUCE_ASSERT_MESSAGE_THREAD`，VST3 规范规定初始化函数仅可在消息线程调用）。`PluginFactory::createPlugin` 内部处理线程跳转：非消息线程（RPC）调用时 `callAsync` 委托消息线程执行并同步等待（堆上等待状态 + 30s 超时防御，超时返回 nullptr 但任务仍会完成——与 `runTopologyUpdate` 同模式）；消息线程（UI）调用直接执行。**禁止**用后台线程创建插件后让消息线程等待其结果（互等会死锁卡死程序）。
+- 实例销毁在控制线程；add/remove 后必须 `runTopologyUpdate` 重建图。
+
+### 4.5 自动化系统
+
+- 每条曲线 `(trackId, paramId) → AutomationCurve`（有序点列，线性插值 `AutomationCurve::interpolate`）。paramId 取值：`"volume"`/`"pan"`/`"mute"`（轨道基础参数）、`"plugin:<i>:<p>"`（推子前链第 i 个插件的第 p 个参数）、`"postfader:<i>:<p>"`（推子后链第 i 个插件的第 p 个参数）、`"send:<i>:volume"`/`"send:<i>:mute"`（第 i 个发送的音量/静音）。
+- **写路径**：RPC/UI 的 `automation.setPoint/removePoint/clear` → 入 `AudioCommandQueue` → 音频线程 block 起始 drain → `AutomationSystem::applyCommand`（SpinLock try-lock）修改 map。**音频线程是 map 唯一写者** → 控制线程读（`getCurvePoints` 持 SpinLock 拷贝）与音频线程读（免锁，因写者唯一）均安全。
+- **drain 在所有 block 执行（含传输停止时）**：UI 在停止状态下编辑曲线（双击加点/拖点/删点）必须立即可见，若只在播放分支 drain，点不会写入 map（`getCurvePoints` 读不到）。播放分支额外执行 `updateAutomation` 应用曲线。
+- try-lock 竞争失败 → 命令保留在 `Engine::pendingCommand` 单槽，下个 block 重试。
+- **应用**：`Engine::updateAutomation` 在每 block 渲染前把当前播放位置插值到目标参数——轨道原子（volume/pan/mute，`findCurve` 免锁；pan 曲线值 0..1 重映射为 -1..1，0.5=居中，与 ControlAPI 契约一致；**volume 曲线值 ×2 展开到 `setVolume` 的线性 0..2 范围**——曲线值 0.5=0 dB 单位增益、1.0=+6 dB，与编排视图包络线的 dB Y 轴语义一致，见 `Utils/GainConversions.h`）、插件参数（`AudioProcessorParameter::setValue`，JUCE 保证线程安全）、发送音量/静音原子。插件与发送目标不直接读 Track 的插件/发送向量（控制线程锁保护），而是经**图构建时发布的自动化目标快照**（`TrackArray::automationSnapshots`，见 §4.1/§4.2）：快照预先构建 paramId 字符串并持有参数/原子裸指针，音频线程零分配；快照随 `rebuildGraph` 与轨道数组一起原子发布，其指针生命周期由延迟回收保证。
+- **发送音量/静音**：`Track::SendEntry`（targetId + 堆分配 volume/muted 原子，graveyard 延迟销毁），图中 `SendLevelNode` 每 block 读原子经 dsp::Gain 平滑应用。
+- **推子后插件参数**：与推子前插件同构，paramId 前缀 `"postfader:<i>:<p>"`；快照、曲线清理（`automationRemovePostFaderPluginCurves`/`automationSwapPostFaderPluginCurves` 命令）、`automationParamDisplayName` 均已覆盖。
+- **删除闭环（曲线清理）**：删除轨道/插件/发送、移动插件时，相关曲线的数据与启用状态必须跟随链结构变化，否则 map 里残留孤儿曲线（`plugin:<i>:`/`send:<i>:`/`postfader:<i>:` 的索引还会错位）。清理走两条路径，均为**控制线程发起**：
+  - 删除编组轨道时，指向它的发送被批量移除（`Track::removeSendsTo`）——每条被删发送同样走下方闭包（`pruneAutomationParams("send", i)` + `automationRemoveSendCurves` 命令，索引从大到小逐个清理，重编号保持有效）；`clearAllTracks`（工程加载）直接调 `AutomationSystem::clearAll()`（持 SpinLock、传输停止，文档化的安全条件）。
+  - **曲线数据**（`AutomationSystem` map）：经命令队列派发新命令类型（`automationClearTrack`/`automationRemovePluginCurves`/`automationRemoveSendCurves`/`automationSwapPluginCurves`）由音频线程在 block 起始执行——与常规写入同构，播放中删除也安全；`pruneIndexedCurves` 重建 map（整条曲线 `std::move`，无逐点拷贝）。
+  - **启用/选中状态**（`Track::enabledAutomationParams`）：控制线程直接改（`pruneAutomationParams`/`swapAutomationParamIndexes`，controlLock 下）。
+  - UI 层"删除曲线"（编排视图右键空白 / 轨道列表下拉框右键）清除曲线数据（`automationClear` 命令）并 `removeEnabledAutomationParam`；下拉框取消勾选仅"停用显示"，不清数据。
+- 注意：drain 时 map 插入是**音频线程上稀有的小分配**——这是对"音频线程零分配"规则的一个有界例外（仅当有命令到达时，每命令一次，µs 级），已文档化接受；链结构清理命令同理（每次链编辑一条命令，重建 map 一次）。
+
+### 4.6 lock-free 命令队列（规格 S6）
+
+`Utils/AudioCommandQueue.h`：
+
+- **MPSC**：多个生产者（RPC/UI 线程）用一把小互斥锁串行 append（消费者永不等锁）；单个消费者（音频线程）免锁，用 SPSC 原子握手（writePos/readPos，release/acquire 序）。
+- 槽位 `AudioCommand` 含 `juce::String`：消费者**move** 出 String（指针窃取，零分配）；槽的旧 String 由下一个生产者覆盖时析构（生产者侧）。
+- 满则丢弃并记日志（容量 256，自动化命令频率极低）。
+- `Engine::drainCommandQueue` 在每个 block 起始调用（传输停止时也排空，保证停止状态下的曲线编辑立即生效，见 §4.5）。
+
+### 4.7 插件扫描（子进程 + SEH + 黑名单）
+
+- **为什么子进程**：本机 39 个 VST3 包中部分插件（如 Overloud Gem Comp670）扫描时会崩溃**甚至损坏宿主堆**（SEH 只能捕获异常本身，无法挽回堆损坏）。进程内扫描会反复崩溃宿主。
+- 主进程启动：先加载 `plugin-list.xml` 缓存；无缓存则 `PluginScanner::startBackgroundScan()` 派生 `Mixotype.exe --scan-plugins` 子进程，完成后消息线程回读缓存（`loadCachedList` + `onScanFinished` 回调）。
+- **启动等待**：开屏页（`StartupSequence`）在无缓存时等待扫描完成才进入主界面（`onScanFinished` 回调驱动，5 分钟超时防御——超时先进主界面，扫描完成后缓存仍会被回读）；有缓存时立即进入。
+- 子进程：`MixotypeApplication::initialise` 检测命令行 → 纯扫描 + 写缓存 + `quit()`。
+- **SEH 保护**（`ScanProtector.cpp`）：`__try/__except` 包住扫描循环（独立函数避免 C++ 对象展开限制），插件崩溃时跳过剩余扫描但仍写已得结果。
+- **dead man's pedal**：`plugin-scan-deadman.txt` 记录崩溃插件，下次扫描将其排到最后重试。
+- **单实例检测**：`moreThanOneInstanceAllowed()` 对 `--scan-plugins` 返回 true（否则子进程会被 JUCE 单实例机制拦截，initialise 不执行——缓存永远不生成）。
+
+### 4.8 JSON-RPC 控制层
+
+- 协议：换行分隔的 JSON-RPC 2.0；`StreamingSocket` 非阻塞读（`waitUntilReady` + `read(false)`）。监听 socket 是服务器成员：`waitForNextConnection` 的 `accept` 为阻塞模式，`stop()` 关闭监听 socket 唤醒它（否则线程与 `join` 永久挂起、退出卡死）。
+- **客户端线程全量 join**：`stop()` 先 join 服务线程，再关闭全部存活客户端 socket（唤醒阻塞读）并 join 每个客户端线程，随后才销毁 dispatcher——detached 客户端线程会在 shutdown 后引用已析构的 dispatcher（use-after-free）。客户端不发 `\n` 时缓冲上限 1 MiB，超限断开。
+- `CommandDispatcher::dispatch` 全程持 `commandLock` 串行化所有命令（多客户端不并发改引擎）；再叠加 engineLock/controlLock 与 UI 线程协调。
+- **方法注册表分发**（取代 v1 的 if 链）：每个方法是一个 `RpcMethod` 子类（`methods/` 按域分组），在 `MethodRegistry` 按完整方法名注册（`registry.add<XxxMethod>("track.create")`，重复注册断言）。`dispatch` 流程固定：解析请求 → 注册表查找（未命中 `-32601`）→ `validateParams` 按方法的 `ParamSchema` 契约校验（缺必填/类型不符 → `-32602`）→ `execute(ctx, params)` → 捕获 `RpcError` 统一转错误信封。`params` 缺省等价于 `{}`（JSON-RPC 2.0 规范）。资源不存在等领域错误经 `ExecutionContext::requireTrack` 等助手抛出 `-32000` 系领域码（TrackNotFound/PluginNotFound/...，见 [CONTROL_API.md](CONTROL_API.md) §5）。新增方法 = 一个 `RpcMethod` 子类 + 一行注册，不触碰分发主逻辑。
+- 方法分组：`project.*` `transport.*` `track.*` `clip.*` `plugin.*` `automation.*` `audio.*` `system.*`（完整清单见 [CONTROL_API.md](CONTROL_API.md)）。
+- 语义：读操作同步返回；变更操作（自动化）入队后立即确认（fire-and-confirm）；`project.load` 等重操作要求传输停止。
+- 无效 JSON 返回 `-32700`（id null）。
+
+### 4.9 音频监听
+
+- `RingBuffer<float>`：SPSC，留一格区分满/空；生产者=音频线程，消费者=AI 进程线程。
+- `AudioMonitor`：交错缓冲在 `startMonitoring` 时**预分配**（音频线程零分配）；`Engine` 播放分支每 block 写入主输出；`audio.startMonitor/stopMonitor/getBufferStats` 由 RPC 控制。
+- 跨进程共享内存（完整形态）**未实现**——当前为进程内环形缓冲，见 §6。
+
+### 4.10 离线渲染
+
+- `Engine::renderToFile(file, numSamples)`：要求传输停止；置 `rendering` 原子标志（`play()` 拒绝、音频回调跳过处理；**回调同时跳过命令 drain**——渲染线程自己驱动 updateAutomation，并发 drain 会竞争曲线 map）；循环 `updateAutomation + graph.processBlock` 并推进 position（自动化生效）；WAV float32 写出（播放采样率）。
+- 时长由 `ProjectManager::calculateProjectLength()` 计算（最后片段结束 + 2s 尾音）。
+- `ProjectManager::exportAudio`（导出选项：范围 = 全工程/循环区、位深 = 16/24/32、采样率 = 工程/自定义）：先渲染到同目录临时 WAV（播放采样率 float32），目标率/位深不同时读回经 SRC（与导入同一 Lagrange 插值路径）按目标位深重写（JUCE 16/24-bit 写出自带 dither），成功即替换目标文件。**全工程导出从位置 0 开始渲染；循环区导出从 loopStart 开始**。目标目录自动创建（UI 默认 `<工程目录>/Export/`）。
+
+### 4.11 工程文件
+
+格式规范见 [PROJECT_FILE_FORMAT.md](PROJECT_FILE_FORMAT.md)。要点：ValueTree→XML；轨道按原 id 重建；插件按扫描 ID 重建并恢复参数/状态（Base64）/旁路；加载要求传输停止（自动化直接写 map 的前提）。
+
+**工程目录模式**：`.mxp` 位于工程目录根，`Audio/` 存**原始素材副本**（导入时按工程设置 `copyAudioOnImport` 决定是否拷贝，拷贝时 clip 保存**相对路径** `Audio/xxx.wav`，否则绝对路径），`Cache/` 存 SRC 重采样缓存（文件名 = 源路径+大小+mtime 的 FNV-1a 哈希 + `@目标采样率.wav`；命中直接读、损坏/缺失自动重转；源文件变更自动失效——哈希含 mtime）。
+
+**采样率模型**：clip 播放以**设备（播放）采样率为准**（引擎对样本 buffer 1:1 索引），因此导入/加载的音频一律 SRC 到**当前设备采样率**（4 点 Lagrange 插值，控制线程一次性离线转换；JUCE 9 的 `GenericInterpolator::process` 第 4 参数是输出样本数、返回消耗的输入数，`speedRatio = 源采样率/目标采样率`）。工程采样率是**元数据**：新建时设置、加载时自动尝试 `AudioDeviceManager::setAudioDeviceSetup` 切换设备到工程采样率（失败仅记日志，clip 仍按实际设备率 SRC，播放速度正确）。旧工程（无采样率属性）以当前设备采样率为准。
+
+**无工程状态**：应用启动与 `ProjectManager::closeProject()` 后处于无工程状态（`isProjectOpen() == false`，引擎保持最小态——master 总线存活、无用户轨道）。`closeProject()` 清理引擎（clearAllTracks + 自动化 + 传输复位）与全部工程元数据（currentFile/名称/采样率/位深/撤销栈/dirty），**不建新工程、不切换音频设备**（与 `newProject` 的关键区别）。UI 侧由 `MainContent::updateLayoutForProjectState` 依此切换欢迎页/DAW 面板（UI_DESIGN.md §8.7）；RPC 的同步修改方法经 `beginUndoAction` 的无工程守卫自动失效（`isDirty()` 亦恒 false）。
+
+### 4.12 日志与崩溃捕获
+
+- **AppLogger**（`MIXO_LOG` 宏）：带时间戳写 `<exe>/logs/mixotype-<时间戳>.log`，保留 5 个。仅消息/控制线程调用（音频线程禁止 I/O）。
+- **CrashHandler**：`main` 前静态安装（纯 Win32，不依赖 JUCE，静态初始化期崩溃也能捕获）。未处理异常时写：
+  - `<exe>/crashes/mixotype-<时间戳>.txt` — 异常码/地址/模块偏移/**StackWalk64+SymFromAddr 符号化调用栈**/线程 ID
+  - `.dmp` — MiniDumpWriteDump 迷你转储
+  - 处理器自身防重入（`TerminateProcess` 兜底）。
+- 崩溃调试流程：读 .txt 的符号栈定位 → 必要时用 .dmp 深挖。
+
+---
+
+## 5. 修改代码必须遵守的红线
+
+1. **音频线程**：不锁、不分配、不 I/O（唯一例外：命令 drain 中自动化 map 的稀有插入，§4.5）。
+2. **graph 拓扑变更**一律经 `Engine::runTopologyUpdate`，且不得持有 engineLock 等待。
+3. **延迟回收**：控制线程移除被音频线程引用的对象时，走 graveyard + blockCount 阈值；交换出的旧指针若等于控制侧副本，只 delete 一次。
+4. **UI 组件**通过 `trackId` + `engine.getTrack()` 访问轨道（禁止持有跨生命周期的 `Track&`）。
+5. **插件实例**生命周期由 Track（控制线程）管理；包装节点引用实例/旁路标志时，二者必须同步延迟回收。
+6. 新共享数据：要么原子交换+延迟回收（不可变快照），要么文档化的锁；音频线程侧必须免锁。
+7. 新增 `.cpp` 必须加入 `CMakeLists.txt` 的 `target_sources`；头文件 `#pragma once`；类加 `JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR`。
+8. JUCE 9 API 差异：无 `GainProcessor`/`setBypassed`/`prepare()`/`deleteThisWindow`/`Component::onMouseDown`；`addDefaultFormats()` 已删除（用 `addDefaultFormatsToManager`）；`getMenuForIndex` 带菜单名参数；`AudioFormatWriter::write` 是 int 版（float 用 `writeFromFloatArrays`）；`Array::sort` 不收 lambda。写码前先 grep 本地 JUCE 头确认签名。
+9. 日志用 `MIXO_LOG`；崩溃机制勿动（`Main.cpp` 的静态安装顺序）。
+10. 扫描缓存/黑名单/日志/崩溃目录固定在程序目录（`getAppDirectory` 模式），勿改回用户目录。
+
+---
+
+## 6. 已知限制与后续工作建议
+
+| 限制 | 说明 | 建议方向 |
+|------|------|---------|
+| 共享内存跨进程监听 | 完整形态未实现，当前为进程内环形缓冲 | 按规格实现 `Utils/SharedMemory`（Windows 命名共享内存 + 双缓冲头） |
+| 自动化曲线形状 | 仅线性插值，无贝塞尔/平直段 | 曲线点增加插值模式字段 |
+| 录音 | 无输入录制 | Transport 增加 record 状态 + 录制 Clip |
+| 片段交叉淡化/分割 | 已有移动/裁剪/复制/删除/增益/淡入淡出；无交叉淡化与分割 | ArrangementView 增加右键"分割"与双片段交叉淡化 |
+| 撤销粒度 | Undo 为整工程快照（插件需重新实例化，大工程较慢） | 改为命令式增量撤销 |
+| 命令 drain 稀有分配 | 自动化 map 插入在音频线程 | 预分配曲线槽位或控制线程预构建节点 |
+| 扫描子进程耗时 | 实测约 220s（~470 插件，含 WaveShell 等大包）；开屏页等待期间有超时防御（5 分钟） | 进度回调到 UI；跳过可忽略插件 |
+| SRC 质量 | 导入/导出用 4 点 Lagrange（速度快、控制线程不卡 UI） | 可升级 WindowedSinc（慢 20-50 倍，需后台线程转换）或引入 libsamplerate |
+| MIDI 轨道 | 类型存在但无 MIDI 录制/合成 | 接入 Synthesiser + MIDI 文件 |
+
+---
+
+## 7. 验证清单
+
+改动后验证流程：
+
+```bash
+# 1. 构建
+& $cmake --build build --config Debug
+
+# 2. 冒烟：窗口出现、端口 9832 监听、日志写入 <exe>/logs/
+./build/Mixotype_artefacts/Debug/Mixotype.exe
+
+# 3. JSON-RPC 冒烟（逐行发送 JSON，大响应按括号平衡读取，见 CONTROL_API.md §2）
+# 4. 崩溃回归：检查 <exe>/crashes/ 无新增
+```
+
+已有自动化验证覆盖：轨道/片段/自动化/传输/保存/加载/导出 WAV 往返、真实 VST3 加载与参数读写、4 轮压力测试稳定性。改动涉及音频引擎/图/线程模型时，建议重复 §4.2–4.6 涉及路径的压力测试。
+
+---
+
+## 8. 附录：开发环境配置
+
+### 8.1 工具链
+
+| 工具 | 版本 | 路径 |
+|------|------|------|
+| Visual Studio | 2026 (18.x) Community | `D:\Program Files\Microsoft Visual Studio\18\Community` |
+| MSVC 编译器 | 19.51.36252.0 | `D:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.51.36231\bin\Hostx64\x64\cl.exe` |
+| CMake | 4.3.1-msvc1 | `D:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe` |
+| Windows SDK | 10.0.26100.0 | 系统默认 |
+| Git | 2.33.0 | 系统 PATH |
+| JUCE | 9（仓库 main 分支） | `src/ThirdParty/JUCE` |
+
+### 8.2 CMake 使用方式
+
+配置命令见 §1.2。参数说明：
+
+- `-B build` — 构建目录为 `build/`
+- `-G "Visual Studio 18 2026"` — 使用 VS 2026 生成器
+- `-A x64` — 目标架构 x64
+
+输出目录：`build/Mixotype_artefacts/Debug|Release/Mixotype.exe`
+
+### 8.3 VS 2026 工作负载
+
+已安装组件：
+
+- **使用 C++ 的桌面开发**（Desktop development with C++）
+  - MSVC v143 - VS 2026 C++ x64/x86 生成工具
+  - Windows 11 SDK (10.0.26100.0)
+  - C++ CMake tools for Windows
+  - C++ 核心功能
+
+### 8.4 JUCE 模块
+
+JUCE 作为源码**vendor 进主仓库 git 跟踪**（`src/ThirdParty/JUCE/`，固定于某 master 提交，已含两处修补——CMake 兼容与 `StoredMemoryFonts` 退出崩溃，见 §8.6；非 git submodule），通过 `add_subdirectory(src/ThirdParty/JUCE)` 集成。使用的模块：
+
+| 模块 | 用途 |
+|------|------|
+| `juce_audio_basics` | 音频基础类型（AudioBuffer, MidiMessage 等） |
+| `juce_audio_devices` | 音频设备管理（ASIO, WASAPI, CoreAudio） |
+| `juce_audio_formats` | 音频文件格式读写（WAV, FLAC, MP3） |
+| `juce_audio_processors` | 插件宿主框架（VST3, AU） |
+| `juce_audio_utils` | 音频 UI 组件（AudioThumbnail, 等） |
+| `juce_core` | 核心工具（String, File, Thread, 等） |
+| `juce_data_structures` | 数据结构（ValueTree, UndoManager） |
+| `juce_dsp` | DSP 工具（滤波器, 延迟线, FFT） |
+| `juce_events` | 事件系统（MessageManager, Timer） |
+| `juce_graphics` | 2D 图形渲染 |
+| `juce_gui_basics` | UI 基础组件（Component, Button, 等） |
+| `juce_gui_extra` | 额外 UI 组件（WebBrowser, 等） |
+
+### 8.5 编译定义
+
+| 宏 | 值 | 说明 |
+|----|-----|------|
+| `JUCE_WEB_BROWSER` | 0 | 禁用内嵌浏览器 |
+| `JUCE_USE_CURL` | 0 | 禁用 CURL |
+| `JUCE_VST3_HOST` | 1 | 启用 VST3 宿主 |
+| `JUCE_PLUGINHOST_VST3` | 1 | 启用 VST3 插件加载 |
+| `JUCE_PLUGINHOST_AU` | 0 | 禁用 AU（仅 macOS） |
+| `JUCE_PLUGINHOST_VST2` | 0 | 禁用 VST2（需额外授权） |
+
+### 8.6 已知环境问题
+
+**C 语言支持**：JUCE 要求项目声明 C 语言支持，否则配置阶段报错 `A C compiler is required to build targets that depend on JUCE`。修复：`project(Mixotype VERSION 0.1.0 LANGUAGES C CXX)`。
+
+**JuceHeader.h 未生成**：如果编译报错 `无法打开包括文件: "JuceHeader.h"`，检查 CMakeLists.txt 是否调用了 `juce_generate_juce_header()`。
+
+**C4819 编码警告**：JUCE 源码中的 harfbuzz 库包含非 ASCII 字符，编译时产生 C4819 警告。此警告可忽略，不影响构建结果。
+
+**源码编码（/utf-8）**：Mixotype 目标已启用 MSVC `/utf-8`。原因：MSVC 默认按系统代码页（中文系统为 GBK）解读无 BOM 的 UTF-8 源文件，中文注释的字节序列可能被误配成 DBCS 双字节而吞掉换行，导致注释"吃掉"下一条语句，报 C2447"缺少函数标题"。`/utf-8` 同时设定源/执行字符集，中文注释与中文 `juce::String` 字面量（JUCE 按 UTF-8 解读 `const char*`）均正确。**勿移除该选项**；若新建 CMake 目标，同样需要它。
+
+**CMake 4.x 与 JUCE 版本文件不兼容**：CMake 4.3 移除了 `write_basic_package_version_file` 的 `COMPATIBILITY ExactVersion` 值，JUCE 仓库的 `CMakeLists.txt`（`src/ThirdParty/JUCE/CMakeLists.txt:143`）仍使用它，首次配置或 CMakeLists 变更后重新配置会报错 `Bad COMPATIBILITY value`。已就地修补为 `SameMajorVersion`（版本门控语义不变）。若升级 JUCE 后重新出现，需重新应用此修补。
+
+**JUCE 内存字体注册表单例退出时崩溃（`StoredMemoryFonts`）**：`src/ThirdParty/JUCE/modules/juce_graphics/fonts/juce_Typeface.cpp` 的 `StoredMemoryFonts::get()` 原为函数内静态对象，其内部 `std::list` 保存内存字体的注册 token。应用在命名空间级静态变量中缓存 `Typeface::Ptr`（`UI/MixotypeLookAndFeel.cpp` 的 `misansRegular`/`misansBold`，静态初始化期构造，退出时**晚于**运行期构造的单例被析构），退出静态析构阶段释放最后一引用 → `CachedTypefaces::~CachedTypefaces` → 对已销毁的 list 执行 `erase` → MSVC Debug 断言 **"list erase iterator outside range"**（实测崩溃栈：`initterm_e` → `misansBold` 析构 → `StoredMemoryFonts::remove`）。已就地修补为**有意泄漏**（`new StoredMemoryFonts()` 堆分配、不销毁），保证单例存活期覆盖所有 token 擦除；运行时行为不变（进程级单例，泄漏一个空 list 无影响）。**升级 JUCE 后需重新应用此修补**；同模式隐患（函数内静态 `std::list` + 析构期 erase）在 `juce_GraphicsContext.cpp` 的 `GlyphCacheRegistry` 同样存在，若升级后出现同类退出断言，按同一方式修补。
+
+### 8.7 跨平台构建参考
+
+| 平台 | 命令 |
+|------|------|
+| macOS | `xcode-select --install`; `cmake -B build -G "Xcode"`; `cmake --build build --config Debug` |
+| Linux (Ubuntu/Debian) | `sudo apt install build-essential libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype6-dev libcurl4-openssl-dev cmake`; `cmake -B build -G "Unix Makefiles"`; `cmake --build build --config Debug` |

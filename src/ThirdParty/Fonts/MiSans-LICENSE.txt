@@ -1,0 +1,22 @@
+MiSans 字体 — 授权说明
+========================
+
+Copyright (c) Beijing Xiaomi Mobile Software Co.,Ltd. All Rights Reserved.
+（版权归北京小米移动软件有限公司所有，取自字体文件内嵌 name 表）
+
+MiSans 于 2021-12-28 随 MIUI 13 由小米官方发布，官方宣布面向全社会免费商用
+（个人与商业用户均无需单独授权），允许嵌入软件/应用程序/操作系统等产品。
+
+官方发布与授权页面：https://hyperos.mi.com/font/
+
+本项目使用 MiSans-Regular.ttf / MiSans-Bold.ttf 两个字重（完整版 TTF，
+非子集化），经 CMake juce_add_binary_data 嵌入可执行文件（应用完全便携，
+不依赖系统字体）。
+
+依据小米官方公开的授权条款：
+- 允许免费商用（无需单独授权）
+- 允许嵌入软件、系统等产品
+- 不得单独转售字体文件本身
+- 未经授权不得修改字体
+
+更多条款以小米官方发布的《MiSans 字体许可协议》为准。

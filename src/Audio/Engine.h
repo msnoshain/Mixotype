@@ -1,0 +1,292 @@
+#pragma once
+#include <JuceHeader.h>
+#include "Track.h"
+#include "AutomationSystem.h"
+#include "../Utils/AudioCommandQueue.h"
+#include <memory>
+#include <vector>
+
+class AudioMonitor;
+
+// The central audio engine: owns the AudioProcessorGraph, routes tracks (with
+// their clip playback and plugin chains) to the master bus, and drives
+// processing from the audio device callback.
+//
+// Thread model:
+//   - Graph topology changes (track/plugin add-remove) happen on control
+//     threads; the graph's render-sequence exchange makes them audio-safe.
+//   - Automation commands from control threads travel through the lock-free
+//     AudioCommandQueue and are applied by the audio thread at block start.
+//   - Removed tracks / clips / plugin instances are destroyed lazily after
+//     the audio thread has switched to the rebuilt graph (graveyards + timer).
+class Engine : public juce::AudioIODeviceCallback,
+               private juce::Timer
+{
+public:
+    Engine();
+    ~Engine();
+
+    void initialise(juce::AudioDeviceManager& deviceManager);
+    void shutdown();
+
+    // Track management (control threads)
+    // The master bus is a Track with this fixed id (a group-type summing bus
+    // whose signal goes straight to the output device). It is created at
+    // initialise(), survives clearAllTracks(), and never appears in
+    // getAllTracks() / RPC track lists - the UI renders it via the master
+    // strip, and project serialisation iterates getAllTracksIncludingMaster.
+    static constexpr int masterTrackId = -1;
+
+    Track* addTrack(Track::Type type = Track::Type::Audio);
+    Track* addTrack(Track::Type type, int explicitId);
+    void removeTrack(int trackId);
+    void clearAllTracks();
+    Track* getTrack(int trackId);
+    Track* getMasterTrack();
+    int getNumTracks() const;
+    std::vector<Track*> getAllTracks();
+    // All tracks including the master bus (project save/undo snapshots).
+    std::vector<Track*> getAllTracksIncludingMaster();
+
+    // Output routing (control threads). The target must be -2 (<None>, no
+    // output), -1 (master bus) or a group track's id; invalid targets (missing
+    // track, audio/MIDI target, self or a routing cycle) are silently rejected.
+    void setTrackOutput(int trackId, int outputTargetId);
+    int getTrackOutput(int trackId) const;
+
+    // Sends (control threads). A send copies the track's post-plugins /
+    // pre-fader signal into a destination (-1 = master, or a group track's
+    // id). The destination must differ from the track's output target and
+    // must not create a routing cycle. addSend returns the new send index, or
+    // -1 when rejected.
+    int addSendToTrack(int trackId, int targetId);
+    bool removeSendFromTrack(int trackId, int index);
+    bool setSendTargetOnTrack(int trackId, int index, int targetId);
+    std::vector<int> getSendTargetsOfTrack(int trackId);
+
+    // Force a graph rebuild on the message thread; used after batch-restoring
+    // routing state (project load) when per-call rebuilds would be premature.
+    void requestGraphRebuild();
+
+    // Plugin chains (control threads). The pre-fader chain processes before
+    // the track's fader (TrackGainNode), the post-fader chain after it.
+    int addPluginInstanceToTrack(int trackId, std::unique_ptr<juce::AudioProcessor> instance,
+                                 const juce::String& pluginId);
+    void removePluginFromTrack(int trackId, int index);
+    void setPluginBypass(int trackId, int index, bool bypass);
+    bool movePluginOnTrack(int trackId, int index, int delta);
+
+    int addPostFaderPluginToTrack(int trackId, std::unique_ptr<juce::AudioProcessor> instance,
+                                  const juce::String& pluginId);
+    void removePostFaderPluginFromTrack(int trackId, int index);
+    void setPostFaderPluginBypass(int trackId, int index, bool bypass);
+    bool movePostFaderPluginOnTrack(int trackId, int index, int delta);
+
+    // Clips (control threads; the caller loads the audio data)
+    bool addClipToTrack(int trackId, const Clip& clip);
+    bool removeClipFromTrack(int trackId, int index);
+    // Move/trim: replaces the clip's start and length in one atomic update.
+    bool resizeClipOnTrack(int trackId, int index, juce::int64 newStart, juce::int64 newLength);
+    bool setClipLevelOnTrack(int trackId, int index, float level);
+    bool setClipFadesOnTrack(int trackId, int index, int fadeInSamples, int fadeOutSamples);
+
+    // Master bus. Volume/pan/mute/solo live on the master Track (id
+    // masterTrackId); the fader/pan are applied by its TrackGainNode. The
+    // master peak is measured after the whole chain (incl. post-fader
+    // plugins) by the audio callback, not by the gain node.
+    void setMasterVolume(float volume);
+    float getMasterVolume() const;
+    void setMasterMute(bool muted);
+    bool isMasterMuted() const;
+    void setMasterSolo(bool soloed);
+    bool isMasterSoloed() const;
+    void setMasterPan(float pan);
+    float getMasterPan() const;
+    // Abs peak of the master bus for the most recent block (UI meter).
+    float getMasterPeak() const { return masterPeak.load(std::memory_order_relaxed); }
+
+    // Transport
+    void play();
+    void stop();
+    void pause();
+    bool isPlaying() const { return playing.load(); }
+    void setPosition(juce::int64 samplePosition);
+    juce::int64 getPosition() const { return position.load(); }
+    void setBPM(double bpm);
+    double getBPM() const { return bpm.load(); }
+
+    // Loop region: live playback wraps back to loopStart once the position
+    // reaches loopEnd. Setting loopEnd <= loopStart disables the wrap.
+    void setLoopEnabled(bool enabled);
+    bool isLoopEnabled() const { return loopEnabled.load(); }
+    void setLoopRegion(juce::int64 startSample, juce::int64 endSample);
+    juce::int64 getLoopStart() const { return loopStart.load(); }
+    juce::int64 getLoopEnd() const { return loopEnd.load(); }
+
+    // Time signature (used by the ruler / snap grid)
+    void setTimeSignature(int numerator, int denominator);
+    int getTimeSignatureNum() const { return timeSigNum.load(); }
+    int getTimeSignatureDen() const { return timeSigDen.load(); }
+
+    // Latency (device latency + graph latency compensation)
+    int getLatencySamples() const;
+
+    double getSampleRate() const { return sampleRate; }
+    // Sample rate with the 44100 Hz pre-device fallback (UI time conversion).
+    double getEffectiveSampleRate() const { return sampleRate > 0 ? sampleRate : 44100.0; }
+    int getBlockSize() const { return blockSize; }
+
+    // Audio output monitoring. The monitor is written from the audio thread
+    // with the master-bus output whenever it is set and monitoring is enabled.
+    void setAudioMonitor(AudioMonitor* monitor) { audioMonitor.store(monitor, std::memory_order_relaxed); }
+
+    // Automation
+    AutomationSystem& getAutomation() { return automation; }
+
+    // Control-thread command delivery (spec S6 lock-free queue); the command
+    // is moved in so the paramId String is not copied.
+    bool enqueueCommand(AudioCommand&& cmd);
+
+    // Offline render of the current project state to a WAV file.
+    // numSamples is the total length to render; the transport position is
+    // advanced during rendering and automation is applied.
+    juce::Result renderToFile(const juce::File& file, juce::int64 numSamples);
+
+    // AudioIODeviceCallback
+    void audioDeviceIOCallbackWithContext(const float* const* inputChannelData,
+                                          int numInputChannels,
+                                          float* const* outputChannelData,
+                                          int numOutputChannels,
+                                          int numSamples,
+                                          const juce::AudioIODeviceCallbackContext& context) override;
+    void audioDeviceAboutToStart(juce::AudioIODevice* device) override;
+    void audioDeviceStopped() override;
+
+    // Access for Control API
+    juce::AudioProcessorGraph& getGraph() { return graph; }
+
+private:
+    // ---- Automation targets ----
+    // The audio thread cannot take controlLock to read Track::plugins /
+    // Track::sends, so the graph build publishes a lock-free snapshot of the
+    // plugin parameters and send levels alongside the track pointers. All
+    // pointers are stable for the snapshot's lifetime: plugin instances and
+    // send atomics are retired (graveyard) only after the audio thread has
+    // switched to a newer snapshot (see rebuildTrackSnapshot / flushRetired).
+    struct PluginAutomationTarget
+    {
+        juce::AudioProcessorParameter* param = nullptr; // plugin-owned, stable
+        juce::String paramId;  // "plugin:<i>:<p>" prebuilt (audio-thread zero-alloc)
+    };
+
+    struct SendAutomationTarget
+    {
+        std::atomic<float>* volume = nullptr;  // SendEntry::volume.get()
+        std::atomic<bool>* muted = nullptr;    // SendEntry::muted.get()
+        juce::String volumeParamId;            // "send:<i>:volume" prebuilt
+        juce::String muteParamId;              // "send:<i>:mute" prebuilt
+    };
+
+    // One snapshot per track, parallel to TrackArray::tracks. Built on the
+    // message thread during the graph rebuild; read lock-free by the audio
+    // thread in updateAutomation().
+    struct TrackAutomationSnapshot
+    {
+        std::vector<PluginAutomationTarget> pluginTargets;           // pre-fader chain
+        std::vector<PluginAutomationTarget> postFaderPluginTargets;  // post-fader chain
+        std::vector<SendAutomationTarget> sendTargets;
+    };
+
+    // An immutable snapshot of the track pointers, published for the audio
+    // thread via an atomic swap (same pattern as Track's clip lists).
+    struct TrackArray
+    {
+        std::vector<Track*> tracks;
+        std::vector<std::unique_ptr<TrackAutomationSnapshot>> automationSnapshots;
+    };
+
+    void rebuildGraph();
+    // The AudioProcessorGraph requires topology updates on the message thread
+    // (its async update mechanism runs there). Runs op on the message thread
+    // and waits for completion when called from RPC threads.
+    void runTopologyUpdate(const std::function<void()>& op);
+    void connectNodes(const juce::AudioProcessorGraph::Node::Ptr& source,
+                      const juce::AudioProcessorGraph::Node::Ptr& dest);
+    // Cycle detection for output routing. Must be called with engineLock held;
+    // returns true if making `sourceId` route to `targetId` would create a
+    // cycle (i.e. sourceId is already reachable downstream of targetId).
+    bool wouldCreateRoutingCycle(int sourceId, int targetId) const;
+    void rebuildTrackSnapshot();
+    void timerCallback() override;
+    void updateAutomation();
+    void drainCommandQueue();
+    bool applyCommand(const AudioCommand& cmd);
+
+    juce::AudioProcessorGraph graph;
+    juce::AudioProcessorGraph::Node::Ptr inputNode;
+    juce::AudioProcessorGraph::Node::Ptr outputNode;
+
+    // Serialises control-thread mutations (UI + RPC clients). The audio
+    // thread never takes this lock.
+    juce::CriticalSection engineLock;
+
+    std::vector<std::unique_ptr<Track>> tracks;      // control thread only
+    std::vector<std::unique_ptr<Track>> graveyard;
+    std::atomic<juce::int64> graveyardClearAfterBlock{0};
+    std::atomic<juce::int64> audioBlockCount{0};
+
+    TrackArray* controlTrackArray = new TrackArray(); // control-thread copy
+    std::atomic<TrackArray*> audioTrackArray{nullptr}; // audio-thread snapshot
+    std::vector<TrackArray*> retiredTrackArrays;
+    juce::int64 trackArrayRetireAfterBlock = 0;
+
+    AutomationSystem automation;
+
+    juce::AudioDeviceManager* deviceManager = nullptr;
+    juce::AudioIODevice* audioDevice = nullptr;
+
+    int nextTrackId = 0;
+
+    std::atomic<float> masterPeak{0.0f};
+    std::atomic<bool> playing{false};
+    std::atomic<bool> rendering{false};
+    std::atomic<juce::int64> position{0};
+    std::atomic<double> bpm{120.0};
+
+    // "Any track soloed" flag, computed by the audio thread once per block and
+    // published to every Track via Track::setSoloReference (solo-only mixes).
+    std::atomic<bool> anySoloActive{false};
+
+    // Loop region + wrap
+    std::atomic<bool> loopEnabled{false};
+    std::atomic<juce::int64> loopStart{0};
+    std::atomic<juce::int64> loopEnd{0};
+
+    // Time signature (numerator / denominator, e.g. 4/4)
+    std::atomic<int> timeSigNum{4};
+    std::atomic<int> timeSigDen{4};
+
+    double sampleRate = 44100.0;
+    int blockSize = 512;
+
+    // Pre-allocated on the message thread; only viewed from the audio thread.
+    juce::AudioBuffer<float> tempBuffer;
+
+    std::atomic<AudioMonitor*> audioMonitor{nullptr};
+
+    // Lock-free command queue (spec S6) + a one-slot retry for contended spins
+    AudioCommandQueue commandQueue;
+    AudioCommand pendingCommand;
+    bool hasPendingCommand = false;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Engine)
+};
+
+// Human-readable display name for an automation parameter id (used by the UI's
+// automation param picker and the automation.getParams RPC method):
+//   "volume" | "pan" | "mute"            -> Volume / Pan / Mute
+//   "plugin:<i>:<p>"                     -> "<plugin name> - <param name>"
+//   "send:<i>:volume" | "send:<i>:mute"  -> "Send <n> (<target>) Volume/Mute"
+// Resolves plugin / send names live (reads the track on each call), so the
+// names stay correct after plugin-chain or rename changes.
+juce::String automationParamDisplayName(Engine& engine, Track& track, const juce::String& paramId);

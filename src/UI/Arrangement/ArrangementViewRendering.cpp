@@ -1,0 +1,390 @@
+// Rendering half of the arrangement view: every draw* method paints the
+// timeline content (ruler, lanes, clips, waveforms, automation envelopes,
+// loop region). Split out of ArrangementView.cpp so the view's core file
+// stays focused on state, layout and interaction dispatch.
+#include "ArrangementView.h"
+#include "../MixotypeLookAndFeel.h"
+#include <algorithm>
+#include <cmath>
+
+void ArrangementView::drawRuler(juce::Graphics& g, juce::Rectangle<int> content)
+{
+    // Ruler (prototype .ruler): panel background + 1px divider line at the bottom
+    const auto r = juce::Rectangle<int>(0, 0, content.getWidth(), rulerHeight);
+    g.setColour(MixotypeLookAndFeel::panelColour);
+    g.fillRect(r);
+    g.setColour(MixotypeLookAndFeel::dividerColour);
+    g.fillRect(0, rulerHeight - 1, r.getWidth(), 1);
+
+    const double sampleRate = engine.getEffectiveSampleRate();
+
+    // Bar/beat grid from the BPM and time signature
+    const double beatSamples = samplesPerBeat();
+    const int num = engine.getTimeSignatureNum();
+    const int den = juce::jmax(1, engine.getTimeSignatureDen());
+    const double beatsPerBar = 4.0 * num / den; // in quarter-note beats
+    const double barSamples = beatsPerBar * beatSamples;
+
+    if (barSamples / samplesPerPixel >= 40.0)
+    {
+        // Bar numbers with beat ticks inside. Iterate bar INDEXES (not
+        // accumulated sample times): bar n starts at n * barSamples, so the
+        // number always equals index + 1 - the old "increment per drawn bar"
+        // labelling drifted by one once the first bar scrolled out of view
+        // (its label was skipped, so the second bar inherited "1").
+        const bool showBeats = beatSamples / samplesPerPixel >= 16.0;
+        const double rightEdgeSample = xToSample((float) content.getWidth());
+        const juce::int64 firstBarIdx = juce::jmax<juce::int64>(0,
+            (juce::int64) (viewStart / barSamples));
+        const juce::int64 lastBarIdx = juce::jmax<juce::int64>(firstBarIdx,
+            (juce::int64) (rightEdgeSample / barSamples) + 1);
+
+        for (juce::int64 barIdx = firstBarIdx; barIdx <= lastBarIdx; ++barIdx)
+        {
+            const juce::int64 t = (juce::int64) ((double) barIdx * barSamples);
+            const float x = sampleToX(t);
+
+            // Bar tick + label only when the bar line is inside the view; the
+            // beats are still drawn for a partially visible bar at the left
+            // edge (they must not vanish with their bar's label).
+            if (x >= 0.0f && x <= (float) content.getWidth())
+            {
+                // Bar: number (mono 12px, secondary colour) + 12px tick at the bottom (prototype .ruler-mark.bar)
+                g.setColour(MixotypeLookAndFeel::textSecondary);
+                g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+                g.drawText(juce::String(barIdx + 1), x + 3, 2, 40, 14,
+                           juce::Justification::centredLeft);
+                g.setColour(MixotypeLookAndFeel::textTertiary);
+                g.fillRect(x, (float) (rulerHeight - 12), 1.0f, 12.0f);
+            }
+
+            if (showBeats)
+            {
+                // Beat ticks: 6px short tick at the bottom (prototype .ruler-mark.beat)
+                g.setColour(MixotypeLookAndFeel::borderSubtle);
+                for (int b = 1; b < (int) beatsPerBar; ++b)
+                {
+                    const float bx = sampleToX(t + (juce::int64) (b * beatSamples));
+                    if (bx > 0.0f && bx < (float) content.getWidth())
+                        g.fillRect(bx, (float) (rulerHeight - 6), 1.0f, 6.0f);
+                }
+            }
+        }
+    }
+    else
+    {
+        // Time ticks (mm:ss) when bars would be too dense
+        const double desiredSecs = 90.0 * samplesPerPixel / sampleRate;
+        const double stepSecs[] = { 1, 5, 10, 30, 60, 300, 600, 1800, 3600, 7200 };
+        double tickSecs = stepSecs[0];
+        for (double s : stepSecs)
+            if (s < desiredSecs) tickSecs = s;
+
+        const double tickSamples = tickSecs * sampleRate;
+        // Floor so the tick at the left edge of the view is included.
+        const juce::int64 firstTick = (viewStart / (juce::int64) tickSamples) * (juce::int64) tickSamples;
+        g.setColour(MixotypeLookAndFeel::textTertiary);
+        for (juce::int64 t = firstTick; t < xToSample((float) content.getWidth()); t += (juce::int64) tickSamples)
+        {
+            const float x = sampleToX(t);
+            g.fillRect(x, (float) (rulerHeight - 6), 1.0f, 6.0f);
+
+            const double seconds = t / sampleRate;
+            const int mins = (int) (seconds / 60.0);
+            const int secs = (int) seconds % 60;
+            g.setColour(MixotypeLookAndFeel::textSecondary);
+            g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+            g.drawText(juce::String::formatted("%d:%02d", mins, secs),
+                       juce::Rectangle<float>(x + 3, 3, 60, 14), juce::Justification::centredLeft);
+        }
+    }
+
+    // Loop region on the ruler (prototype .loop-region: 4px accent bar at the top + boundary lines)
+    if (const auto loopX = loopRegionXRange())
+    {
+        g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.6f));
+        g.fillRect(loopX->getStart(), 0.0f, juce::jmax(1.0f, loopX->getLength()), 4.0f);
+        g.setColour(MixotypeLookAndFeel::accentColour);
+        g.drawLine(loopX->getStart(), 0, loopX->getStart(), (float) rulerHeight, 1.0f);
+        g.drawLine(loopX->getEnd(), 0, loopX->getEnd(), (float) rulerHeight, 1.0f);
+    }
+
+    // Loop selection preview while dragging on the ruler
+    if (dragMode == DragMode::LoopSelect && loopDrag != nullptr && loopDrag->moved)
+    {
+        const float x1 = (float) juce::jmin(loopDrag->startX, loopDrag->currentX);
+        const float x2 = (float) juce::jmax(loopDrag->startX, loopDrag->currentX);
+        g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.35f));
+        g.fillRect(x1, 0.0f, juce::jmax(1.0f, x2 - x1), (float) rulerHeight);
+    }
+}
+
+void ArrangementView::drawLane(juce::Graphics& g, int lane, Track& track, juce::Rectangle<int> content)
+{
+    auto laneRect = laneRectFor(lane, content);
+
+    // Lane background (prototype .lane): dark base + faint alternate-row
+    // highlight (.lane-alternate rgba(255,255,255,0.015)); muted tracks are
+    // dimmed as a whole. The track colour is carried by the clips.
+    g.setColour(MixotypeLookAndFeel::backgroundColour);
+    g.fillRect(laneRect);
+    if (lane % 2 == 1)
+    {
+        g.setColour(juce::Colours::white.withAlpha(0.015f));
+        g.fillRect(laneRect);
+    }
+    if (track.isMuted())
+    {
+        g.setColour(juce::Colours::black.withAlpha(0.3f));
+        g.fillRect(laneRect);
+    }
+
+    // Clips (read from the live list without copying it)
+    track.forEachClip([&](int i, const Clip& clip)
+    {
+        const auto xRange = clipXRange(clip);
+        if (xRange.getEnd() < 0 || xRange.getStart() > content.getWidth())
+            return;
+        drawClip(g, track, clip, i, lane, content);
+    });
+
+    // Automation edit mode (a parameter is selected for this track): the
+    // clips are locked and dimmed to grey so the envelope above stays the
+    // visual focus and the waveform reads as a background.
+    if (!track.getSelectedAutomationParam().isEmpty())
+    {
+        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        g.fillRect(laneRect);
+    }
+
+    // Bottom divider line (prototype .lane border-bottom --divider)
+    g.setColour(MixotypeLookAndFeel::dividerColour);
+    g.fillRect(0, laneRect.getBottom() - 1, laneRect.getWidth(), 1);
+
+    // Automation envelope
+    drawAutomation(g, track, lane, content);
+}
+
+namespace
+{
+    // The fade shading: a triangle from the clip edge down to the fade end.
+    void drawFadeTriangle(juce::Graphics& g, juce::Rectangle<float> clipRect, float fadeX, bool fromLeft)
+    {
+        juce::Path p;
+        if (fromLeft)
+        {
+            p.startNewSubPath(clipRect.getX(), clipRect.getBottom());
+            p.lineTo(fadeX, clipRect.getBottom());
+            p.lineTo(clipRect.getX(), clipRect.getY());
+        }
+        else
+        {
+            p.startNewSubPath(clipRect.getRight(), clipRect.getY());
+            p.lineTo(clipRect.getRight(), clipRect.getBottom());
+            p.lineTo(fadeX, clipRect.getBottom());
+        }
+        p.closeSubPath();
+        g.setColour(juce::Colours::black.withAlpha(0.4f));
+        g.fillPath(p);
+    }
+}
+
+void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip, int clipIndex,
+                               int lane, juce::Rectangle<int> content)
+{
+    const auto laneRect = laneRectFor(lane, content);
+    const auto& colors = track.getColors();
+
+    // Clip (prototype .clip): 8px inset top and bottom, 2px rounded corners,
+    // 1px semi-transparent white border; theme-coloured border when selected.
+    const auto xRange = clipXRange(clip);
+    auto clipRect = juce::Rectangle<float>(xRange.getStart(), (float) laneRect.getY() + 8,
+                                           juce::jmax(1.0f, xRange.getLength()),
+                                           (float) laneRect.getHeight() - 16);
+
+    const bool isSelected = selectedClip.trackId == track.getId()
+                            && selectedClip.clipIndex == clipIndex;
+    g.setColour(colors.waveform.withAlpha(0.9f));
+    g.fillRoundedRectangle(clipRect, MixotypeLookAndFeel::radiusSm);
+    g.setColour(isSelected ? MixotypeLookAndFeel::accentColour
+                           : juce::Colours::white.withAlpha(0.08f));
+    g.drawRoundedRectangle(clipRect, MixotypeLookAndFeel::radiusSm, isSelected ? 2.0f : 1.0f);
+
+    if (clip.samples != nullptr && clipRect.getWidth() > 2.0f)
+        drawWaveformInto(g, clip, clipRect);
+
+    // Fade curves
+    if (clip.fadeInSamples > 0 && clipRect.getWidth() > 4.0f)
+        drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.fadeInSamples), true);
+    if (clip.fadeOutSamples > 0 && clipRect.getWidth() > 4.0f)
+        drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.length - clip.fadeOutSamples), false);
+
+    // Clip label
+    g.setColour(juce::Colours::black.withAlpha(0.6f));
+    g.setFont(juce::Font(MixotypeLookAndFeel::smallFontSize));
+    g.drawText(juce::File(clip.filePath).getFileName(),
+               clipRect.removeFromTop(16), juce::Justification::centred);
+}
+
+void ArrangementView::drawWaveformInto(juce::Graphics& g, const Clip& clip,
+                                       juce::Rectangle<float> clipRect)
+{
+    const auto& samples = *clip.samples;
+    const int numChannels = samples.getNumChannels();
+    if (numChannels == 0)
+        return;
+
+    // Map the visible pixel columns to sample ranges within the clip
+    const int startCol = juce::jmax(0, (int) std::floor(clipRect.getX()));
+    const int endCol = juce::jmin(getWidth(), (int) std::ceil(clipRect.getRight()));
+    if (endCol <= startCol)
+        return;
+
+    // Sub-sample when zoomed out so drawing stays bounded
+    const int subsampleStep = juce::jmax(1, (int) (samplesPerPixel / 32.0));
+
+    const float centreY = clipRect.getY() + clipRect.getHeight() * 0.5f;
+    const float halfH = clipRect.getHeight() * 0.5f - 6.0f;
+
+    // Waveform line: semi-transparent white (approximating prototype .waveform-bar opacity 0.6)
+    g.setColour(juce::Colours::white.withAlpha(0.55f));
+
+    for (int col = startCol; col < endCol; ++col)
+    {
+        const juce::int64 sampleStart = xToSample((float) col) - clip.startTime;
+        const juce::int64 sampleEnd = sampleStart + (juce::int64) samplesPerPixel;
+        if (sampleEnd <= 0 || sampleStart >= clip.length)
+            continue;
+
+        const int s0 = juce::jmax(0, (int) sampleStart);
+        const int s1 = juce::jmin(samples.getNumSamples(), (int) sampleEnd);
+
+        float minVal = 1.0f, maxVal = -1.0f;
+        for (int s = s0; s < s1; s += subsampleStep)
+        {
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                const float v = samples.getSample(ch, s);
+                minVal = juce::jmin(minVal, v);
+                maxVal = juce::jmax(maxVal, v);
+            }
+        }
+
+        if (maxVal < minVal)
+            continue;
+
+        const float y1 = centreY - maxVal * halfH;
+        const float y2 = centreY - minVal * halfH;
+        g.drawLine((float) col + 0.5f, y1, (float) col + 0.5f, y2, 1.0f);
+    }
+}
+
+void ArrangementView::drawAutomation(juce::Graphics& g, Track& track, int lane,
+                                     juce::Rectangle<int> content)
+{
+    // The curve to display comes from the track's automation dropdown
+    // (track list); an empty selection means no curve.
+    auto points = selectedCurvePoints(track);
+    if (points.empty())
+    {
+        // No points yet (or no curve selected): when a parameter IS selected,
+        // draw a dashed neutral baseline so the envelope lane is visible
+        // before the first point is added (double-click the lane to add one).
+        const auto paramId = track.getSelectedAutomationParam();
+        if (paramId.isEmpty())
+            return;
+        const float y = yForValue(lane, 0.5f);
+        g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.35f));
+        const float dashLengths[] = { 4.0f, 4.0f };
+        g.drawDashedLine(juce::Line<float>(0.0f, y, (float) content.getWidth(), y),
+                         dashLengths, 2, 4.0f, 1.0f);
+        return;
+    }
+
+    // Apply the drag preview: replace the dragged point's time AND value so
+    // the envelope follows the mouse live (not just on release). Re-sort so
+    // the interpolation scan below sees ascending times.
+    const auto paramId = track.getSelectedAutomationParam();
+    if (automationDrag != nullptr && automationDrag->trackId == track.getId()
+        && automationDrag->paramId == paramId
+        && automationDrag->pointIndex >= 0 && automationDrag->pointIndex < (int) points.size())
+    {
+        points[automationDrag->pointIndex].time = automationDrag->time;
+        points[automationDrag->pointIndex].value = automationDrag->value;
+        std::sort(points.begin(), points.end(),
+                  [](const AutomationPoint& a, const AutomationPoint& b)
+                  { return a.time < b.time; });
+    }
+
+    // Envelope line (prototype .automation-envelope: accent, 1.5px, 0.8 opacity)
+    juce::Path line;
+    bool first = true;
+
+    for (int x = 0; x <= content.getWidth(); x += 4)
+    {
+        const double t = xToSample((double) x);
+        const float v = AutomationCurve::interpolate(points, t);
+        const float y = yForValue(lane, v);
+        if (first) { line.startNewSubPath((float) x, y); first = false; }
+        else line.lineTo((float) x, y);
+    }
+
+    g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.8f));
+    g.strokePath(line, juce::PathStrokeType(1.5f));
+
+    // Points (prototype .automation-point): 6px circle, accent fill + 1px
+    // primary outline; 1.3x scale-up and brightening on hover
+    for (int i = 0; i < (int) points.size(); ++i)
+    {
+        const auto& pt = points[i];
+        const float x = sampleToX((juce::int64) pt.time);
+        if (x < -20 || x > content.getWidth() + 20)
+            continue;
+        const float y = yForValue(lane, pt.value);
+
+        const bool isHovered = hover != nullptr && hover->trackId == track.getId()
+                               && hover->paramId == paramId && hover->pointIndex == i;
+        const float size = isHovered ? 8.0f : 6.0f;
+        const auto pointRect = juce::Rectangle<float>(x - size * 0.5f, y - size * 0.5f, size, size);
+        g.setColour(isHovered ? MixotypeLookAndFeel::accentHover()
+                              : MixotypeLookAndFeel::accentColour);
+        g.fillEllipse(pointRect);
+        g.setColour(MixotypeLookAndFeel::textColour);
+        g.drawEllipse(pointRect, 1.0f);
+    }
+}
+
+void ArrangementView::drawLoopRegion(juce::Graphics& g, juce::Rectangle<int> content)
+{
+    const auto loopX = loopRegionXRange();
+    if (!loopX.has_value())
+        return;
+    const float x1 = loopX->getStart();
+    const float x2 = loopX->getEnd();
+    if (x2 < 0 || x1 > content.getWidth())
+        return;
+
+    const auto lanesRect = juce::Rectangle<int>((int) juce::jmax(0.0f, x1), rulerHeight,
+                                                (int) juce::jmax(1.0f, x2 - x1),
+                                                content.getHeight() - rulerHeight);
+    g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.06f));
+    g.fillRect(lanesRect);
+    g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.5f));
+    g.drawLine(x1, (float) rulerHeight, x1, (float) content.getHeight(), 1.0f);
+    g.drawLine(x2, (float) rulerHeight, x2, (float) content.getHeight(), 1.0f);
+}
+
+std::optional<juce::Range<float>> ArrangementView::loopRegionXRange() const
+{
+    if (engine.getLoopEnd() <= engine.getLoopStart())
+        return std::nullopt;
+    return juce::Range<float>(sampleToX(engine.getLoopStart()), sampleToX(engine.getLoopEnd()));
+}
+
+std::vector<AutomationPoint> ArrangementView::selectedCurvePoints(Track& track) const
+{
+    const auto paramId = track.getSelectedAutomationParam();
+    if (paramId.isEmpty())
+        return {};
+    return engine.getAutomation().getCurvePoints(track.getId(), paramId);
+}

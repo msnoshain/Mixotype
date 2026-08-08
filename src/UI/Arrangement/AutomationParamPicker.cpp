@@ -1,0 +1,169 @@
+﻿#include "AutomationParamPicker.h"
+#include "../MixotypeLookAndFeel.h"
+#include <algorithm>
+
+//==============================================================================
+// Tree items
+
+AutomationParamPicker::ParamItem::ParamItem(juce::String id, juce::String name,
+                                            bool on,
+                                            const std::function<void(const juce::String&, bool)>& toggle)
+    : paramId(std::move(id)), displayName(std::move(name)), enabled(on), onToggle(toggle)
+{
+}
+
+int AutomationParamPicker::ParamItem::getItemHeight() const
+{
+    return 24; // row height: 15px parameter-name text, scales with the font size (UI_DESIGN.md §8.5)
+}
+
+void AutomationParamPicker::ParamItem::paintItem(juce::Graphics& g, int width, int height)
+{
+    // Check box (prototype .checkbox-mark: 3px rounded corners, accent fill)
+    const auto box = juce::Rectangle<int>(6, (height - 14) / 2, 14, 14);
+    g.setColour(enabled ? MixotypeLookAndFeel::accentColour
+                        : MixotypeLookAndFeel::surfaceColour);
+    g.fillRoundedRectangle(box.toFloat(), MixotypeLookAndFeel::radiusMd);
+    g.setColour(MixotypeLookAndFeel::borderColour);
+    g.drawRoundedRectangle(box.toFloat().reduced(0.5f), MixotypeLookAndFeel::radiusMd, 1.0f);
+
+    // Parameter name (13px mono, matching the plugin browser list)
+    g.setColour(MixotypeLookAndFeel::textColour);
+    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
+    g.drawText(displayName, box.getRight() + 6, 0, width - box.getRight() - 6, height,
+               juce::Justification::centredLeft);
+}
+
+void AutomationParamPicker::ParamItem::itemClicked(const juce::MouseEvent&)
+{
+    enabled = !enabled;
+    if (onToggle)
+        onToggle(paramId, enabled);
+    repaintItem();
+}
+
+AutomationParamPicker::CategoryItem::CategoryItem(juce::String name)
+    : name(std::move(name))
+{
+    // Open state is set by the picker per level: the three top-level
+    // categories start expanded, deeper groups (per-plugin) stay collapsed.
+}
+
+int AutomationParamPicker::CategoryItem::getItemHeight() const
+{
+    return 24; // same height as the leaf rows (14px SemiBold group title)
+}
+
+void AutomationParamPicker::CategoryItem::paintItem(juce::Graphics& g, int width, int height)
+{
+    // Group title: 14px SemiBold in secondary colour (matching the plugin browser groups)
+    g.setColour(MixotypeLookAndFeel::textSecondary);
+    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::labelFontSize, juce::Font::bold));
+    g.drawText(name, 4, 0, width - 8, height, juce::Justification::centredLeft);
+}
+
+//==============================================================================
+// Picker
+
+AutomationParamPicker::AutomationParamPicker(
+    int trackId_, Engine& engine_,
+    const std::vector<juce::String>& enabledParams_,
+    const std::function<void(const juce::String&, bool)>& onToggle_)
+    : trackId(trackId_), engine(engine_), enabledParams(enabledParams_), onToggle(onToggle_)
+{
+    setSize(preferredWidth, preferredHeight);
+
+    buildCategories();
+    treeView.setRootItem(&root);
+    treeView.setRootItemVisible(false);
+    treeView.setIndentSize(14);
+    treeView.setColour(juce::TreeView::backgroundColourId, MixotypeLookAndFeel::panelColour);
+    treeView.setColour(juce::TreeView::selectedItemBackgroundColourId,
+                       MixotypeLookAndFeel::accentColour.withAlpha(0.25f));
+    addAndMakeVisible(treeView);
+}
+
+void AutomationParamPicker::buildCategories()
+{
+    const auto isEnabled = [this](const juce::String& paramId)
+    {
+        return std::find(enabledParams.begin(), enabledParams.end(), paramId)
+               != enabledParams.end();
+    };
+
+    // NOTE: this JUCE version's TreeViewItem::addSubItem takes raw pointers
+    // and takes ownership; children are deleted by their parent item.
+    auto* track = engine.getTrack(trackId);
+
+    // 1. Basic: volume / pan / mute
+    {
+        auto* category = new CategoryItem("Basic");
+        category->setOpen(true); // top-level category: expanded
+        category->addSubItem(new ParamItem("volume", "Volume", isEnabled("volume"), onToggle));
+        category->addSubItem(new ParamItem("pan", "Pan", isEnabled("pan"), onToggle));
+        category->addSubItem(new ParamItem("mute", "Mute", isEnabled("mute"), onToggle));
+        root.addSubItem(category);
+    }
+
+    // 2. Inserts: one sub-category per plugin (collapsed), one row per parameter
+    {
+        auto* category = new CategoryItem("Inserts");
+        category->setOpen(true); // top-level category: expanded
+        if (track != nullptr)
+        {
+            const int numPlugins = track->getNumPlugins();
+            for (int pluginIndex = 0; pluginIndex < numPlugins; ++pluginIndex)
+            {
+                auto* plugin = track->getPlugin(pluginIndex);
+                if (plugin == nullptr)
+                    continue;
+
+                auto* pluginItem = new CategoryItem(plugin->getName());
+                const auto& parameters = plugin->getParameters();
+                for (int p = 0; p < parameters.size(); ++p)
+                {
+                    const juce::String paramId =
+                        "plugin:" + juce::String(pluginIndex) + ":" + juce::String(p);
+                    pluginItem->addSubItem(new ParamItem(
+                        paramId, parameters[p]->getName(40), isEnabled(paramId), onToggle));
+                }
+                category->addSubItem(pluginItem);
+            }
+        }
+        root.addSubItem(category);
+    }
+
+    // 3. Sends: one row pair (volume / mute) per send
+    {
+        auto* category = new CategoryItem("Sends");
+        category->setOpen(true); // top-level category: expanded
+        if (track != nullptr)
+        {
+            const int numSends = track->getNumSends();
+            for (int sendIndex = 0; sendIndex < numSends; ++sendIndex)
+            {
+                const juce::String volumeParamId =
+                    "send:" + juce::String(sendIndex) + ":volume";
+                const juce::String muteParamId =
+                    "send:" + juce::String(sendIndex) + ":mute";
+
+                // automationParamDisplayName yields "Send <n> (<target>) Volume"
+                // and "... Mute" for the two ids; reuse it verbatim.
+                category->addSubItem(new ParamItem(
+                    volumeParamId,
+                    automationParamDisplayName(engine, *track, volumeParamId),
+                    isEnabled(volumeParamId), onToggle));
+                category->addSubItem(new ParamItem(
+                    muteParamId,
+                    automationParamDisplayName(engine, *track, muteParamId),
+                    isEnabled(muteParamId), onToggle));
+            }
+        }
+        root.addSubItem(category);
+    }
+}
+
+void AutomationParamPicker::resized()
+{
+    treeView.setBounds(getLocalBounds());
+}

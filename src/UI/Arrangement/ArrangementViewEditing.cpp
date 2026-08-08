@@ -1,0 +1,595 @@
+// Editing half of the arrangement view: mouse/keyboard/file-drop interaction
+// dispatch, clip editing (drag/trim/menu/value editors) and audio import.
+// Split out of ArrangementView.cpp so the view's core file stays focused on
+// state, layout and rendering.
+#include "ArrangementView.h"
+#include "../MixotypeLookAndFeel.h"
+#include "../UiHelpers.h"
+#include "../../Utils/NativeDialogs.h"
+#include "../../Utils/AppLogger.h"
+#include <algorithm>
+#include <cmath>
+
+void ArrangementView::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (wheel.deltaY == 0.0f)
+        return;
+
+    const bool ctrl = e.mods.isCtrlDown();
+    const bool shift = e.mods.isShiftDown();
+
+    if (ctrl && shift)
+    {
+        // Track height zoom, keeping the lane under the cursor anchored
+        zoomTrackHeightAround(std::pow(wheelZoomFactor, wheel.deltaY > 0 ? 1.0 : -1.0),
+                              juce::jmax(0, laneForY((float) e.position.y)));
+    }
+    else if (ctrl)
+    {
+        // Horizontal zoom around the mouse position
+        setSamplesPerPixelAround(samplesPerPixel
+                                     * std::pow(wheelZoomFactor, wheel.deltaY > 0 ? 1.0 : -1.0),
+                                 e.position.x);
+    }
+    else if (shift)
+    {
+        // Horizontal pan (the scrollbar clamps to its range)
+        const double delta = wheel.deltaY > 0 ? -1.0 : 1.0;
+        setHScroll((double) viewStart - delta * samplesPerPixel * 80.0);
+        repaint();
+    }
+    else
+    {
+        // Vertical scroll (the scrollbar clamps to its range); resized()
+        // re-syncs the scrollbar state (and the lane positions follow).
+        setVScroll(verticalScroll - wheel.deltaY * 60.0);
+        resized();
+        repaint();
+    }
+}
+
+void ArrangementView::setHScroll(double start)
+{
+    hScrollBar.setCurrentRangeStart(start, juce::dontSendNotification);
+    viewStart = (juce::int64) hScrollBar.getCurrentRangeStart();
+}
+
+void ArrangementView::setVScroll(double start)
+{
+    vScrollBar.setCurrentRangeStart(start, juce::dontSendNotification);
+    verticalScroll = vScrollBar.getCurrentRangeStart();
+}
+
+void ArrangementView::mouseDown(const juce::MouseEvent& e)
+{
+    grabKeyboardFocus();
+
+    if (e.position.y < rulerHeight)
+    {
+        // Ruler: click = seek, drag = loop selection, right-click = clear loop
+        selectedClip = ClipSelection{};
+        if (e.mods.isRightButtonDown())
+        {
+            engine.setLoopEnabled(false);
+            repaint();
+            return;
+        }
+        loopDrag = std::make_unique<LoopDragState>();
+        loopDrag->startX = e.position.x;
+        loopDrag->currentX = e.position.x;
+        loopDrag->moved = false;
+        dragMode = DragMode::LoopSelect;
+        engine.setPosition(xToSample((float) e.position.x));
+        return;
+    }
+
+    auto* track = trackForLane(laneForY((float) e.position.y));
+    if (track == nullptr)
+        return;
+
+    selectedTrackId = track->getId();
+    findHoverPoint(e.position);
+
+    // Automation control points take priority over the clips underneath:
+    // the envelope usually crosses the waveform, so grabbing a point must
+    // not start a clip drag.
+    if (hover != nullptr)
+    {
+        if (e.mods.isRightButtonDown())
+        {
+            ProjectManager::UndoScope scope(projectManager);
+            enqueueAutomationRemovePoint(hover->trackId, hover->paramId, hover->pointIndex);
+        }
+        else
+        {
+            startAutomationDrag(*hover);
+        }
+        return;
+    }
+
+    // Automation edit mode (a parameter is selected for this track): the
+    // clips are fully locked - no clip drag / selection / context menu. The
+    // lane only reacts to the envelope (points handled above) and plain
+    // seeks on empty space. Right-clicking empty space offers deleting the
+    // whole curve (business-loop closure: a curve needs a delete path, not
+    // just point-wise removal).
+    if (!track->getSelectedAutomationParam().isEmpty())
+    {
+        selectedClip = ClipSelection{};
+        if (e.mods.isRightButtonDown())
+        {
+            const auto paramId = track->getSelectedAutomationParam();
+            const int tid = track->getId();
+            juce::PopupMenu menu;
+            menu.addItem(juce::PopupMenu::Item("Delete Curve")
+                             .setAction([this, tid, paramId]
+                             {
+                                 ProjectManager::UndoScope scope(projectManager);
+                                 UiHelpers::clearAutomationCurve(engine, tid, paramId);
+                             }));
+            UiHelpers::showMenuAtMouse(menu, e);
+            return;
+        }
+        // Clicking the lane itself does NOT seek the transport - only the
+        // ruler does (see the ruler branch above).
+        return;
+    }
+
+    // Clip hit test (clips are only interactive outside automation edit mode)
+    int clipIndex = -1;
+    bool onLeft = false, onRight = false;
+    if (findClipAt(e.position, clipIndex, onLeft, onRight))
+    {
+        selectedClip = { track->getId(), clipIndex };
+        if (e.mods.isRightButtonDown())
+        {
+            showClipMenu(e, track->getId(), clipIndex);
+            return;
+        }
+        startClipDrag(track->getId(), clipIndex, onLeft, onRight, (float) e.position.x);
+        repaint();
+        return;
+    }
+
+    // Empty lane area: clear the clip selection only (no transport seek -
+    // seeking happens on the ruler, see the ruler branch above).
+    selectedClip = ClipSelection{};
+}
+
+void ArrangementView::mouseDrag(const juce::MouseEvent& e)
+{
+    switch (dragMode)
+    {
+        case DragMode::LoopSelect:
+            if (loopDrag != nullptr)
+            {
+                loopDrag->currentX = e.position.x;
+                if (std::abs(e.position.x - loopDrag->startX) > 4)
+                    loopDrag->moved = true;
+                repaint();
+            }
+            return;
+
+        case DragMode::MoveClip:
+        case DragMode::TrimLeft:
+        case DragMode::TrimRight:
+            updateClipDrag(e);
+            return;
+
+        case DragMode::AutomationPoint:
+            updateAutomationDrag(e);
+            return;
+
+        default:
+            return;
+    }
+}
+
+void ArrangementView::mouseUp(const juce::MouseEvent& e)
+{
+    if (dragMode == DragMode::LoopSelect && loopDrag != nullptr)
+    {
+        if (loopDrag->moved)
+        {
+            const juce::int64 s1 = xToSample((float) juce::jmin(loopDrag->startX, loopDrag->currentX));
+            const juce::int64 s2 = xToSample((float) juce::jmax(loopDrag->startX, loopDrag->currentX));
+            engine.setLoopRegion(juce::jmax<juce::int64>(0, s1), juce::jmax<juce::int64>(1, s2));
+            engine.setLoopEnabled(true);
+            repaint();
+        }
+        loopDrag.reset();
+        dragMode = DragMode::None;
+        return;
+    }
+
+    if (dragMode == DragMode::AutomationPoint)
+        commitAutomationDrag();
+    else if (dragMode == DragMode::MoveClip || dragMode == DragMode::TrimLeft
+             || dragMode == DragMode::TrimRight)
+        commitClipDrag();
+
+    dragMode = DragMode::None;
+}
+
+void ArrangementView::mouseMove(const juce::MouseEvent& e)
+{
+    if (dragMode != DragMode::None)
+        return;
+    findHoverPoint(e.position);
+    repaint();
+}
+
+void ArrangementView::mouseExit(const juce::MouseEvent&)
+{
+    hover.reset();
+    repaint();
+}
+
+bool ArrangementView::keyPressed(const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+    {
+        // Commit any in-flight clip drag first: deleting the clip while it is
+        // being dragged would leave the drag state pointing at a dead index.
+        if (dragMode == DragMode::MoveClip || dragMode == DragMode::TrimLeft
+            || dragMode == DragMode::TrimRight)
+            commitClipDrag();
+
+        // The hovered automation point takes priority: in automation edit
+        // mode the clips are locked, but a clip may still be selected from
+        // before the mode switch.
+        if (hover != nullptr)
+        {
+            ProjectManager::UndoScope scope(projectManager);
+            enqueueAutomationRemovePoint(hover->trackId, hover->paramId, hover->pointIndex);
+            return true;
+        }
+        if (selectedClip.trackId >= 0)
+        {
+            deleteSelectedClip();
+            return true;
+        }
+    }
+
+    if (key == juce::KeyPress::escapeKey)
+    {
+        selectedClip = ClipSelection{};
+        hover.reset();
+        repaint();
+        return true;
+    }
+
+    return false;
+}
+
+//==============================================================================
+// Clip drag / edit
+
+void ArrangementView::startClipDrag(int trackId, int clipIndex, bool onLeft, bool onRight,
+                                    float mouseX)
+{
+    // One read of the clip list: cache everything the drag needs so
+    // per-mouse-move updates never re-copy the list (E1).
+    Clip dragClip;
+    if (!getClip(trackId, clipIndex, dragClip))
+        return;
+
+    clipDrag = std::make_unique<ClipDragState>();
+    clipDrag->trackId = trackId;
+    clipDrag->clipIndex = clipIndex;
+    clipDrag->grabOffsetSamples = xToSample(mouseX) - dragClip.startTime;
+    clipDrag->currentStart = dragClip.startTime;
+    clipDrag->currentLength = dragClip.length;
+
+    if (onLeft && !onRight)
+        dragMode = DragMode::TrimLeft;
+    else if (onRight && !onLeft)
+        dragMode = DragMode::TrimRight;
+    else
+        dragMode = DragMode::MoveClip;
+
+    undoScope = std::make_unique<ProjectManager::UndoScope>(projectManager);
+}
+
+void ArrangementView::updateClipDrag(const juce::MouseEvent& e)
+{
+    if (clipDrag == nullptr)
+        return;
+
+    auto& d = *clipDrag;
+    const juce::int64 mouseSample = snapTime(
+        juce::jmax<juce::int64>(0, xToSample((float) e.position.x)));
+
+    switch (dragMode)
+    {
+        case DragMode::MoveClip:
+        {
+            // Clips can be moved anywhere on the timeline (not just within
+            // the source file: past the end the clip plays silence).
+            const juce::int64 newStart = juce::jmax<juce::int64>(0, mouseSample - d.grabOffsetSamples);
+            d.currentStart = newStart;
+            engine.resizeClipOnTrack(d.trackId, d.clipIndex, newStart, d.currentLength);
+            return;
+        }
+        case DragMode::TrimLeft:
+        {
+            // Track the clip edge incrementally; keep a minimum length.
+            const juce::int64 clipEnd = d.currentStart + d.currentLength;
+            const juce::int64 newStart = juce::jlimit<juce::int64>(0, clipEnd - (juce::int64) minClipLength,
+                                                                   mouseSample);
+            d.currentStart = newStart;
+            d.currentLength = clipEnd - newStart;
+            engine.resizeClipOnTrack(d.trackId, d.clipIndex, d.currentStart, d.currentLength);
+            return;
+        }
+        case DragMode::TrimRight:
+        {
+            const juce::int64 newEnd = juce::jmax<juce::int64>(
+                d.currentStart + (juce::int64) minClipLength, mouseSample);
+            d.currentLength = newEnd - d.currentStart;
+            engine.resizeClipOnTrack(d.trackId, d.clipIndex, d.currentStart, d.currentLength);
+            return;
+        }
+        default:
+            return;
+    }
+}
+
+void ArrangementView::commitClipDrag()
+{
+    clipDrag.reset();
+    undoScope.reset(); // commits the drag as one undo step
+}
+
+void ArrangementView::deleteSelectedClip()
+{
+    deleteClip(selectedClip.trackId, selectedClip.clipIndex);
+}
+
+void ArrangementView::deleteClip(int trackId, int clipIndex)
+{
+    ProjectManager::UndoScope scope(projectManager);
+    engine.removeClipFromTrack(trackId, clipIndex);
+    if (selectedClip.trackId == trackId && selectedClip.clipIndex == clipIndex)
+        selectedClip = ClipSelection{};
+}
+
+void ArrangementView::duplicateClip(int trackId, int clipIndex)
+{
+    Clip copy;
+    if (!getClip(trackId, clipIndex, copy))
+        return; // one Clip copy; samples are shared_ptr
+
+    copy.startTime = snapTime(copy.startTime + copy.length);
+    const juce::int64 srcLen = copy.samples != nullptr
+                               ? (juce::int64) copy.samples->getNumSamples() : copy.length;
+    if (copy.startTime + copy.length > srcLen)
+        copy.length = juce::jmax<juce::int64>(1, srcLen - copy.startTime);
+    if (copy.length <= 0)
+        return;
+
+    ProjectManager::UndoScope scope(projectManager);
+    engine.addClipToTrack(trackId, copy);
+}
+
+void ArrangementView::showClipMenu(const juce::MouseEvent& e, int trackId, int clipIndex)
+{
+    // Fetch the clip's editable values once (no list copy).
+    Clip clip;
+    const bool found = getClip(trackId, clipIndex, clip);
+
+    juce::PopupMenu menu;
+    menu.addItem("Delete Clip", [this, trackId, clipIndex] { deleteClip(trackId, clipIndex); });
+    menu.addItem("Duplicate", [this, trackId, clipIndex] { duplicateClip(trackId, clipIndex); });
+    menu.addSeparator();
+    if (found)
+    {
+        menu.addItem("Clip Gain...", [this, trackId, clipIndex, level = clip.level]
+        {
+            openClipValueEditor("Clip Gain", 0.0, 2.0, level,
+                [this, trackId, clipIndex](double v)
+                { engine.setClipLevelOnTrack(trackId, clipIndex, (float) v); });
+        });
+        addFadeMenuItem(menu, "Fade In", trackId, clipIndex, clip, true);
+        addFadeMenuItem(menu, "Fade Out", trackId, clipIndex, clip, false);
+    }
+    menu.addItem("Clear Fades", [this, trackId, clipIndex]
+    {
+        ProjectManager::UndoScope scope(projectManager);
+        engine.setClipFadesOnTrack(trackId, clipIndex, 0, 0);
+    });
+    UiHelpers::showMenuAtMouse(menu, e);
+}
+
+void ArrangementView::addFadeMenuItem(juce::PopupMenu& menu, const juce::String& title,
+                                      int trackId, int clipIndex, const Clip& clip, bool editIn)
+{
+    const double sr = engine.getEffectiveSampleRate();
+    const int keepSamples = editIn ? clip.fadeOutSamples : clip.fadeInSamples;
+    const int editSamples = editIn ? clip.fadeInSamples : clip.fadeOutSamples;
+    menu.addItem(title + "...",
+                 [this, title, trackId, clipIndex, sr, clip, keepSamples, editSamples, editIn]
+    {
+        openClipValueEditor(title + " (s)",
+            0.0, (double) clip.length / sr,
+            (double) editSamples / sr,
+            [this, trackId, clipIndex, sr, keepSamples, editIn](double v)
+            {
+                const int edited = (int) (v * sr);
+                engine.setClipFadesOnTrack(trackId, clipIndex,
+                    editIn ? edited : keepSamples, editIn ? keepSamples : edited);
+            });
+    });
+}
+
+void ArrangementView::openClipValueEditor(const juce::String& title, double minV, double maxV,
+                                          double initial, const std::function<void(double)>& apply)
+{
+    // Close any editor already open first: its onDone resets the undo scope,
+    // so the scopes nest predictably (a replaced editor would otherwise leave
+    // the old scope dangling while the new one commits over it).
+    if (valueEditor != nullptr)
+        valueEditor->dismiss();
+    undoScope = std::make_unique<ProjectManager::UndoScope>(projectManager);
+    valueEditor = std::make_unique<ValueEditorWindow>(title, minV, maxV, initial, apply,
+        [this] { undoScope.reset(); });
+}
+
+//==============================================================================
+// Value editor window
+
+ArrangementView::ValueEditorWindow::ValueEditorWindow(const juce::String& title, double minV,
+                                                      double maxV, double initial,
+                                                      std::function<void(double)> onValue,
+                                                      std::function<void()> onDone)
+    : DocumentWindow(title, MixotypeLookAndFeel::panelColour,
+                     juce::DocumentWindow::closeButton),
+      onDoneCb(std::move(onDone))
+{
+    setUsingNativeTitleBar(true);
+
+    // All widgets live on the heap and are owned by the content panel (the
+    // window deletes the panel; never mix members with setContentOwned).
+    // The panel must be sized before setContentOwned(..., true): resize-to-
+    // fit resizes the window to the content's CURRENT size, so a 0x0 panel
+    // would collapse the window.
+    auto* panel = new juce::Component();
+    panel->setSize(244, 44);
+    auto* slider = new juce::Slider();
+    slider->setRange(minV, maxV, juce::jmax(0.001, (maxV - minV) / 200.0));
+    slider->setValue(initial, juce::dontSendNotification);
+    slider->setTextBoxStyle(juce::Slider::TextBoxLeft, false, 70, 20);
+    slider->onValueChange = [slider, onValue] { onValue(slider->getValue()); };
+    slider->setBounds(8, 10, 170, 24);
+    panel->addAndMakeVisible(slider);
+
+    auto* ok = new juce::TextButton("OK");
+    ok->setBounds(186, 10, 50, 24);
+    ok->onClick = [this] { dismiss(); };
+    panel->addAndMakeVisible(ok);
+
+    setContentOwned(panel, true);
+    setResizable(false, false);
+    // Re-assert the size after the content is attached (see the note above).
+    setSize(244, 44);
+    centreWithSize(244, 44);
+    setVisible(true);
+}
+
+void ArrangementView::ValueEditorWindow::closeButtonPressed()
+{
+    dismiss();
+}
+
+void ArrangementView::ValueEditorWindow::dismiss()
+{
+    if (onDoneCb != nullptr)
+    {
+        const auto cb = onDoneCb;
+        onDoneCb = nullptr;
+        cb();
+    }
+    setVisible(false);
+}
+
+//==============================================================================
+// File drag & drop
+
+bool ArrangementView::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    for (const auto& f : files)
+        if (juce::File(f).exists())
+            return true;
+    return false;
+}
+
+void ArrangementView::fileDragEnter(const juce::StringArray&, int x, int y)
+{
+    dragOver = true;
+    dragOverPos = { x, y };
+    repaint();
+}
+
+void ArrangementView::fileDragMove(const juce::StringArray&, int x, int y)
+{
+    dragOverPos = { x, y };
+    repaint();
+}
+
+void ArrangementView::fileDragExit(const juce::StringArray&)
+{
+    dragOver = false;
+    repaint();
+}
+
+void ArrangementView::filesDropped(const juce::StringArray& files, int x, int y)
+{
+    dragOver = false;
+
+    const int lane = laneForY((float) y);
+    auto* track = trackForLane(lane);
+    if (track == nullptr)
+    {
+        const auto tracks = engine.getAllTracks();
+        if (tracks.empty())
+        {
+            NativeDialogs::showWarning("Import failed",
+                                       "Create a track first, then drop audio files.");
+            return;
+        }
+        track = tracks[0];
+    }
+
+    // Group tracks carry only routed audio; dropping onto them is rejected.
+    if (track->getType() == Track::Type::Group)
+    {
+        NativeDialogs::showWarning("Import failed",
+                                   "Group tracks cannot hold audio clips.");
+        return;
+    }
+
+    const juce::int64 time = snapTime(juce::jmax<juce::int64>(0, xToSample((float) x)));
+
+    ProjectManager::UndoScope scope(projectManager);
+    bool anyImported = false;
+    for (const auto& f : files)
+    {
+        if (importFileAt(juce::File(f), track->getId(), time) >= 0)
+            anyImported = true;
+    }
+
+    if (!anyImported)
+        NativeDialogs::showWarning("Import failed",
+                                   "None of the dropped files could be loaded.");
+}
+
+int ArrangementView::importFileAt(const juce::File& file, int trackId, juce::int64 time)
+{
+    if (!file.existsAsFile())
+        return -1;
+
+    // Shared import path: copies the original into the project Audio/ folder
+    // and resamples to the playback sample rate (SRC cache) if needed.
+    const int clipIndex = projectManager.importClip(trackId, file, time, 1.0f);
+    if (clipIndex >= 0)
+        MIXO_LOG("arrangement: imported " << file.getFileName() << " -> track " << trackId
+                << " at " << time);
+    return clipIndex;
+}
+
+bool ArrangementView::getClip(int trackId, int clipIndex, Clip& out) const
+{
+    auto* track = engine.getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    bool found = false;
+    track->forEachClip([&](int i, const Clip& clip)
+    {
+        if (i == clipIndex)
+        {
+            out = clip;
+            found = true;
+        }
+    });
+    return found;
+}

@@ -1,0 +1,736 @@
+#include "Track.h"
+#include <algorithm>
+
+juce::String Track::typeToString(Type type)
+{
+    switch (type)
+    {
+        case Type::MIDI:  return "midi";
+        case Type::Group: return "group";
+        default:          return "audio";
+    }
+}
+
+Track::Type Track::typeFromString(const juce::String& name)
+{
+    const auto n = name.toLowerCase();
+    if (n == "midi")  return Type::MIDI;
+    if (n == "group") return Type::Group;
+    return Type::Audio;
+}
+
+Track::Track(int trackId, Type t)
+    : id(trackId), type(t), name("Track " + juce::String(trackId))
+{
+    colors = TrackColor::deriveFromBase(juce::Colour(0xFF4FC3F7));
+}
+
+Track::~Track()
+{
+    delete controlClips;
+    for (auto* list : retiredClipLists)
+        delete list;
+    if (audioClips.load() != nullptr && audioClips.load() != controlClips)
+        delete audioClips.load();
+}
+
+void Track::setVolume(float newVolume)
+{
+    // Up to 2.0 (+6 dB) so the fader can boost, not just attenuate (F14);
+    // must match the mixer fader range and Engine::setMasterVolume, otherwise
+    // the 30 Hz UI sync snaps the fader back from the boost zone.
+    volume.store(juce::jlimit(0.0f, 2.0f, newVolume));
+}
+
+void Track::setPan(float newPan)
+{
+    pan.store(juce::jlimit(-1.0f, 1.0f, newPan));
+}
+
+void Track::setMute(bool shouldMute) { muted.store(shouldMute); }
+void Track::setSolo(bool shouldSolo) { soloed.store(shouldSolo); }
+
+void Track::setOutputTarget(int trackId)
+{
+    outputTargetId.store(trackId);
+}
+
+void Track::setName(const juce::String& newName)
+{
+    const juce::ScopedLock lock(controlLock);
+    name = newName;
+}
+
+juce::String Track::getName() const
+{
+    const juce::ScopedLock lock(controlLock);
+    return name;
+}
+
+void Track::setColor(juce::Colour baseColor)
+{
+    const juce::ScopedLock lock(controlLock);
+    colors = TrackColor::deriveFromBase(baseColor);
+}
+
+TrackColorSet Track::getColors() const
+{
+    const juce::ScopedLock lock(controlLock);
+    return colors;
+}
+
+//==============================================================================
+// Automation UI state
+
+void Track::addEnabledAutomationParam(const juce::String& paramId)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    if (paramId.isEmpty())
+        return;
+    if (std::find(enabledAutomationParams.begin(), enabledAutomationParams.end(), paramId)
+        != enabledAutomationParams.end())
+        return; // already enabled
+
+    enabledAutomationParams.push_back(paramId);
+    if (selectedAutomationParam.isEmpty())
+        selectedAutomationParam = paramId; // first enabled param becomes selected
+}
+
+void Track::removeEnabledAutomationParam(const juce::String& paramId)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    auto it = std::find(enabledAutomationParams.begin(), enabledAutomationParams.end(), paramId);
+    if (it == enabledAutomationParams.end())
+        return;
+
+    enabledAutomationParams.erase(it);
+    // If the deleted param was the one shown in the arrangement view, the
+    // display drops back to <None> (the curve is gone - switching to another
+    // param would surprise the user). The track header combo and the
+    // arrangement view both read this state at 30 Hz, so no direct
+    // notification is needed.
+    if (selectedAutomationParam == paramId)
+        selectedAutomationParam = juce::String();
+}
+
+std::vector<juce::String> Track::getEnabledAutomationParams() const
+{
+    const juce::ScopedLock lock(controlLock);
+    return enabledAutomationParams;
+}
+
+void Track::setSelectedAutomationParam(const juce::String& paramId)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    // Allow only <None> (empty) or an enabled parameter.
+    if (!paramId.isEmpty()
+        && std::find(enabledAutomationParams.begin(), enabledAutomationParams.end(), paramId)
+           == enabledAutomationParams.end())
+        return;
+
+    selectedAutomationParam = paramId;
+}
+
+void Track::pruneAutomationParams(const juce::String& prefix, int removedIndex)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    const auto prefixWithColon = prefix + ":";
+    const auto isIndexed = [&prefixWithColon](const juce::String& id, int& indexOut)
+    {
+        if (!id.startsWith(prefixWithColon))
+            return false;
+        const int dot = id.indexOfChar(prefixWithColon.length(), ':');
+        if (dot < 0)
+            return false;
+        indexOut = id.substring(prefixWithColon.length(), dot).getIntValue();
+        return true;
+    };
+
+    std::vector<juce::String> pruned;
+    pruned.reserve(enabledAutomationParams.size());
+    for (const auto& id : enabledAutomationParams)
+    {
+        int index = -1;
+        if (!isIndexed(id, index))
+        {
+            pruned.push_back(id);
+            continue;
+        }
+        if (index == removedIndex)
+            continue; // the removed chain slot's params die with it
+        pruned.push_back(prefixWithColon + juce::String(index > removedIndex ? index - 1 : index)
+                         + id.substring(id.indexOfChar(prefixWithColon.length(), ':')));
+    }
+    enabledAutomationParams = std::move(pruned);
+
+    // Fix the selection: point at the first remaining param (or <None>).
+    selectedAutomationParam = enabledAutomationParams.empty()
+                              ? juce::String()
+                              : enabledAutomationParams.front();
+}
+
+void Track::swapAutomationParamIndexes(const juce::String& prefix, int a, int b)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    const auto prefixWithColon = prefix + ":";
+    const juce::String pA = prefixWithColon + juce::String(a) + ":";
+    const juce::String pB = prefixWithColon + juce::String(b) + ":";
+    for (auto& id : enabledAutomationParams)
+    {
+        if (id.startsWith(pA))
+            id = pB + id.substring(pA.length());
+        else if (id.startsWith(pB))
+            id = pA + id.substring(pB.length());
+    }
+
+    if (selectedAutomationParam.startsWith(pA))
+        selectedAutomationParam = pB + selectedAutomationParam.substring(pA.length());
+    else if (selectedAutomationParam.startsWith(pB))
+        selectedAutomationParam = pA + selectedAutomationParam.substring(pB.length());
+}
+
+juce::String Track::getSelectedAutomationParam() const
+{
+    const juce::ScopedLock lock(controlLock);
+    return selectedAutomationParam;
+}
+
+//==============================================================================
+// Clips
+
+bool Track::addClip(const Clip& clip, juce::int64 currentBlockCount)
+{
+    if (type == Type::Group)
+        return false; // Group tracks are fed by other tracks' routing, never clips
+
+    const juce::ScopedLock lock(controlLock);
+
+    auto* newList = new ClipList(*controlClips);
+    newList->clips.push_back(clip);
+    swapClipList(newList, currentBlockCount);
+    return true;
+}
+
+bool Track::removeClip(int index, juce::int64 currentBlockCount)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    if (!isValidIndex(index, controlClips->clips.size()))
+        return false;
+
+    auto* newList = new ClipList(*controlClips);
+    newList->clips.erase(newList->clips.begin() + index);
+    swapClipList(newList, currentBlockCount);
+    return true;
+}
+
+bool Track::applyToClip(int index, const std::function<bool(Clip&)>& mutate,
+                        juce::int64 currentBlockCount)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    if (!isValidIndex(index, controlClips->clips.size()))
+        return false;
+
+    auto* newList = new ClipList(*controlClips);
+    if (!mutate(newList->clips[index]))
+    {
+        delete newList;
+        return false;
+    }
+    swapClipList(newList, currentBlockCount);
+    return true;
+}
+
+bool Track::updateClip(int index, juce::int64 newStart, juce::int64 newLength,
+                       juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [newStart, newLength](Clip& clip) -> bool
+    {
+        // Clips may sit anywhere on the timeline; extending past the source
+        // file is fine (renderClips plays the source once, then silence).
+        clip.startTime = juce::jmax<juce::int64>(0, newStart);
+        clip.length = juce::jmax<juce::int64>(1, newLength);
+        return true;
+    }, currentBlockCount);
+}
+
+bool Track::setClipLevel(int index, float level, juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [level](Clip& clip) -> bool
+    {
+        clip.level = juce::jlimit(0.0f, 2.0f, level);
+        return true;
+    }, currentBlockCount);
+}
+
+bool Track::setClipFades(int index, int fadeInSamples, int fadeOutSamples,
+                         juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [fadeInSamples, fadeOutSamples](Clip& clip) -> bool
+    {
+        const int halfLen = static_cast<int>(clip.length / 2);
+        clip.fadeInSamples = juce::jlimit(0, halfLen, fadeInSamples);
+        clip.fadeOutSamples = juce::jlimit(0, halfLen, fadeOutSamples);
+        return true;
+    }, currentBlockCount);
+}
+
+std::vector<Clip> Track::getClips() const
+{
+    const juce::ScopedLock lock(controlLock);
+    return controlClips->clips;
+}
+
+void Track::forEachClip(const std::function<void(int, const Clip&)>& fn) const
+{
+    const juce::ScopedLock lock(controlLock);
+    const auto& clips = controlClips->clips;
+    for (int i = 0; i < static_cast<int>(clips.size()); ++i)
+        fn(i, clips[i]);
+}
+
+int Track::getClipCount() const
+{
+    const juce::ScopedLock lock(controlLock);
+    return static_cast<int>(controlClips->clips.size());
+}
+
+void Track::swapClipList(ClipList* newList, juce::int64 currentBlockCount)
+{
+    // Retire the snapshot the audio thread may still be reading. It is only
+    // destroyed once the audio thread has rendered a few blocks with the new
+    // list in place (see flushRetired).
+    //
+    // IMPORTANT: the exchanged-out pointer is ALWAYS deferred, never deleted
+    // immediately - even when it is the current control copy. The audio
+    // thread loads the list once per block and keeps rendering from it for
+    // the whole block; deleting it right after the exchange is a use-after-
+    // free. The old code deleted the control copy in place (safe for rare
+    // imports, but clip dragging swaps the list on every mouse-move event,
+    // which reliably hit the mid-block window and crashed the audio thread).
+    ClipList* oldAudio = audioClips.exchange(newList, std::memory_order_acq_rel);
+    if (oldAudio != nullptr)
+    {
+        retiredClipLists.push_back(oldAudio);
+        clipRetireAfterBlock = currentBlockCount + 2;
+    }
+
+    controlClips = newList;
+}
+
+//==============================================================================
+// Plugin chain
+
+int Track::addPlugin(std::unique_ptr<juce::AudioProcessor> plugin, const juce::String& pluginId)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    if (plugin == nullptr)
+        return -1;
+
+    PluginEntry entry;
+    entry.pluginId = pluginId;
+    entry.instance = std::move(plugin);
+    entry.bypassed = std::make_unique<std::atomic<bool>>(false);
+    plugins.push_back(std::move(entry));
+    return static_cast<int>(plugins.size()) - 1;
+}
+
+void Track::removePlugin(int index, juce::int64 currentBlockCount)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    if (!isValidIndex(index, plugins.size()))
+        return;
+
+    // The graph's old render sequence may still hold a node that references
+    // this instance and its bypass flag, so destroy both lazily after the
+    // audio thread has switched.
+    pluginGraveyard.push_back(std::move(plugins[index].instance));
+    bypassGraveyard.push_back(std::move(plugins[index].bypassed));
+    pluginGraveyardClearAfterBlock = currentBlockCount + 2;
+    plugins.erase(plugins.begin() + index);
+}
+
+bool Track::movePlugin(int index, int delta)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    const int newIndex = index + delta;
+    if (!isValidIndex(index, plugins.size()) || !isValidIndex(newIndex, plugins.size()))
+        return false;
+
+    std::swap(plugins[index], plugins[newIndex]);
+    return true;
+}
+
+void Track::setPluginBypassFlag(int index, bool bypass)
+{
+    const juce::ScopedLock lock(controlLock);
+    if (isValidIndex(index, plugins.size()))
+        plugins[index].bypassed->store(bypass, std::memory_order_relaxed);
+}
+
+bool Track::isPluginBypassed(int index) const
+{
+    const juce::ScopedLock lock(controlLock);
+    if (isValidIndex(index, plugins.size()))
+        return plugins[index].bypassed->load(std::memory_order_relaxed);
+    return false;
+}
+
+int Track::getNumPlugins() const
+{
+    const juce::ScopedLock lock(controlLock);
+    return static_cast<int>(plugins.size());
+}
+
+juce::AudioProcessor* Track::getPlugin(int index)
+{
+    const juce::ScopedLock lock(controlLock);
+    if (isValidIndex(index, plugins.size()))
+        return plugins[index].instance.get();
+    return nullptr;
+}
+
+juce::String Track::getPluginId(int index) const
+{
+    const juce::ScopedLock lock(controlLock);
+    if (isValidIndex(index, plugins.size()))
+        return plugins[index].pluginId;
+    return {};
+}
+
+//==============================================================================
+// Post-fader plugin chain
+
+int Track::addPostFaderPlugin(std::unique_ptr<juce::AudioProcessor> plugin, const juce::String& pluginId)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    if (plugin == nullptr)
+        return -1;
+
+    PluginEntry entry;
+    entry.pluginId = pluginId;
+    entry.instance = std::move(plugin);
+    entry.bypassed = std::make_unique<std::atomic<bool>>(false);
+    postFaderPlugins.push_back(std::move(entry));
+    return static_cast<int>(postFaderPlugins.size()) - 1;
+}
+
+void Track::removePostFaderPlugin(int index, juce::int64 currentBlockCount)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    if (!isValidIndex(index, postFaderPlugins.size()))
+        return;
+
+    // Same deferred-destruction rule as the pre-fader chain: the graph's old
+    // render sequence may still reference the instance and its bypass flag.
+    postFaderPluginGraveyard.push_back(std::move(postFaderPlugins[index].instance));
+    postFaderBypassGraveyard.push_back(std::move(postFaderPlugins[index].bypassed));
+    postFaderPluginGraveyardClearAfterBlock = currentBlockCount + 2;
+    postFaderPlugins.erase(postFaderPlugins.begin() + index);
+}
+
+bool Track::movePostFaderPlugin(int index, int delta)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    const int newIndex = index + delta;
+    if (!isValidIndex(index, postFaderPlugins.size()) || !isValidIndex(newIndex, postFaderPlugins.size()))
+        return false;
+
+    std::swap(postFaderPlugins[index], postFaderPlugins[newIndex]);
+    return true;
+}
+
+void Track::setPostFaderPluginBypassFlag(int index, bool bypass)
+{
+    const juce::ScopedLock lock(controlLock);
+    if (isValidIndex(index, postFaderPlugins.size()))
+        postFaderPlugins[index].bypassed->store(bypass, std::memory_order_relaxed);
+}
+
+bool Track::isPostFaderPluginBypassed(int index) const
+{
+    const juce::ScopedLock lock(controlLock);
+    if (isValidIndex(index, postFaderPlugins.size()))
+        return postFaderPlugins[index].bypassed->load(std::memory_order_relaxed);
+    return false;
+}
+
+int Track::getNumPostFaderPlugins() const
+{
+    const juce::ScopedLock lock(controlLock);
+    return static_cast<int>(postFaderPlugins.size());
+}
+
+juce::AudioProcessor* Track::getPostFaderPlugin(int index)
+{
+    const juce::ScopedLock lock(controlLock);
+    if (isValidIndex(index, postFaderPlugins.size()))
+        return postFaderPlugins[index].instance.get();
+    return nullptr;
+}
+
+juce::String Track::getPostFaderPluginId(int index) const
+{
+    const juce::ScopedLock lock(controlLock);
+    if (isValidIndex(index, postFaderPlugins.size()))
+        return postFaderPlugins[index].pluginId;
+    return {};
+}
+
+//==============================================================================
+// Sends
+
+int Track::addSend(int targetId)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    SendEntry entry;
+    entry.targetId = targetId;
+    entry.volume = std::make_unique<std::atomic<float>>(1.0f);
+    entry.muted = std::make_unique<std::atomic<bool>>(false);
+    sends.push_back(std::move(entry));
+    return static_cast<int>(sends.size()) - 1;
+}
+
+bool Track::removeSend(int index, juce::int64 currentBlockCount)
+{
+    const juce::ScopedLock lock(controlLock);
+    if (!isValidIndex(index, sends.size()))
+        return false;
+
+    // The graph's old render sequence may still hold a SendLevelNode
+    // referencing these atomics, so retire them lazily (graveyard).
+    sendVolumeGraveyard.push_back(std::move(sends[index].volume));
+    sendMuteGraveyard.push_back(std::move(sends[index].muted));
+    sendGraveyardClearAfterBlock = currentBlockCount + 2;
+    sends.erase(sends.begin() + index);
+    return true;
+}
+
+bool Track::setSendVolume(int index, float volume)
+{
+    const juce::ScopedLock lock(controlLock);
+    if (!isValidIndex(index, sends.size()))
+        return false;
+    sends[index].volume->store(juce::jlimit(0.0f, 2.0f, volume), std::memory_order_relaxed);
+    return true;
+}
+
+bool Track::setSendMute(int index, bool muted)
+{
+    const juce::ScopedLock lock(controlLock);
+    if (!isValidIndex(index, sends.size()))
+        return false;
+    sends[index].muted->store(muted, std::memory_order_relaxed);
+    return true;
+}
+
+bool Track::removeSendsTo(int targetId, juce::int64 currentBlockCount)
+{
+    const juce::ScopedLock lock(controlLock);
+    auto it = std::remove_if(sends.begin(), sends.end(),
+                             [targetId](const SendEntry& s) { return s.targetId == targetId; });
+    const bool removed = it != sends.end();
+    for (auto e = it; e != sends.end(); ++e)
+    {
+        sendVolumeGraveyard.push_back(std::move(e->volume));
+        sendMuteGraveyard.push_back(std::move(e->muted));
+    }
+    if (removed)
+        sendGraveyardClearAfterBlock = currentBlockCount + 2;
+    sends.erase(it, sends.end());
+    return removed;
+}
+
+bool Track::setSendTarget(int index, int targetId)
+{
+    const juce::ScopedLock lock(controlLock);
+    if (!isValidIndex(index, sends.size()))
+        return false;
+    sends[index].targetId = targetId;
+    return true;
+}
+
+std::vector<int> Track::getSendTargets() const
+{
+    const juce::ScopedLock lock(controlLock);
+    std::vector<int> targets;
+    targets.reserve(sends.size());
+    for (const auto& s : sends)
+        targets.push_back(s.targetId);
+    return targets;
+}
+
+std::vector<Track::SendEntryView> Track::getSendEntryViews() const
+{
+    const juce::ScopedLock lock(controlLock);
+    std::vector<SendEntryView> views;
+    views.reserve(sends.size());
+    for (const auto& s : sends)
+        views.push_back({ s.targetId, s.volume.get(), s.muted.get() });
+    return views;
+}
+
+int Track::getNumSends() const
+{
+    const juce::ScopedLock lock(controlLock);
+    return static_cast<int>(sends.size());
+}
+
+//==============================================================================
+// Audio processing
+
+void Track::prepareToPlay(double sampleRate_, int samplesPerBlock)
+{
+    sampleRate = sampleRate_;
+    blockSize = samplesPerBlock;
+}
+
+void Track::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+{
+    processBlock(buffer, midiMessages, 0);
+}
+
+void Track::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages,
+                         juce::int64 transportPosition)
+{
+    // Group tracks are transparent to solo: a soloed child must be heard even
+    // though the group itself is not soloed (solo enforcement happens at the
+    // child tracks). The group's own mute still silences its whole sub-tree.
+    if (type == Type::Group)
+    {
+        if (muted.load())
+        {
+            buffer.clear();
+            return;
+        }
+    }
+    else
+    {
+        // Effective mute: the track's own mute, or a global solo elsewhere in
+        // the mix. The engine computes "any track soloed" once per block
+        // (audio thread, no locks) and publishes it before the graph runs.
+        const bool anySolo = soloFlagRef != nullptr
+                             && soloFlagRef->load(std::memory_order_relaxed);
+        if (muted.load() || (anySolo && !soloed.load()))
+        {
+            buffer.clear();
+            return;
+        }
+    }
+
+    // Mix the clips at the current transport position into the buffer.
+    // NOTE: the fader (volume/pan) and the output meter are NOT applied here
+    // anymore - they live in TrackGainNode, the graph node that follows this
+    // track's plugin chain. Sends tap the signal in between (post-plugins,
+    // pre-fader), which is why the fader must stay out of this node.
+    renderClips(buffer, transportPosition);
+}
+
+void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportPosition)
+{
+    ClipList* list = audioClips.load(std::memory_order_acquire);
+    if (list == nullptr || list->clips.empty())
+        return;
+
+    for (const auto& clip : list->clips)
+    {
+        if (clip.samples == nullptr || clip.length <= 0)
+            continue;
+        if (transportPosition < clip.startTime
+            || transportPosition >= clip.startTime + clip.length)
+            continue;
+
+        const auto srcOffset = transportPosition - clip.startTime;
+        const int srcStart = static_cast<int>(srcOffset);
+        const int frames = static_cast<int>(juce::jmin(
+            clip.length - srcOffset,
+            static_cast<juce::int64>(buffer.getNumSamples()),
+            static_cast<juce::int64>(clip.samples->getNumSamples() - srcStart)));
+
+        if (frames <= 0)
+            continue;
+
+        // Linear fade-in / fade-out ramps at the clip edges.
+        const int fadeIn = juce::jmin(clip.fadeInSamples, frames);
+        const int fadeOut = juce::jmin(clip.fadeOutSamples, frames);
+        const int midStart = fadeIn;
+        const int midLen = frames - fadeIn - fadeOut;
+
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        {
+            const int srcCh = juce::jmin(ch, clip.samples->getNumChannels() - 1);
+
+            // Constant-level middle section (the common case: no fades).
+            if (midLen > 0)
+                buffer.addFrom(ch, 0, *clip.samples, srcCh, srcStart + midStart, midLen, clip.level);
+
+            if (fadeIn > 0)
+            {
+                for (int i = 0; i < fadeIn; ++i)
+                {
+                    const float gain = clip.level * (float) (i + 1) / (float) fadeIn;
+                    buffer.addSample(ch, i,
+                                     clip.samples->getSample(srcCh, srcStart + i) * gain);
+                }
+            }
+
+            if (fadeOut > 0)
+            {
+                const int fadeStart = frames - fadeOut;
+                for (int i = 0; i < fadeOut; ++i)
+                {
+                    const float gain = clip.level * (float) (fadeOut - i) / (float) fadeOut;
+                    buffer.addSample(ch, fadeStart + i,
+                                     clip.samples->getSample(srcCh, srcStart + fadeStart + i) * gain);
+                }
+            }
+        }
+    }
+}
+
+//==============================================================================
+// Retirement
+
+void Track::flushRetired(juce::int64 currentBlockCount)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    if (!retiredClipLists.empty() && currentBlockCount >= clipRetireAfterBlock)
+    {
+        for (auto* list : retiredClipLists)
+            delete list;
+        retiredClipLists.clear();
+    }
+
+    if (!pluginGraveyard.empty() && currentBlockCount >= pluginGraveyardClearAfterBlock)
+    {
+        pluginGraveyard.clear();
+        bypassGraveyard.clear();
+    }
+
+    if (!postFaderPluginGraveyard.empty()
+        && currentBlockCount >= postFaderPluginGraveyardClearAfterBlock)
+    {
+        postFaderPluginGraveyard.clear();
+        postFaderBypassGraveyard.clear();
+    }
+
+    if (!sendVolumeGraveyard.empty() && currentBlockCount >= sendGraveyardClearAfterBlock)
+    {
+        sendVolumeGraveyard.clear();
+        sendMuteGraveyard.clear();
+    }
+}

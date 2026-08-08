@@ -1,0 +1,66 @@
+#pragma once
+#include <JuceHeader.h>
+#include "../../Audio/Engine.h"
+#include "../../App/ProjectManager.h"
+#include <functional>
+
+// Timeline settings module (one of the modules loadable into the toolbar, registered with
+// juce::Toolbar via ToolBarFactory): three control groups — Time Sig
+// (numerator/denominator) + Snap + Follow; layout spec see UI_DESIGN.md §6.8.
+//
+// The module is a ToolbarItemComponent subclass with `isBeingUsedAsAButton = false` — as a
+// whole it is not a button and does not respond to clicks; its inner controls interact on
+// their own. Drag-reordering / per-module show-hide come from the standard JUCE toolbar
+// mechanism (edit mode / ToolbarItemPalette customisation dialog).
+// A 30Hz Timer polls the engine and arrangement-view state — the controls are projections
+// of engine state (AGENTS.md §2.4).
+class TimeAxisModule : public juce::ToolbarItemComponent,
+                       public juce::Timer
+{
+public:
+    // Follow toggle (playhead follows): square toggle button with a "→|" glyph (no text);
+    // surface + secondary-colour icon when off; accent background + on-accent icon when on
+    class FollowButton : public juce::ToggleButton
+    {
+    public:
+        FollowButton() : juce::ToggleButton("Follow") {}
+
+        void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+    };
+
+    // itemId comes from ToolBarFactory's registry; callbacks are injected by MainContent
+    // via the factory
+    TimeAxisModule(int itemId, Engine& engine, ProjectManager& projectManager,
+                   std::function<void(int)> onSnapChanged,
+                   std::function<void(bool)> onFollowChanged,
+                   std::function<bool()> queryFollowPlayhead);
+    ~TimeAxisModule() override;
+
+    // ToolbarItemComponent (width = sum of the inner controls, fixed size)
+    bool getToolbarItemSizes(int toolbarThickness, bool isToolbarVertical,
+                             int& preferredSize, int& minSize, int& maxSize) override;
+    void paintButtonArea(juce::Graphics& g, int width, int height,
+                         bool isMouseOver, bool isMouseDown) override;
+    void contentAreaChanged(const juce::Rectangle<int>& newBounds) override;
+
+    // Timer: polls the engine time signature + follow state
+    void timerCallback() override;
+
+private:
+    Engine& engine;
+    ProjectManager& projectManager;
+    std::function<void(int)> onSnapChanged;
+    std::function<void(bool)> onFollowChanged;
+    std::function<bool()> queryFollowPlayhead;
+
+    // ---- timeline settings content ----
+    juce::Label sigNumLabel{"Num"};
+    juce::Label sigDenLabel{"Den"};
+    juce::ComboBox sigNumCombo;
+    juce::ComboBox sigDenCombo;
+    juce::Label snapLabel{"Snap"};
+    juce::ComboBox snapCombo;
+    FollowButton followBtn;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TimeAxisModule)
+};

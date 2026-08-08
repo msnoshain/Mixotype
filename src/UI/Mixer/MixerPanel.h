@@ -1,0 +1,325 @@
+#pragma once
+#include <JuceHeader.h>
+#include "../../Audio/Engine.h"
+#include "../../PluginHost/PluginFactory.h"
+#include "../../App/ProjectManager.h"
+#include "../RenameOverlay.h"
+#include <functional>
+
+class PluginWindow;
+
+class MixerPanel : public juce::Component,
+                   public juce::Timer,
+                   public juce::DragAndDropTarget
+{
+public:
+    MixerPanel(Engine& engine, PluginFactory& pluginFactory, ProjectManager& projectManager);
+    ~MixerPanel() override;
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void timerCallback() override;
+    void mouseDown(const juce::MouseEvent& event) override;
+    void mouseDrag(const juce::MouseEvent& event) override;
+    void mouseUp(const juce::MouseEvent& event) override;
+    void mouseMove(const juce::MouseEvent& event) override;
+
+    // DragAndDropTarget: accepts plugin drags from the side panel's plugin
+    // browser ("PLUGIN:<id>") and adds the dropped plugin to the strip the
+    // drop landed on.
+    bool isInterestedInDragSource(const juce::DragAndDropTarget::SourceDetails&
+                                      dragSourceDetails) override;
+    void itemDropped(const juce::DragAndDropTarget::SourceDetails& dragSourceDetails) override;
+    void itemDragEnter(const juce::DragAndDropTarget::SourceDetails&) override;
+    void itemDragExit(const juce::DragAndDropTarget::SourceDetails&) override;
+
+    void showPluginWindow(juce::AudioProcessor* plugin);
+    // Pops the plugin browser (searchable) so the user can add a plugin to the
+    // given track's chain. `postFader` selects the post-fader chain; the
+    // regular (pre-fader) chain otherwise. Shared by the track strips' "+"
+    // button and the master strip's PRE/POST "+" buttons.
+    void showPluginBrowserFor(int trackId, const juce::Rectangle<int>& anchorBounds, bool postFader);
+    // Pops the send destination list for a track. sendIndex -1 adds a new
+    // send; otherwise it retargets (or removes) the given slot.
+    void showSendMenu(int trackId, int sendIndex);
+    void rebuildStrips();
+    // Relayouts all strips without rebuilding them (used while dragging a
+    // splitter, whose component must survive the relayout).
+    void refreshStripLayouts();
+
+    void setMixerHeight(int newHeight);
+    int getMixerHeight() const;
+
+    // UI_DESIGN.md §6.2: the mixer is vertically draggable, 300-800px;
+    // 360px default (prototype).
+    int mixerHeight = 360;
+    static constexpr int minMixerHeight = 300;
+    static constexpr int maxMixerHeight = 800;
+
+private:
+    Engine& engine;
+    PluginFactory& pluginFactory;
+    ProjectManager& projectManager;
+
+    std::map<juce::AudioProcessor*, std::unique_ptr<PluginWindow>> pluginWindows;
+
+    bool isDraggingTopEdge = false;
+    int dragStartY = 0;
+    int dragStartHeight = 0;
+
+    // User-adjusted insert/send viewport heights, shared by every strip so
+    // the channels stay aligned. -1 = automatic layout. Panel-level so strip
+    // rebuilds (add/remove plugin, send) keep the layout. The master strip's
+    // pre-fader / post-fader lists use the same two values (its post-fader
+    // list plays the role of the track strips' send list).
+    int userInsertH = -1;
+    int userFaderH = -1;
+
+    // Shared constants for both strip types.
+    static constexpr int scrollBarThickness = 8;
+    static constexpr int splitterThickness = 4;
+
+    // Vertical height budget of a strip's two lists + fader (UI_DESIGN.md
+    // §6.6): the fader keeps its minimum at any panel height, the send/post
+    // list defaults to at most 2 rows, the insert list takes the rest;
+    // user-dragged splitter values override the automatic distribution.
+    struct StripHeightBudget
+    {
+        int faderHeight = 0;
+        int listTotalH = 0;
+        int insertViewH = 0;
+        int postViewH = 0; // send list on track strips, post-fader list on master
+    };
+    static StripHeightBudget computeStripHeightBudget(int availableH, int userInsertH,
+                                                      int userFaderH);
+
+    // Splitter drag state. The user-adjusted heights live above
+    // (userInsertH/userFaderH); these fields are transient drag state only,
+    // shared by every strip's splitter bars (one bar is dragged at a time).
+    bool draggingSplitter = false;
+    bool dragIsInsertSplitter = false;
+    int splitterDragStartY = 0;
+    int splitterDragStartInsertH = 0;
+    int splitterDragStartFaderH = 0;
+    void startSplitterDrag(int insertViewH, int faderViewH, bool isInsertSplitter,
+                           const juce::MouseEvent& e);
+    void dragSplitter(bool isInsertSplitter, const juce::MouseEvent& e);
+    void endSplitterDrag();
+
+    // One plugin slot in a chain, rendered by both strip types (pre-fader
+    // inserts on track strips, pre/post-fader inserts on the master strip).
+    // `postFader` routes the slot's actions (bypass / move / remove / editor)
+    // to the engine's post-fader chain API.
+    class InsertSlot : public juce::Component
+    {
+    public:
+        InsertSlot(int pluginIndex, int parentTrackId, MixerPanel& panelOwner,
+                   bool isPostFader = false);
+        ~InsertSlot() override;
+        void paint(juce::Graphics& g) override;
+        void resized() override;
+        void mouseDown(const juce::MouseEvent& event) override;
+
+        int trackId;
+        int pluginIndex;
+        bool postFader;
+        MixerPanel& owner;
+        // The plugin instance this slot renders. Used by updateFromTrack /
+        // refreshFromEngine to detect a chain reorder (move up/down swaps
+        // instances without changing the count, which alone would not trigger
+        // a rebuild).
+        juce::AudioProcessor* pluginInstance = nullptr;
+        juce::ToggleButton bypassBtn;
+        juce::Label pluginNameLabel;
+    };
+
+    // Transparent right-aligned "+" button that sits inside a section label
+    // row (same height as the label text).
+    class AddButton : public juce::Button
+    {
+    public:
+        AddButton();
+        void paintButton(juce::Graphics& g, bool isOver, bool isDown) override;
+    };
+
+    // Draggable divider between sections (used by both strip types). The
+    // callbacks are the strip's drag-state handlers; the redistributed
+    // heights are panel-level (userInsertH/userFaderH), so dragging any bar
+    // moves every strip's lists in sync.
+    class SplitterBar : public juce::Component
+    {
+    public:
+        SplitterBar(std::function<void(const juce::MouseEvent&)> onDown,
+                    std::function<void(const juce::MouseEvent&)> onDrag,
+                    std::function<void(const juce::MouseEvent&)> onUp);
+        void paint(juce::Graphics& g) override;
+        void mouseEnter(const juce::MouseEvent&) override;
+        void mouseExit(const juce::MouseEvent&) override;
+        void mouseDown(const juce::MouseEvent& e) override;
+        void mouseDrag(const juce::MouseEvent& e) override;
+        void mouseUp(const juce::MouseEvent&) override;
+    private:
+        std::function<void(const juce::MouseEvent&)> onMouseDown, onMouseDrag, onMouseUp;
+    };
+
+    class TrackStrip : public juce::Component
+    {
+    public:
+        TrackStrip(int trackId, MixerPanel& panelOwner);
+        ~TrackStrip() override;
+        void paint(juce::Graphics& g) override;
+        void resized() override;
+        void updateFromTrack();
+        void updateMeter();
+        void showFxMenu();
+        // Set by updateFromTrack when the plugin/send slot counts changed;
+        // the panel rebuilds this strip AFTER its timer loop has finished
+        // (rebuilding mid-iteration would destroy the executing strip).
+        bool needsRebuild = false;
+
+        // Component is itself a MouseListener: the name label registers this
+        // strip as its listener, so double-clicks on the name area arrive
+        // here (single clicks on the name are not used).
+        void mouseDoubleClick(const juce::MouseEvent& e) override;
+
+        int trackId;
+
+    private:
+        MixerPanel& owner;
+        Track* getTrack() const;
+        void drawMeter(juce::Graphics& g);
+
+        // Double-click-to-rename on the name area (same pattern as the track
+        // list rows): an overlay TextEditor, Enter / focus loss commits.
+        void startRename();
+        RenameOverlay renameOverlay;
+
+        // Output routing combo. Items are rebuilt only when the set of
+        // destinations (<None> + master + group tracks) changes, so the popup
+        // never flickers or resets while the user interacts with it.
+        void rebuildRoutingItems();
+        int routingItemIdForTarget(int target) const;
+        int routingTargetForItemId(int itemId) const;
+        // routingTargets[itemId - 1] = destination (-2 = none, -1 = master,
+        // else group id)
+        std::vector<int> routingTargets;
+        // Last engine outputTarget the combo was synchronised to. The 30 Hz
+        // sync loop only touches the combo when this differs, so a selection
+        // the user just made in the popup is not overwritten before the
+        // combo's (asynchronous) onChange callback has run. -2 = never synced.
+        int lastSyncedTarget = -2;
+
+        // Sends: the "+" button pops the destination list (via the panel's
+        // showSendMenu); each slot pops the same list to retarget it, plus a
+        // remove entry.
+        juce::String targetNameFor(int target) const;
+        void rebuildSendSlots();
+
+        juce::Label nameLabel;
+        juce::ComboBox outputRouting;
+
+        juce::OwnedArray<InsertSlot> insertSlots;
+        juce::Viewport insertViewport;
+        juce::Component insertContainer;
+        AddButton addInsertBtn;
+        std::unique_ptr<SplitterBar> insertSplitter;
+
+        class SendSlot : public juce::Component
+        {
+        public:
+            SendSlot(int sendIndex, int parentTrackId, MixerPanel& panelOwner);
+            ~SendSlot() override;
+            void paint(juce::Graphics& g) override;
+            void resized() override;
+            void mouseDown(const juce::MouseEvent& event) override;
+            void setTargetName(const juce::String& name);
+
+            int trackId;
+            int sendIndex;
+            MixerPanel& owner;
+            juce::Label sendLabel;
+        };
+
+        juce::OwnedArray<SendSlot> sendSlots;
+        juce::Viewport sendViewport;
+        juce::Component sendContainer;
+        AddButton addSendBtn;
+        std::unique_ptr<SplitterBar> sendSplitter;
+
+        juce::ToggleButton muteBtn;
+        juce::ToggleButton soloBtn;
+        // Declared before the slider it styles so the look-and-feel dies after
+        // the slider's own destruction (JUCE components do not touch their L&F
+        // in the destructor, but the ordering costs nothing).
+        std::unique_ptr<juce::LookAndFeel> panSliderLookAndFeel;
+        std::unique_ptr<juce::LookAndFeel> faderMeterLookAndFeel;
+        juce::Slider panSlider;
+        juce::Slider volumeFader;
+        float meterLevel = 0.0f;
+        std::unique_ptr<ProjectManager::UndoScope> undoScope;
+        juce::Rectangle<int> insertLabelArea;
+        juce::Rectangle<int> sendsLabelArea;
+        // Level-meter column carved out of the fader area's left edge in
+        // resized(); painted in drawMeter (UI_DESIGN.md §6.6).
+        juce::Rectangle<int> meterArea;
+    };
+
+    // The master bus strip. TrackStrip-shaped (pre-fader inserts, M/S, pan,
+    // fader-meter), plus a POST-FADER section in the same position as the
+    // track strips' send section (below the inserts, above M/S, with the same
+    // draggable splitter bars) - UI_DESIGN.md §6.6. Backed by the master
+    // Track (Engine::masterTrackId). No routing combo and no sends: the
+    // master is the terminal output of the mix.
+    class MasterStrip : public juce::Component
+    {
+    public:
+        explicit MasterStrip(MixerPanel& panelOwner);
+        void paint(juce::Graphics& g) override;
+        void resized() override;
+        void refreshFromEngine();
+        void updateMeter();
+        // Set by refreshFromEngine when the master's plugin chains changed;
+        // the panel rebuilds this strip after its timer loop has finished
+        // (rebuilding mid-iteration would destroy the executing strip).
+        bool needsRebuild = false;
+
+    private:
+        void drawMeter(juce::Graphics& g);
+        void rebuildPreSlots();
+        void rebuildPostSlots();
+        void showFxMenu(bool postFader);
+
+        MixerPanel& owner;
+        juce::Label nameLabel;
+
+        AddButton addPreBtn;
+        AddButton addPostBtn;
+        juce::Viewport preViewport;
+        juce::Component preContainer;
+        juce::Viewport postViewport;
+        juce::Component postContainer;
+        juce::OwnedArray<InsertSlot> preSlots;
+        juce::OwnedArray<InsertSlot> postSlots;
+        std::unique_ptr<SplitterBar> insertSplitter;
+        std::unique_ptr<SplitterBar> postSplitter;
+
+        juce::ToggleButton muteBtn;
+        juce::ToggleButton soloBtn;
+        // Declared before the sliders they style (destruction order).
+        std::unique_ptr<juce::LookAndFeel> panSliderLookAndFeel;
+        std::unique_ptr<juce::LookAndFeel> faderMeterLookAndFeel;
+        juce::Slider panSlider;
+        juce::Slider volumeFader;
+        float meterLevel = 0.0f;
+        std::unique_ptr<ProjectManager::UndoScope> undoScope;
+        juce::Rectangle<int> preLabelArea;
+        juce::Rectangle<int> postLabelArea;
+        // Level-meter column carved out of the fader area's left edge.
+        juce::Rectangle<int> meterArea;
+    };
+
+    std::vector<std::unique_ptr<TrackStrip>> strips;
+    std::unique_ptr<MasterStrip> masterStrip;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MixerPanel)
+};

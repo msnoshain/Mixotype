@@ -1,0 +1,436 @@
+// The mixer panel: a row of channel strips (one per track) plus the master
+// strip. This file holds the panel itself - layout, the 30 Hz engine-state
+// loop, the height-drag handle, plugin editor windows, the send menu and the
+// plugin drag & drop target. The strips and their slot components live in:
+//   - MixerStrips.cpp        — TrackStrip / MasterStrip implementation
+//   - MixerStripComponents.cpp — insert/send slots, add buttons, splitter bars
+#include "MixerPanel.h"
+#include "../Browser/PluginBrowser.h"
+#include "../Windows/PluginWindow.h"
+#include "../MixotypeLookAndFeel.h"
+#include "../../Utils/NativeDialogs.h"
+#include "../../Utils/TrackListSync.h"
+
+MixerPanel::MixerPanel(Engine& e, PluginFactory& pf, ProjectManager& pm)
+    : engine(e), pluginFactory(pf), projectManager(pm)
+{
+    rebuildStrips(); // creates the track strips AND the master strip
+    startTimerHz(30);
+}
+
+MixerPanel::~MixerPanel() { stopTimer(); }
+
+void MixerPanel::paint(juce::Graphics& g)
+{
+    // Mixer header (prototype .mixer-header): 24px, 12px monospace SemiBold
+    // secondary colour + bottom divider.
+    g.fillAll(MixotypeLookAndFeel::panelColour);
+    g.setColour(MixotypeLookAndFeel::textSecondary);
+    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::labelFontSize, juce::Font::bold));
+    g.drawText("MIXER", juce::Rectangle<int>(MixotypeLookAndFeel::space3, 4,
+                                             getWidth() - 16, 16),
+               juce::Justification::centredLeft);
+    g.setColour(MixotypeLookAndFeel::dividerColour);
+    g.fillRect(0, 23, getWidth(), 1);
+
+    // Hover hint on the top drag handle (prototype
+    // .mixer-resize-handle:hover accent-muted)
+    if (isMouseOver())
+    {
+        g.setColour(MixotypeLookAndFeel::accentMuted(0.35f));
+        g.fillRect(0, 0, getWidth(), 3);
+    }
+}
+
+void MixerPanel::resized()
+{
+    // Track strips are fixed width, never stretched (UI_DESIGN.md
+    // §6.6: blank space on the right); the master sits fixed on the right.
+    auto area = getLocalBounds();
+    area.removeFromTop(24);
+
+    const int stripWidth = 110;
+    masterStrip->setBounds(area.removeFromRight(stripWidth).reduced(2));
+    for (auto& strip : strips)
+        strip->setBounds(area.removeFromLeft(stripWidth).reduced(2));
+}
+
+void MixerPanel::mouseDown(const juce::MouseEvent& event)
+{
+    // The drag state is a projection of THIS press: any press outside the top
+    // border cancels a leftover flag (a previous press there had no mouseUp
+    // to clear it - without this, an interior press would immediately resize
+    // the panel on drag). 6px hit area (the prototype's
+    // .mixer-resize-handle is 6px tall).
+    isDraggingTopEdge = (event.position.y < 6);
+    if (isDraggingTopEdge)
+    {
+        dragStartY = event.getScreenPosition().y;
+        dragStartHeight = mixerHeight;
+    }
+}
+
+void MixerPanel::mouseDrag(const juce::MouseEvent& event)
+{
+    if (isDraggingTopEdge)
+    {
+        int deltaY = dragStartY - event.getScreenPosition().y;
+        int newHeight = juce::jlimit(minMixerHeight, maxMixerHeight, dragStartHeight + deltaY);
+        setMixerHeight(newHeight);
+    }
+}
+
+void MixerPanel::mouseUp(const juce::MouseEvent&)
+{
+    isDraggingTopEdge = false;
+}
+
+void MixerPanel::mouseMove(const juce::MouseEvent& event)
+{
+    if (event.position.y < 6)
+        setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+    else
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+    repaint(); // refresh the top drag handle's hover hint
+}
+
+void MixerPanel::setMixerHeight(int newHeight)
+{
+    mixerHeight = juce::jlimit(minMixerHeight, maxMixerHeight, newHeight);
+    if (auto* parent = getParentComponent())
+        parent->resized();
+}
+
+int MixerPanel::getMixerHeight() const
+{
+    return mixerHeight;
+}
+
+void MixerPanel::timerCallback()
+{
+    const auto tracks = engine.getAllTracks();
+    if (trackListChanged(tracks, strips,
+                         [](const Track* t) { return t->getId(); },
+                         [](const auto& strip) { return strip->trackId; }))
+        rebuildStrips();
+
+    bool needsStripRebuild = false;
+    for (auto& strip : strips)
+    {
+        strip->updateFromTrack();
+        strip->updateMeter();
+        needsStripRebuild |= strip->needsRebuild;
+    }
+    masterStrip->refreshFromEngine();
+    masterStrip->updateMeter();
+    needsStripRebuild |= masterStrip->needsRebuild;
+
+    // Track plugin-window lifetime against every live instance: pre-fader and
+    // post-fader chains, plus the master bus (a Track like any other).
+    juce::Array<juce::AudioProcessor*> liveInstances;
+    for (auto* track : engine.getAllTracksIncludingMaster())
+    {
+        for (int i = 0; i < track->getNumPlugins(); ++i)
+            if (auto* plugin = track->getPlugin(i))
+                liveInstances.add(plugin);
+        for (int i = 0; i < track->getNumPostFaderPlugins(); ++i)
+            if (auto* plugin = track->getPostFaderPlugin(i))
+                liveInstances.add(plugin);
+    }
+
+    for (auto it = pluginWindows.begin(); it != pluginWindows.end();)
+    {
+        if (!liveInstances.contains(it->first))
+            it = pluginWindows.erase(it);
+        else
+            ++it;
+    }
+
+    // Rebuild only AFTER the loop: strips signal layout drift via
+    // needsRebuild, and rebuilding here (outside the iteration) avoids
+    // destroying a strip while updateFromTrack is still executing on it.
+    if (needsStripRebuild)
+        rebuildStrips();
+
+    repaint();
+}
+
+void MixerPanel::rebuildStrips()
+{
+    strips.clear();
+    for (auto* track : engine.getAllTracks())
+    {
+        auto strip = std::make_unique<TrackStrip>(track->getId(), *this);
+        addAndMakeVisible(strip.get());
+        strips.push_back(std::move(strip));
+    }
+    // The master strip is rebuilt too (its chains may have changed); it is a
+    // member, so rebuild in place rather than recreate.
+    masterStrip = std::make_unique<MasterStrip>(*this);
+    addAndMakeVisible(masterStrip.get());
+    resized();
+}
+
+void MixerPanel::refreshStripLayouts()
+{
+    for (auto& strip : strips)
+        strip->resized();
+    if (masterStrip != nullptr)
+        masterStrip->resized();
+}
+
+MixerPanel::StripHeightBudget MixerPanel::computeStripHeightBudget(int availableH,
+                                                                    int userInsertH,
+                                                                    int userFaderH)
+{
+    // Shared by both strip types (UI_DESIGN.md §6.6): the fader keeps its
+    // minimum at any panel height, then pan/mutes/labels/splitters are fixed,
+    // and the insert + send/post lists split the remainder (the send/post
+    // list defaults to at most 2 visible rows; the insert list takes the
+    // rest). User-dragged splitter values override the automatic split.
+    static constexpr int labelHeight = 24;      // section label row
+    static constexpr int minFaderHeight = 130;
+    static constexpr int panHeight = 22;
+    static constexpr int mutesHeight = 28;
+    static constexpr int rowPitch = 28;         // 26px slot + 2px gap
+    static constexpr int maxPostVisibleRows = 2;
+    static constexpr int maxListRows = 5 + maxPostVisibleRows; // visible rows cap
+
+    StripHeightBudget b;
+    const int fixedBetween = panHeight + mutesHeight + labelHeight
+                             + 2 * MixerPanel::splitterThickness;
+    const int maxListH = maxListRows * rowPitch;
+
+    // faderHigh keeps jlimit's range valid even on very short strips.
+    const int faderHigh = juce::jmax(minFaderHeight, availableH - fixedBetween);
+    if (userFaderH >= 0)
+        b.faderHeight = juce::jlimit(minFaderHeight, faderHigh, userFaderH);
+    else
+        b.faderHeight = juce::jlimit(minFaderHeight, faderHigh,
+                                     availableH - fixedBetween - maxListH);
+
+    b.listTotalH = juce::jmax(0, availableH - fixedBetween - b.faderHeight);
+
+    if (userInsertH >= 0)
+    {
+        b.insertViewH = juce::jlimit(0, b.listTotalH, userInsertH);
+        b.postViewH = b.listTotalH - b.insertViewH;
+    }
+    else
+    {
+        b.postViewH = juce::jmin(maxPostVisibleRows * rowPitch, b.listTotalH);
+        b.insertViewH = b.listTotalH - b.postViewH;
+    }
+    return b;
+}
+
+void MixerPanel::startSplitterDrag(int insertViewH, int faderViewH, bool isInsertSplitter,
+                                   const juce::MouseEvent& e)
+{
+    draggingSplitter = true;
+    dragIsInsertSplitter = isInsertSplitter;
+    splitterDragStartY = e.getScreenPosition().y;
+    splitterDragStartInsertH = insertViewH;
+    splitterDragStartFaderH = faderViewH;
+}
+
+void MixerPanel::dragSplitter(bool isInsertSplitter, const juce::MouseEvent& e)
+{
+    if (!draggingSplitter || isInsertSplitter != dragIsInsertSplitter)
+        return;
+
+    const int deltaY = e.getScreenPosition().y - splitterDragStartY;
+    if (isInsertSplitter)
+    {
+        // Redistribute between the insert and send/post viewports only
+        // (shared across all strips, so the channels stay aligned).
+        userInsertH = splitterDragStartInsertH + deltaY;
+    }
+    else
+    {
+        // Move height between the send/post viewport and the fader below;
+        // dragging down shrinks the fader. resized() clamps both to the
+        // strip's current budget.
+        userFaderH = splitterDragStartFaderH - deltaY;
+    }
+    // Relayout every strip (the heights are shared) without rebuilding the
+    // strip components - rebuilding would destroy the SplitterBar that is
+    // currently receiving this mouse event.
+    refreshStripLayouts();
+}
+
+void MixerPanel::endSplitterDrag()
+{
+    draggingSplitter = false;
+}
+
+void MixerPanel::showPluginWindow(juce::AudioProcessor* plugin)
+{
+    if (plugin == nullptr)
+        return;
+
+    auto it = pluginWindows.find(plugin);
+    if (it != pluginWindows.end())
+    {
+        it->second->toFront(true);
+        return;
+    }
+
+    auto window = std::make_unique<PluginWindow>(*plugin, [this, plugin]
+    {
+        pluginWindows.erase(plugin);
+    });
+    pluginWindows[plugin] = std::move(window);
+}
+
+void MixerPanel::showPluginBrowserFor(int trackId, const juce::Rectangle<int>& anchorBounds,
+                                      bool postFader)
+{
+    // The "+" button pops the plugin browser so the user can search / browse
+    // by vendor or type and add a plugin to the requested chain. Existing
+    // plugins are managed via the right-click menu on their insert slot
+    // (bypass, editor, reorder, remove), so the popup only deals with adding.
+    auto browser = std::make_unique<PluginBrowser>(pluginFactory);
+    browser->setSize(PluginBrowser::preferredWidth, 380);
+    browser->onPluginSelected = [&panel = *this, trackId, postFader](const juce::PluginDescription& desc)
+    {
+        const auto id = desc.createIdentifierString();
+
+        // Plugin instances MUST be created on the message thread: JUCE's VST3
+        // initialisation is only valid there (see VST3PluginFormatImpl.h). The
+        // CallOutBox callback runs on the message thread, so we are safe (the
+        // browser also guarantees the description outlives this callback).
+        ProjectManager::UndoScope scope(panel.projectManager);
+        auto plugin = panel.pluginFactory.createPlugin(id);
+        if (plugin == nullptr)
+        {
+            NativeDialogs::showWarning("Plugin load failed",
+                                       "Could not load plugin:\n" + id);
+            return;
+        }
+
+        const int newIndex = postFader
+            ? panel.engine.addPostFaderPluginToTrack(trackId, std::move(plugin), id)
+            : panel.engine.addPluginInstanceToTrack(trackId, std::move(plugin), id);
+        if (newIndex >= 0)
+        {
+            if (auto* t = panel.engine.getTrack(trackId))
+            {
+                auto* instance = postFader ? t->getPostFaderPlugin(newIndex)
+                                           : t->getPlugin(newIndex);
+                panel.showPluginWindow(instance);
+            }
+        }
+    };
+
+    juce::CallOutBox::launchAsynchronously(std::move(browser), anchorBounds, nullptr);
+}
+
+//==============================================================================
+
+void MixerPanel::showSendMenu(int trackId, int sendIndex)
+{
+    auto* track = engine.getTrack(trackId);
+    if (track == nullptr)
+        return;
+
+    // Destination list: <None> / Master / group tracks, minus the track's own
+    // output target (a send there would double the signal into one bus) and
+    // the track itself (the engine rejects self-sends; listing them would
+    // only add dead menu entries).
+    const int outputTarget = track->getOutputTarget();
+    const auto sendTargets = track->getSendTargets();
+    const int currentTarget = (sendIndex >= 0 && sendIndex < (int) sendTargets.size())
+                              ? sendTargets[sendIndex] : -99;
+
+    juce::PopupMenu menu;
+    std::vector<int> targets;
+    menu.addItem(juce::PopupMenu::Item("<None>").setID(1));
+    targets.push_back(-2); // sentinel: cancel on add, remove on edit
+    if (outputTarget != -1)
+    {
+        menu.addItem(juce::PopupMenu::Item("Master").setID(2)
+                         .setTicked(currentTarget == -1));
+        targets.push_back(-1);
+    }
+    for (auto* t : engine.getAllTracks())
+    {
+        if (t->getType() != Track::Type::Group)
+            continue;
+        if (t->getId() == outputTarget || t->getId() == trackId)
+            continue;
+        menu.addItem(juce::PopupMenu::Item(t->getName()).setID((int) targets.size() + 1)
+                         .setTicked(t->getId() == currentTarget));
+        targets.push_back(t->getId());
+    }
+
+    menu.showMenuAsync(juce::PopupMenu::Options(),
+                       [this, trackId, sendIndex, targets](int result)
+    {
+        if (result == 0)
+            return;
+
+        ProjectManager::UndoScope scope(projectManager);
+        if (result == 1) // <None>: cancel an add, remove an existing send
+        {
+            if (sendIndex >= 0)
+                engine.removeSendFromTrack(trackId, sendIndex);
+            return;
+        }
+
+        const int target = targets[result - 1];
+        if (sendIndex < 0)
+            engine.addSendToTrack(trackId, target);
+        else
+            engine.setSendTargetOnTrack(trackId, sendIndex, target);
+    });
+}
+
+//==============================================================================
+// DragAndDropTarget: plugins dragged from the side panel's plugin browser
+// ("PLUGIN:<id>") are added to the strip the drop landed on.
+
+bool MixerPanel::isInterestedInDragSource(const juce::DragAndDropTarget::SourceDetails& dragSourceDetails)
+{
+    return dragSourceDetails.description.toString().startsWith("PLUGIN:");
+}
+
+void MixerPanel::itemDragEnter(const juce::DragAndDropTarget::SourceDetails&) {}
+void MixerPanel::itemDragExit(const juce::DragAndDropTarget::SourceDetails&) {}
+
+void MixerPanel::itemDropped(const juce::DragAndDropTarget::SourceDetails& dragSourceDetails)
+{
+    const auto& dropPosition = dragSourceDetails.localPosition;
+
+    // Drops land on a track strip or the master strip; dropped plugins go to
+    // the pre-fader chain (the post-fader chain is only reachable through the
+    // master strip's POST "+" button for now).
+    int targetTrackId = -1;
+    for (auto& strip : strips)
+    {
+        if (strip->getBounds().contains(dropPosition.x, dropPosition.y))
+        {
+            targetTrackId = strip->trackId;
+            break;
+        }
+    }
+    if (targetTrackId < 0 && masterStrip != nullptr
+        && masterStrip->getBounds().contains(dropPosition.x, dropPosition.y))
+        targetTrackId = Engine::masterTrackId;
+    if (targetTrackId < 0)
+        return;
+
+    const auto pluginId = dragSourceDetails.description.toString()
+                              .fromFirstOccurrenceOf("PLUGIN:", false, false).trim();
+    if (pluginId.isEmpty())
+        return;
+
+    // Plugin instances MUST be created on the message thread (VST3
+    // requirement); the drop callback runs there, so we are safe.
+    ProjectManager::UndoScope scope(projectManager);
+    auto plugin = pluginFactory.createPlugin(pluginId);
+    if (plugin == nullptr)
+        return;
+
+    engine.addPluginInstanceToTrack(targetTrackId, std::move(plugin), pluginId);
+}

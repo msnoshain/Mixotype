@@ -1,0 +1,190 @@
+#pragma once
+#include <JuceHeader.h>
+#include "../Audio/Engine.h"
+#include "../PluginHost/PluginFactory.h"
+
+// Project management: save / load the project as XML (ValueTree), bounce the
+// current state to a WAV file, and import audio clips. File format: see
+// docs/PROJECT_FILE_FORMAT.md.
+//
+// Project directory layout (saved projects): the .mxp lives at the root of a
+// project directory together with an Audio/ folder holding copies of imported
+// source files (the original bytes, never the resampled ones) and a Cache/
+// folder holding resampled SRC caches. Clips inside the project directory are
+// stored with paths relative to it; external sources keep absolute paths.
+//
+// Sample rate model: clips play at the device sample rate (the engine indexes
+// sample buffers 1:1), so imported/resampled audio is always converted to the
+// current device rate. The project sample rate is metadata that newProject()
+// stores and that load() tries to enforce by re-initialising the audio device
+// (falling back to the current device rate with a warning when unsupported).
+//
+// All methods must be called from control threads (message thread or RPC
+// thread) with the transport stopped for load()/newProject(). Save reads the
+// live engine state (tracks, clips, plugin instances + state + params,
+// automation curves) and writes a <MixotypeProject> ValueTree; load rebuilds
+// everything (tracks keep their original ids, plugins are re-instantiated by
+// scanner id and restored via parameters + Base64 state + bypass).
+class ProjectManager
+{
+public:
+    ProjectManager(Engine& engine, PluginFactory& pluginFactory,
+                   juce::AudioDeviceManager& deviceManager);
+
+    // Clears all tracks/automation and resets transport, then configures the
+    // project metadata and tries to switch the audio device to `sampleRate`
+    // (<= 0 keeps the current device rate; switch failure fails the call).
+    // Requires stopped transport.
+    juce::Result newProject(double sampleRate, int bitDepth);
+    // Serialises the current engine state to the given .mxp file.
+    juce::Result save(const juce::File& file);
+    // Parses and applies a .mxp file. Requires stopped transport; missing
+    // plugins/clips are skipped with a warning rather than failing the load.
+    // Clips are loaded resampled to the playback sample rate via the SRC
+    // cache. The audio device is switched to the project sample rate when
+    // possible (failure only logs a warning).
+    juce::Result load(const juce::File& file);
+
+    // Project metadata (persisted in the .mxp root; defaults to the current
+    // device rate / 32-bit when the project has no setting).
+    double getProjectSampleRate() const
+    {
+        return projectSampleRate > 0 ? projectSampleRate : engine.getEffectiveSampleRate();
+    }
+    int getBitDepth() const { return bitDepth; }
+    // Whether imports copy the ORIGINAL source file into the project's Audio/
+    // folder (project setting, default on; set in the New-Project dialog).
+    bool getCopyAudioOnImport() const { return copyAudioOnImport; }
+    void setCopyAudioOnImport(bool copy) { copyAudioOnImport = copy; }
+
+    // Bounce options. Defaults: whole project (durationSamples < 0 = project
+    // length + 2 s tail) rendered from position 0, project bit depth and
+    // sample rate.
+    struct ExportOptions
+    {
+        juce::int64 durationSamples = -1; // -1 = project length + 2 s tail
+        bool useLoopRange = false;        // render loopStart..loopEnd instead
+        int bitDepth = 0;                 // 16/24/32; 0 = project bit depth
+        double sampleRate = 0.0;          // 0 = project sample rate
+    };
+    // Offline bounce with the given options (bit depth 16/24/32; the target
+    // sample rate is resampled from the rendered playback-rate audio).
+    juce::Result exportAudio(const juce::File& file, const ExportOptions& options = {});
+
+    // Imports an audio file as a clip on a track (shared by the UI and the
+    // clip.import RPC): when the project has a directory and the source lies
+    // outside it, the original file is copied into Audio/ first; the audio is
+    // then loaded resampled to the playback sample rate (SRC cache under
+    // Cache/). Returns the new clip index, or -1 on failure.
+    int importClip(int trackId, const juce::File& source,
+                   juce::int64 startTime, float level);
+
+    // Resolves a stored clip path: relative paths are relative to the project
+    // directory (currentFile's parent), absolute paths are used as-is.
+    juce::File resolveProjectFile(const juce::String& storedPath) const;
+    // The project's Audio/ folder (created on demand), or an invalid File when
+    // the project has no directory yet (unsaved).
+    juce::File getAudioFolder() const;
+    // The project's SRC cache folder (created on demand), or an invalid File
+    // when the project has no directory yet (unsaved).
+    juce::File getCacheFolder() const;
+
+    const juce::File& getCurrentFile() const { return currentFile; }
+
+    // Project display name (persisted in the .mxp root element; default
+    // "Mixotype Project"). Control threads only.
+    const juce::String& getProjectName() const { return projectName; }
+    void setProjectName(const juce::String& newName) { projectName = newName; }
+
+    // max(clip.start + clip.length) + 2 s of tail, in samples (exposed for the
+    // project.getInfo RPC method and the transport info).
+    juce::int64 getProjectLength() const { return calculateProjectLength(); }
+
+    // True while a project is open (created via newProject / loaded via load).
+    // Without a project the app shows the welcome page; closeProject() returns
+    // to that state.
+    bool isProjectOpen() const { return projectOpen; }
+    // Closes the current project: clears the engine (tracks/automation/
+    // transport) and all project metadata, entering the no-project state.
+    // Unlike newProject() it creates nothing and never switches the audio
+    // device. Requires a stopped transport.
+    void closeProject();
+
+    // True once any undoable mutation happened after the last save/load/new;
+    // never dirty while no project is open.
+    bool isDirty() const { return dirty && projectOpen; }
+
+    // ---- Undo / redo (snapshot based) ----
+    // beginUndoAction() must be called before a mutation (e.g. at the start of
+    // a drag); endUndoAction() after it. Calling begin again without an end
+    // finalises the previous action with the current state. Prefer the RAII
+    // UndoScope wrapper below so the pairing cannot be forgotten.
+    void beginUndoAction();
+    void endUndoAction();
+    void undo();
+    void redo();
+    bool canUndo() const { return !undoStack.empty(); }
+    bool canRedo() const { return !redoStack.empty(); }
+
+    // RAII undo pairing: begin on construction, end on destruction. Use a
+    // local for one-shot edits, or a std::unique_ptr member for drags whose
+    // begin/end live in different callbacks (onDragStart/onDragEnd).
+    class UndoScope
+    {
+    public:
+        explicit UndoScope(ProjectManager& pm) : manager(pm) { manager.beginUndoAction(); }
+        ~UndoScope() { manager.endUndoAction(); }
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(UndoScope)
+    private:
+        ProjectManager& manager;
+    };
+
+    // Wires a slider drag to an UndoScope: onDragStart opens the action,
+    // onDragEnd closes it, so the whole gesture is one undo step. `scope`
+    // must be a member std::unique_ptr (it must outlive the slider).
+    static void attachUndoGesture(juce::Slider& slider, ProjectManager& pm,
+                                  std::unique_ptr<UndoScope>& scope);
+
+    // Snapshot of the whole project as XML (used for undo and dirty checks).
+    juce::String captureStateXml() const;
+    // Applies a snapshot. Requires stopped transport (same constraint as load).
+    juce::Result restoreStateXml(const juce::String& xml);
+
+private:
+    // Builds the ValueTree from the live engine state (message thread).
+    juce::ValueTree buildProjectTree() const;
+    // Recreates engine state from a parsed ValueTree (message thread). Clip
+    // paths resolve against projectFile (usually the loaded .mxp).
+    juce::Result applyProjectTree(const juce::ValueTree& tree, const juce::File& projectFile);
+    // Pushes the pending action (before+after) onto the undo stack.
+    void pushUndoEntry(const juce::String& before, const juce::String& after);
+    // max(clip.start + clip.length) + 2 s of tail, in samples.
+    juce::int64 calculateProjectLength() const;
+    // Re-initialises the audio device at targetRate; ok when already there or
+    // unsupported rates fall back gracefully.
+    juce::Result switchDeviceToSampleRate(double targetRate);
+
+    Engine& engine;
+    PluginFactory& pluginFactory;
+    juce::AudioDeviceManager& deviceManager;
+    juce::File currentFile;
+    juce::String projectName = "Mixotype Project";
+    double projectSampleRate = 0.0; // 0 = not set; getProjectSampleRate falls back
+    int bitDepth = 32;
+    bool copyAudioOnImport = true;
+    bool dirty = false;
+    bool projectOpen = false; // false = no-project state (welcome page)
+
+    // Undo state: pairs of project snapshots (before / after). A "pending"
+    // action is one whose after-state has not been captured yet. The redo
+    // stack only needs the after-states (redo re-captures the current state).
+    std::vector<std::pair<juce::String, juce::String>> undoStack;
+    std::vector<juce::String> redoStack;
+    struct PendingAction
+    {
+        juce::String before;
+        bool active = false;
+    };
+    PendingAction pending;
+    static constexpr int maxUndoEntries = 60;
+};

@@ -1,0 +1,180 @@
+#include "TimeAxisModule.h"
+#include "../MixotypeLookAndFeel.h"
+
+namespace
+{
+    // Module width = sum of control widths + group spacings (UI_DESIGN.md §6.8 sizes; JUCE
+    // Toolbar lays items out adjacent without gaps, so the total width is what
+    // getToolbarItemSizes returns)
+    constexpr int labelSigW = 70;    // "Time Sig" (scales with the enlarged font sizes)
+    constexpr int comboSmallW = 40;  // numerator/denominator drop-downs
+    constexpr int slashW = 10;       // "/"
+    constexpr int labelSnapW = 40;   // "Snap"
+    constexpr int comboSnapW = 84;   // Snap drop-down
+    constexpr int controlH = 24;     // controls uniformly 24px tall, vertically centred (6px padding top and bottom)
+    constexpr int followW = 24;      // Follow square button 1:1
+
+    constexpr int moduleWidth = labelSigW + comboSmallW + slashW + comboSmallW
+                                + MixotypeLookAndFeel::space6
+                                + labelSnapW + comboSnapW
+                                + MixotypeLookAndFeel::space6
+                                + followW; // 70+40+10+40+24+40+84+24+24 = 356
+}
+
+TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
+                               std::function<void(int)> onSnap,
+                               std::function<void(bool)> onFollow,
+                               std::function<bool()> queryFollow)
+    : juce::ToolbarItemComponent(itemId, "Time Axis", false),
+      engine(e), projectManager(pm),
+      onSnapChanged(std::move(onSnap)),
+      onFollowChanged(std::move(onFollow)),
+      queryFollowPlayhead(std::move(queryFollow))
+{
+    // Time signature - both combos share one handler
+    const auto applyTimeSignature = [this]
+    {
+        ProjectManager::UndoScope scope(projectManager);
+        engine.setTimeSignature(sigNumCombo.getSelectedId(), sigDenCombo.getSelectedId());
+    };
+
+    for (int num = 1; num <= 16; ++num)
+        sigNumCombo.addItem(juce::String(num), num);
+    sigNumCombo.setSelectedId(engine.getTimeSignatureNum(), juce::dontSendNotification);
+    sigNumCombo.onChange = applyTimeSignature;
+    addAndMakeVisible(sigNumCombo);
+
+    const int denIds[] = { 1, 2, 4, 8, 16 };
+    for (int den : denIds)
+        sigDenCombo.addItem(juce::String(den), den);
+    sigDenCombo.setSelectedId(engine.getTimeSignatureDen(), juce::dontSendNotification);
+    sigDenCombo.onChange = applyTimeSignature;
+    addAndMakeVisible(sigDenCombo);
+
+    sigNumLabel.setText("Time Sig", juce::dontSendNotification);
+    sigNumLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .sig-label
+    sigNumLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
+    sigNumLabel.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(sigNumLabel);
+    sigDenLabel.setText("/", juce::dontSendNotification);
+    sigDenLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    sigDenLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
+    sigDenLabel.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(sigDenLabel);
+
+    // Snap grid: off / 1/16 / 1/8 / 1/4 / 1/2 / bar
+    snapCombo.addItem("Snap: Off", 0);
+    snapCombo.addItem("1/16", 16);
+    snapCombo.addItem("1/8", 8);
+    snapCombo.addItem("1/4", 4);
+    snapCombo.addItem("1/2", 2);
+    snapCombo.addItem("Bar", 1);
+    snapCombo.setSelectedId(4, juce::dontSendNotification); // default: 1/4 (matches the arrangement view)
+    snapCombo.onChange = [this]
+    {
+        if (onSnapChanged) onSnapChanged(snapCombo.getSelectedId());
+    };
+    addAndMakeVisible(snapCombo);
+    snapLabel.setText("Snap", juce::dontSendNotification);
+    snapLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .snap-label
+    snapLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
+    snapLabel.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(snapLabel);
+
+    // Auto-follow toggle: while on, the arrangement view pans to keep the
+    // playhead in view during playback.
+    followBtn.setClickingTogglesState(true);
+    followBtn.setTooltip("Follow Playhead"); // tooltip for the glyph button
+    followBtn.onClick = [this]
+    {
+        if (onFollowChanged) onFollowChanged(followBtn.getToggleState());
+    };
+    addAndMakeVisible(followBtn);
+
+    startTimerHz(30);
+}
+
+TimeAxisModule::~TimeAxisModule() { stopTimer(); }
+
+void TimeAxisModule::FollowButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
+{
+    // Same state colours as LAF drawToggleButton (surface off / accent on); a glyph
+    // instead of text
+    auto bounds = getLocalBounds().reduced(2);
+    auto base = getToggleState() ? MixotypeLookAndFeel::accentColour
+               : down ? MixotypeLookAndFeel::activeColour
+               : highlighted ? MixotypeLookAndFeel::hoverColour
+                            : MixotypeLookAndFeel::surfaceColour;
+    g.setColour(base);
+    g.fillRoundedRectangle(bounds.toFloat(), MixotypeLookAndFeel::cornerRadius);
+    g.setColour(getToggleState() ? MixotypeLookAndFeel::accentColour
+                                 : MixotypeLookAndFeel::borderColour);
+    g.drawRoundedRectangle(bounds.toFloat().reduced(0.5f), MixotypeLookAndFeel::cornerRadius, 1.0f);
+
+    // "→|" glyph (follow playhead): right-pointing arrow + vertical bar on the right, on
+    // an 11×12 canvas; scaled proportionally to 50% of the button height and centred
+    juce::Path icon;
+    icon.addTriangle(0.0f, 0.0f, 7.0f, 6.0f, 0.0f, 12.0f);
+    icon.addRectangle(9.0f, 1.0f, 2.0f, 10.0f);
+    const float scale = getHeight() * 0.5f / 12.0f;
+    const float iconW = 11.0f * scale;
+    const float iconH = 12.0f * scale;
+    const float x = (getWidth() - iconW) * 0.5f;
+    const float y = (getHeight() - iconH) * 0.5f;
+
+    g.setColour(getToggleState() ? MixotypeLookAndFeel::textOnAccent()
+                                 : MixotypeLookAndFeel::textSecondary);
+    g.fillPath(icon, juce::AffineTransform::translation(x, y));
+}
+
+bool TimeAxisModule::getToolbarItemSizes(int, bool, int& preferredSize, int& minSize, int& maxSize)
+{
+    // Fixed-width module (contents are a row of ordered controls; not compressible or
+    // stretchable)
+    preferredSize = moduleWidth;
+    minSize = moduleWidth;
+    maxSize = moduleWidth;
+    return true;
+}
+
+void TimeAxisModule::paintButtonArea(juce::Graphics&, int, int, bool, bool)
+{
+    // All module visuals come from the inner child controls; nothing is drawn here (the
+    // Graphics is already clipped/translated to the content area, so it can simply be
+    // skipped).
+}
+
+void TimeAxisModule::contentAreaChanged(const juce::Rectangle<int>&)
+{
+    // Layout is based on the full module area (pixel-consistent with the old ToolBar); the
+    // content area's 8% inset only affects paintButtonArea's clipping, and this module
+    // draws nothing there.
+    auto r2 = getLocalBounds();
+    const auto ctrlRect = [&](int width)
+    {
+        auto rect = r2.removeFromLeft(width);
+        rect.setY((getHeight() - controlH) / 2);
+        rect.setHeight(controlH);
+        return rect;
+    };
+
+    // Time Sig | Snap | Follow
+    sigNumLabel.setBounds(r2.removeFromLeft(labelSigW)); // "Time Sig" at 14px ≈ 67px (scales with the enlarged font sizes)
+    sigNumCombo.setBounds(ctrlRect(comboSmallW));        // prototype .sig-select 36px
+    sigDenLabel.setBounds(r2.removeFromLeft(slashW));
+    sigDenCombo.setBounds(ctrlRect(comboSmallW));
+    r2.removeFromLeft(MixotypeLookAndFeel::space6);
+    snapLabel.setBounds(r2.removeFromLeft(labelSnapW)); // "Snap" (scales with the enlarged font sizes)
+    snapCombo.setBounds(ctrlRect(comboSnapW));
+    r2.removeFromLeft(MixotypeLookAndFeel::space6);
+    followBtn.setBounds(ctrlRect(followW)); // square (1:1)
+}
+
+void TimeAxisModule::timerCallback()
+{
+    sigNumCombo.setSelectedId(engine.getTimeSignatureNum(), juce::dontSendNotification);
+    sigDenCombo.setSelectedId(engine.getTimeSignatureDen(), juce::dontSendNotification);
+
+    if (queryFollowPlayhead)
+        followBtn.setToggleState(queryFollowPlayhead(), juce::dontSendNotification);
+}

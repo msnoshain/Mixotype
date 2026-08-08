@@ -1,0 +1,41 @@
+#pragma once
+#include <JuceHeader.h>
+#include "../../Audio/Engine.h"
+#include "../../App/ProjectManager.h"
+#include <functional>
+
+// Toolbar module factory: registers every available module with juce::Toolbar (the standard
+// ToolbarItemFactory mechanism). The module list is the ItemIds enum; add a new module here
+// and one branch in createItem.
+// Module drag-reordering / per-module show-hide / layout persistence come from the standard
+// JUCE toolbar (edit mode / showCustomisationDialog + ToolbarItemPalette / toString).
+// See UI_DESIGN.md §6.8.
+class ToolBarFactory : public juce::ToolbarItemFactory
+{
+public:
+    // Module IDs: increasing positive numbers (0 and -1/-2/-3 are reserved by JUCE:
+    // separator/spacer/flexible-spacer)
+    enum ItemIds
+    {
+        timeAxisModule = 1, // timeline settings (Time Sig / Snap / Follow, TimeAxisModule)
+        // append further modules here
+    };
+
+    ToolBarFactory(Engine& engine, ProjectManager& projectManager);
+
+    // ToolbarItemFactory
+    void getAllToolbarItemIds(juce::Array<int>& ids) override;
+    void getDefaultItemSet(juce::Array<int>& ids) override;
+    juce::ToolbarItemComponent* createItem(int itemId) override;
+
+    // Module callbacks (injected by MainContent, forwarded to the modules in createItem)
+    std::function<void(int)> onSnapChanged;
+    std::function<void(bool)> onFollowChanged;
+    std::function<bool()> queryFollowPlayhead;
+
+private:
+    Engine& engine;
+    ProjectManager& projectManager;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ToolBarFactory)
+};

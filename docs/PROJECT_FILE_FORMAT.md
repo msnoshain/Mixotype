@@ -1,0 +1,187 @@
+# Mixotype 工程文件格式规范 v1.1（.mxp）
+
+> 本规范定义 Mixotype DAW 的工程文件（`.mxp`）格式。工程文件为 UTF-8 XML，由 JUCE `ValueTree` 序列化生成；导出音频为 WAV。
+> 实现位置：`src/App/ProjectManager.cpp`；相关接口见 [CONTROL_API.md](CONTROL_API.md) 的 `project.*` 方法。
+> 相关文档：工程保存/加载的引擎侧语义、采样率模型与 SRC/Cache 机制见 [ARCHITECTURE.md](ARCHITECTURE.md) §4.11。
+
+---
+
+## 目录
+
+1. [文件结构与工程目录](#1-文件结构与工程目录)
+2. [根元素 MixotypeProject](#2-根元素-mixotypeproject)
+3. [Transport](#3-transport)
+4. [Track](#4-track)
+5. [单位与坐标系](#5-单位与坐标系)
+6. [保存 / 加载语义](#6-保存--加载语义)
+7. [渲染导出（Bounce）](#7-渲染导出bounce)
+8. [JSON-RPC 映射](#8-json-rpc-映射)
+9. [兼容性策略](#9-兼容性策略)
+
+---
+
+## 1. 文件结构与工程目录
+
+**工程目录模式（v1.1）**：`.mxp` 位于工程目录根，目录内含：
+
+| 条目 | 内容 |
+|------|------|
+| `Name.mxp` | 工程文件（本规范） |
+| `Audio/` | **原始素材副本**（按工程设置 `copyAudioOnImport` 在导入时拷贝；保持源格式与采样率，**从不存重采样音频**） |
+| `Cache/` | SRC 重采样缓存（可选加速：`<hash>@<rate>.wav` float32；源文件变更/缓存损坏自动重转） |
+
+新建工程（UI 对话框：名称/位置/采样率/位深/拷贝策略）即创建目录并保存空工程；未保存工程无目录，素材就地引用绝对路径。
+
+```xml
+<MixotypeProject version="1.1" name="Untitled" sampleRate="48000" bitDepth="24" copyAudioOnImport="1">
+    <Transport bpm="120" position="0"/>
+    <Track id="0" name="Vocal" type="audio" volume="0.85" pan="-0.2"
+           muted="0" soloed="0" color="4278255360" sampleRate="48000">
+        <Clip file="Audio/vocal.wav" start="0" length="441000" level="0.9"/>
+        <Plugin id="VST3-xxx-..." bypassed="0" chain="pre">
+            <Parameter index="0" value="0.5"/>
+            <Parameter index="1" value="0.0"/>
+            <State>base64...</State>
+        </Plugin>
+        <Automation paramId="volume">
+            <Point time="0" value="0.5"/>
+            <Point time="44100" value="1.0"/>
+        </Automation>
+    </Track>
+    <Track id="-1" name="Master" type="group" volume="1.0" pan="0.0"
+           muted="0" soloed="0" outputTarget="-1">
+        <Plugin id="VST3-limiter-..." bypassed="0" chain="post">
+            <Parameter index="0" value="0.8"/>
+        </Plugin>
+    </Track>
+</MixotypeProject>
+```
+
+> **Master 总线**：`<Track id="-1" type="group">` 固定序列化为工程内最后一条 Track（引擎 `Engine::masterTrackId`）。它无 Clip/Send（终端输出）；`outputTarget` 属性被保存但加载时忽略。旧版工程文件无此元素 → 加载后 master 保持默认状态（volume 1.0、无插件），向后兼容。
+
+## 2. 根元素 MixotypeProject
+
+| 属性 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| version | string | 是 | 格式版本，当前 `"1.1"` |
+| name | string | 否 | 工程显示名，默认 `"Mixotype Project"`；可经 RPC `project.rename` 修改、`project.getInfo` 读取，保存/加载闭环 |
+| sampleRate | double | 否 | 工程采样率（元数据；新建时设置、加载时自动切换设备，缺省 = 当前设备采样率） |
+| bitDepth | int | 否 | 工程位深 16/24/32（导出默认值；缺省 32） |
+| copyAudioOnImport | 0/1 | 否 | 导入时是否拷贝原始音频到 `Audio/`（缺省 1） |
+
+子元素顺序固定：`Transport`、`Track`*。
+
+## 3. Transport
+
+| 属性 | 类型 | 说明 |
+|------|------|------|
+| bpm | double | 速度，默认 120.0 |
+| position | int64 | 保存时的播放位置（采样点），加载后不恢复（见 §6） |
+| timeSigNum / timeSigDen | int | 拍号（分子/分母），默认 4/4 |
+| loopEnabled | 0/1 | 循环开关 |
+| loopStart / loopEnd | int64 | 循环区域（采样点）；end ≤ start 表示无区域 |
+
+## 4. Track
+
+| 属性 | 类型 | 说明 |
+|------|------|------|
+| id | int | 轨道 ID，加载时按此值重建（全局唯一） |
+| name | string | 轨道名 |
+| type | enum | `"audio"` / `"midi"` / `"group"`（master 总线为 `"group"` + `id="-1"`） |
+| volume | float | 音量 0.0–2.0（>1 为增益补偿，与混音台推子一致） |
+| pan | float | 声像 -1.0–1.0 |
+| muted / soloed | 0/1 | 静音 / 独奏 |
+| color | uint32 | ARGB 主色（`TrackColor::deriveFromBase` 派生其余颜色） |
+| sampleRate | double | 保存时工程的采样率（参考值） |
+| outputTarget | int | 输出路由目标：编组轨道 ID，`-1` 表示 master（默认），`-2` 表示 `<None>`（不输出）。仅 group 类型轨道可作为路由目标 |
+| automationParams | string | 已启用自动化参数列表，逗号分隔（UI 下拉框状态；曲线数据在 `Automation` 元素中）。缺省为空 |
+| automationSelected | string | 当前在编排视图显示的自动化 paramId；缺省/空 = `<None>`（不显示曲线） |
+
+### 4.1 Clip（音频片段）
+
+| 属性 | 类型 | 说明 |
+|------|------|------|
+| file | string | **存储路径**：工程目录内 → 相对路径（如 `Audio/vocal.wav`，相对 `.mxp` 所在目录）；工程目录外（未拷贝的外部引用）→ 绝对路径 |
+| start | int64 | 时间轴起始位置（采样点） |
+| length | int64 | 片段长度（采样点） |
+| level | float | 片段增益 0.0–2.0（>1 为增益补偿） |
+| fadeIn / fadeOut | int | 线性淡入/淡出长度（采样点），默认 0 |
+
+约定：片段可放在时间轴任意位置；`start + length` 允许超过源文件长度（超出部分播放为静音）；片段音频在加载时读入内存——**采样率与工程不一致时先 SRC 到播放采样率**（4 点 Lagrange，缓存于 `Cache/`，见 §6）。**编组轨道（type="group"）不含 Clip 元素**——其音频仅由路由到它的其他轨道提供。
+
+### 4.2 Plugin（效果器）
+
+| 属性 | 类型 | 说明 |
+|------|------|------|
+| id | string | 扫描器标识（`PluginDescription::createIdentifierString()`），用于重新实例化 |
+| bypassed | 0/1 | 旁路状态 |
+| chain | enum | 所属链：`"pre"`（推子前，缺省——旧文件无此属性按 pre 加载，向后兼容）或 `"post"`（推子后，图内位于推子 `TrackGainNode` 之后） |
+
+子元素：
+
+- `Parameter`：`index`（参数序号）、`value`（归一化 0.0–1.0）
+- `State`：插件 `getStateInformation()` 的 Base64 编码；为空表示无状态
+
+约定：插件按 `Parameter`/`State` 顺序在链上排列；缺失的插件文件加载时跳过并记警告。推子前链元素在前、推子后链（`chain="post"`）元素在后。
+
+### 4.3 Send（发送）
+
+| 属性 | 类型 | 说明 |
+|------|------|------|
+| target | int | 发送目标：`-1` 表示 master，或 group 轨道 ID |
+
+发送将轨道信号在效果器链之后、推子之前复制到目标总线；目标不能与该轨道的输出目的地（`outputTarget`）相同。加载时在**全部轨道创建之后**恢复（两遍加载）。
+
+### 4.4 Automation（自动化曲线）
+
+| 属性 | 类型 | 说明 |
+|------|------|------|
+| paramId | string | 参数标识：`"volume"`/`"pan"`/`"mute"`（轨道基础参数）、`"plugin:<i>:<p>"`（推子前链第 i 个插件的第 p 个参数）、`"postfader:<i>:<p>"`（推子后链第 i 个插件的第 p 个参数）、`"send:<i>:volume"`/`"send:<i>:mute"`（第 i 个发送的音量/静音） |
+
+子元素 `Point`：`time`（采样点）、`value`（归一化 0.0–1.0），按 time 升序。
+
+曲线的**显示状态**（是否启用、下拉框选中项）由 Track 的 `automationParams`/`automationSelected` 属性持久化；曲线数据本身在此元素中。
+
+## 5. 单位与坐标系
+
+- 时间：**采样点**（int64），与 `Engine::getPosition()` 一致；播放时以**播放（设备）采样率**换算——clip 音频在导入/加载时已 SRC 到该采样率。
+- 工程采样率（根属性 `sampleRate`）是**元数据**：新建时设置、加载时尝试自动切换设备；两者不一致时播放速度仍正确（SRC 以实际设备率为目标），仅导出默认采样率以工程设置为准。
+- 自动化值：归一化 0.0–1.0（音量、声像、插件参数统一）。
+- BPM：每分钟节拍数。
+
+## 6. 保存 / 加载语义
+
+- **保存**：从引擎状态实时读取（轨道参数、片段、插件实例状态、自动化曲线），不要求传输停止。clip `file` 保存为存储路径（§4.1）。
+- **加载**：**必须先停止传输**（`transport.stop`）。加载流程：
+  1. 读取工程元数据（`sampleRate`/`bitDepth`/`copyAudioOnImport`）
+  2. 尝试把设备采样率切换到工程采样率（失败仅记日志，不中止）
+  3. 停止并清空全部轨道（延迟回收保证音频线程安全）
+  4. 清空自动化曲线
+  5. 按 `id` 重建轨道（保持原 ID）
+  6. 重建插件链：按 `id` 从扫描列表实例化 → 恢复参数 → 恢复状态 → 旁路
+  7. 恢复片段：解析存储路径（相对 → 工程目录根）→ **经 `Cache/` 加载**（命中直接读；否则 SRC 到播放采样率并写缓存；源文件与缓存均缺失时跳过该片段并记警告）
+  8. 恢复自动化曲线（直接写入，因传输已停止）
+- 加载失败（文件损坏/插件缺失）：跳过缺失项并返回警告，不中止整个加载。
+- **导入**（UI 拖放/菜单、`clip.import`）：先按 `copyAudioOnImport` 决定是否拷贝**原始文件**到 `Audio/`（重名自动避让；已保存工程才拷贝，未保存就地引用），再 SRC 到播放采样率（缓存同 §7 语义）。
+
+## 7. 渲染导出（Bounce）
+
+`project.export` 将当前工程离线渲染为 WAV：
+
+| 选项 | 说明 |
+|------|------|
+| 范围 | `"project"`（全工程 = `max(clip.start+length)` + 2s 尾部，**从位置 0 渲染**）/ `"loop"`（循环区 `loopStart..loopEnd`，要求已设置循环） |
+| 位深 | 16/24/32（默认 = 工程位深；16/24-bit 写出自带 dither） |
+| 采样率 | 默认 = 工程采样率；自定义时渲染后重采样 |
+
+渲染期间传输自动应用（自动化曲线生效），完成后位置停在渲染终点；要求传输处于停止状态。UI 默认输出到 `<工程目录>/Export/<工程名>.wav`（目录自动创建）。
+
+## 8. JSON-RPC 映射
+
+全部 RPC 方法的参数与返回见 [CONTROL_API.md](CONTROL_API.md) §4（`track.*`/`project.*`/`transport.*`）；本规范 §4 各元素与 RPC 方法的对应关系已在各节注明，不再重复列表。
+
+## 9. 兼容性策略
+
+- `version` 属性用于未来格式演进；未知属性/元素被忽略（ValueTree 天然容忍）。
+- **v1.0 → v1.1**：旧文件无 `sampleRate`/`bitDepth`/`copyAudioOnImport` 属性 → 缺省为当前设备采样率 / 32 / 拷贝开启；clip `file` 为绝对路径 → 原样加载（相对路径解析仅对相对值生效）。
+- 采样率不写入轨道级处理数据；clip 音频始终以播放采样率为准（SRC 目标）。

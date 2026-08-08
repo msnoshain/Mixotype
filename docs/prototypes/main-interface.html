@@ -1,0 +1,1854 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mixotype DAW — Main Interface Prototype</title>
+<style>
+/* ========================================
+   Mixotype Design Language — CSS Variables
+   ======================================== */
+:root {
+  /* Colors — Background */
+  --bg-base: #121218;
+  --bg-panel: #1A1A24;
+  --bg-surface: #22222E;
+  --bg-elevated: #2A2A38;
+  --bg-hover: #303040;
+  --bg-active: #38384A;
+
+  /* Colors — Accent */
+  --accent: #6C5CE7;
+  --accent-hover: #7E6FF0;
+  --accent-muted: rgba(108, 92, 231, 0.25);
+
+  /* Colors — State */
+  --state-success: #00C853;
+  --state-warning: #FFB300;
+  --state-error: #FF5252;
+  --state-solo: #FFD740;
+  --state-bypass: #FF8A65;
+
+  /* Colors — Text */
+  --text-primary: #E8E8F0;
+  --text-secondary: #9898AC;
+  --text-tertiary: #606078;
+  --text-on-accent: #FFFFFF;
+
+  /* Colors — Border */
+  --border-subtle: #2A2A3A;
+  --border-default: #363648;
+  --border-focus: #6C5CE7;
+  --divider: #282838;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Radius */
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
+
+  /* Typography */
+  --font-mono: "Consolas", "SF Mono", "Cascadia Code", "JetBrains Mono", monospace;
+  --font-ui: "Segoe UI", "Inter", "Helvetica Neue", sans-serif;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 18px;
+
+  /* Layout */
+  --menu-bar-h: 28px;
+  --transport-bar-h: 56px;
+  --track-panel-w: 200px;
+  --plugin-browser-w: 300px;
+  --ruler-h: 30px;
+  --scrollbar-thickness: 14px;
+  --zoom-strip-h: 28px;
+  --height-strip-w: 28px;
+}
+
+/* ========================================
+   Reset & Base
+   ======================================== */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ========================================
+   Main Layout
+   ======================================== */
+.app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 960px;
+  min-height: 600px;
+}
+
+/* ========================================
+   Menu Bar
+   ======================================== */
+.menu-bar {
+  display: flex;
+  align-items: center;
+  height: var(--menu-bar-h);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--divider);
+  padding: 0 var(--space-3);
+  flex-shrink: 0;
+}
+
+.menu-bar .app-title {
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--accent);
+  margin-right: var(--space-4);
+  letter-spacing: 0.5px;
+}
+
+.menu-bar .menu-items {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.menu-bar .menu-item {
+  font-size: var(--text-base);
+  color: var(--text-secondary);
+  padding: 3px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: none;
+}
+
+.menu-bar .menu-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* ========================================
+   Content Area (Track Panel + Arrangement + Plugin Browser)
+   ======================================== */
+.content-area {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+/* ========================================
+   Track Panel (Left)
+   ======================================== */
+.track-panel {
+  width: var(--track-panel-w);
+  min-width: var(--track-panel-w);
+  background: var(--bg-panel);
+  border-right: 1px solid var(--divider);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.track-panel-header {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--divider);
+  flex-shrink: 0;
+}
+
+.track-panel-header .label {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.track-rows {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Track Row */
+.track-row {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--divider);
+  position: relative;
+}
+
+.track-row.selected {
+  background: var(--accent-muted);
+}
+
+.track-row-top {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0;
+}
+
+.track-color-bar {
+  width: 4px;
+  height: 100%;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.track-color-bar.hit-zone {
+  width: 20px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+}
+
+.track-name {
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--text-primary);
+  padding: 0 var(--space-2);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.track-name:hover {
+  color: var(--accent-hover);
+}
+
+.add-automation-btn {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 3px 10px;
+  margin-right: var(--space-2);
+  cursor: pointer;
+  white-space: nowrap;
+  height: 22px;
+  line-height: 16px;
+}
+
+.add-automation-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.track-row-bottom {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 var(--space-2) var(--space-1) 28px;
+}
+
+.automation-combo {
+  width: 100%;
+  height: 24px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  padding: 0 22px 0 8px;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  position: relative;
+}
+
+.automation-combo-wrapper {
+  position: relative;
+  width: 100%;
+}
+
+.automation-combo-wrapper::after {
+  content: "▾";
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-secondary);
+  font-size: 8px;
+  pointer-events: none;
+}
+
+/* ========================================
+   Arrangement View (Center)
+   ======================================== */
+.arrangement-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+  background: var(--bg-base);
+}
+
+/* Ruler */
+.ruler {
+  height: var(--ruler-h);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--divider);
+  display: flex;
+  align-items: flex-end;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.ruler-marks {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.ruler-mark {
+  position: absolute;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.ruler-mark .number {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  margin-bottom: 2px;
+}
+
+.ruler-mark .line {
+  width: 1px;
+  background: var(--border-subtle);
+}
+
+.ruler-mark.bar .line {
+  height: 12px;
+  background: var(--text-tertiary);
+}
+
+.ruler-mark.beat .line {
+  height: 6px;
+  background: var(--border-subtle);
+}
+
+/* Loop Region Indicator */
+.loop-region {
+  position: absolute;
+  top: 0;
+  height: 4px;
+  background: var(--accent);
+  opacity: 0.6;
+}
+
+/* Lane Area */
+.lane-area {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Lane */
+.lane {
+  position: relative;
+  border-bottom: 1px solid var(--divider);
+}
+
+.lane-alternate {
+  background: rgba(255, 255, 255, 0.015);
+}
+
+/* Clip */
+.clip {
+  position: absolute;
+  top: 8px;
+  height: calc(100% - 16px);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.clip.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.clip-body {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.clip-waveform {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Waveform visualization using CSS */
+.waveform {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.3;
+}
+
+.waveform-bar {
+  position: absolute;
+  bottom: 50%;
+  width: 2px;
+  background: currentColor;
+  opacity: 0.6;
+}
+
+/* Automation Envelope */
+.automation-envelope {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  pointer-events: none;
+}
+
+.automation-point {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 1px solid var(--text-primary);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  cursor: grab;
+}
+
+.automation-point:hover {
+  background: var(--accent-hover);
+  transform: translate(-50%, -50%) scale(1.3);
+}
+
+/* Playhead */
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--state-error);
+  z-index: 10;
+  pointer-events: none;
+}
+
+.playhead::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -4px;
+  width: 9px;
+  height: 8px;
+  background: var(--state-error);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+/* Bottom Strip (Zoom + Scrollbar) */
+.bottom-strip {
+  height: var(--zoom-strip-h);
+  background: var(--bg-panel);
+  border-top: 1px solid var(--divider);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  flex-shrink: 0;
+}
+
+.zoom-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  width: 48px;
+  flex-shrink: 0;
+}
+
+.zoom-slider {
+  flex: 1;
+  height: 4px;
+  background: var(--bg-surface);
+  border-radius: 2px;
+  position: relative;
+  margin: 0 var(--space-2);
+}
+
+.zoom-slider-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  width: 35%;
+  background: var(--accent);
+  border-radius: 2px;
+  opacity: 0.9;
+}
+
+.zoom-slider-thumb {
+  position: absolute;
+  top: 50%;
+  left: 35%;
+  width: 12px;
+  height: 12px;
+  background: var(--text-primary);
+  border-radius: var(--radius-md);
+  transform: translate(-50%, -50%);
+}
+
+.h-scrollbar {
+  flex: 1;
+  height: 4px;
+  background: var(--bg-surface);
+  border-radius: 2px;
+  position: relative;
+  margin: 0 var(--space-2);
+}
+
+.h-scrollbar-thumb {
+  position: absolute;
+  top: 0;
+  left: 20%;
+  width: 30%;
+  height: 100%;
+  background: var(--text-primary);
+  border-radius: 2px;
+  opacity: 0.12;
+}
+
+.h-scrollbar-thumb:hover {
+  opacity: 0.5;
+}
+
+/* Right Strip (Height Slider + V Scrollbar) */
+.right-strip {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: var(--zoom-strip-h);
+  width: var(--height-strip-w);
+  background: var(--bg-panel);
+  border-left: 1px solid var(--divider);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--space-2) 0;
+}
+
+.height-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.height-slider {
+  width: 4px;
+  height: 100px;
+  background: var(--bg-surface);
+  border-radius: 2px;
+  position: relative;
+  margin: var(--space-2) 0;
+}
+
+.height-slider-fill {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 40%;
+  background: var(--accent);
+  border-radius: 2px;
+  opacity: 0.9;
+}
+
+.height-slider-thumb {
+  position: absolute;
+  left: 50%;
+  bottom: 40%;
+  width: 12px;
+  height: 12px;
+  background: var(--text-primary);
+  border-radius: var(--radius-md);
+  transform: translate(-50%, 50%);
+}
+
+.v-scrollbar {
+  width: 4px;
+  flex: 1;
+  background: var(--bg-surface);
+  border-radius: 2px;
+  position: relative;
+}
+
+.v-scrollbar-thumb {
+  position: absolute;
+  left: 0;
+  top: 10%;
+  width: 100%;
+  height: 20%;
+  background: var(--text-primary);
+  border-radius: 2px;
+  opacity: 0.12;
+}
+
+.v-scrollbar-thumb:hover {
+  opacity: 0.5;
+}
+
+/* ========================================
+   Plugin Browser (Right)
+   ======================================== */
+.plugin-browser {
+  width: var(--plugin-browser-w);
+  min-width: 180px;
+  max-width: 500px;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--divider);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.resize-handle {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+  z-index: 5;
+}
+
+.resize-handle:hover {
+  background: var(--accent-muted);
+}
+
+.search-bar {
+  padding: var(--space-2);
+  flex-shrink: 0;
+}
+
+.search-input {
+  width: 100%;
+  height: 32px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  padding: 0 var(--space-3);
+  outline: none;
+}
+
+.search-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.search-input:focus {
+  border-color: var(--border-focus);
+}
+
+.tab-bar {
+  display: flex;
+  padding: 0 var(--space-2);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.tab-btn {
+  flex: 1;
+  height: 28px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: none;
+}
+
+.tab-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.tab-btn.active {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  border-color: var(--accent);
+}
+
+.plugin-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-1) 0;
+}
+
+.plugin-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.plugin-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.plugin-list::-webkit-scrollbar-thumb {
+  background: var(--text-primary);
+  border-radius: var(--radius-sm);
+  opacity: 0.12;
+}
+
+.plugin-list::-webkit-scrollbar-thumb:hover {
+  opacity: 0.5;
+}
+
+.plugin-item {
+  padding: 4px var(--space-3);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plugin-item:hover {
+  background: var(--bg-hover);
+}
+
+.plugin-item.selected {
+  background: var(--accent-muted);
+}
+
+/* ========================================
+   Mixer Panel (Bottom)
+   ======================================== */
+.mixer-panel {
+  height: 360px;
+  min-height: 300px;
+  max-height: 800px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--divider);
+  display: flex;
+  flex-shrink: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.mixer-resize-handle {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+  z-index: 5;
+}
+
+.mixer-resize-handle:hover {
+  background: var(--accent-muted);
+}
+
+.mixer-header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--divider);
+  z-index: 2;
+}
+
+.mixer-header .label {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 1px;
+}
+
+.mixer-strips {
+  display: flex;
+  flex: 1;
+  padding-top: 24px;
+  overflow-x: auto;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+}
+
+/* Track Strip */
+.track-strip {
+  display: flex;
+  flex-direction: column;
+  width: 90px;
+  min-width: 90px;
+  border-right: 1px solid var(--divider);
+  position: relative;
+}
+
+.strip-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--space-1) var(--space-1);
+  border-bottom: 1px solid var(--divider);
+  flex-shrink: 0;
+}
+
+.strip-name {
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--text-primary);
+  text-align: center;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.strip-name:hover {
+  background: var(--bg-hover);
+}
+
+.strip-routing {
+  width: 100%;
+  height: 24px;
+  margin-top: 2px;
+}
+
+.strip-routing select {
+  width: 100%;
+  height: 100%;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  padding: 0 18px 0 6px;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+/* Insert/Send Sections */
+.strip-section {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--divider);
+  flex-shrink: 0;
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px var(--space-1);
+  height: 22px;
+}
+
+.section-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.5px;
+}
+
+.section-add-btn {
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.section-add-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.section-slots {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 var(--space-1);
+}
+
+.slot {
+  height: 26px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  margin-bottom: 2px;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-1);
+  cursor: pointer;
+  position: relative;
+}
+
+.slot:hover {
+  background: var(--bg-hover);
+}
+
+.slot-bypass {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-right: 4px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.slot-bypass.active {
+  background: var(--state-bypass);
+  color: var(--text-on-accent);
+  border-color: var(--state-bypass);
+}
+
+.slot-name {
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+/* Splitter Bar */
+.splitter {
+  height: 4px;
+  background: var(--bg-hover);
+  cursor: ns-resize;
+  flex-shrink: 0;
+  border-radius: 1px;
+}
+
+.splitter:hover {
+  background: var(--accent-muted);
+}
+
+/* M/S Buttons */
+.strip-controls {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  flex-shrink: 0;
+}
+
+.ms-btn {
+  width: 32px;
+  height: 24px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ms-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.ms-btn.mute-active {
+  background: var(--state-error);
+  color: var(--text-on-accent);
+  border-color: var(--state-error);
+}
+
+.ms-btn.solo-active {
+  background: var(--state-solo);
+  color: #1A1A24;
+  border-color: var(--state-solo);
+}
+
+/* Pan Slider */
+.pan-area {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-1);
+  flex-shrink: 0;
+}
+
+.pan-slider {
+  width: 60%;
+  height: 4px;
+  background: var(--bg-surface);
+  border-radius: 2px;
+  position: relative;
+}
+
+.pan-slider-center {
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  width: 1px;
+  height: 8px;
+  background: var(--text-tertiary);
+  transform: translateX(-50%);
+}
+
+.pan-slider-thumb {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  background: var(--text-primary);
+  border-radius: var(--radius-md);
+  transform: translate(-50%, -50%);
+}
+
+/* Volume Fader */
+.fader-area {
+  display: flex;
+  align-items: stretch;
+  padding: var(--space-2) var(--space-1);
+  flex: 1;
+  min-height: 120px;
+}
+
+.fader-track {
+  width: 4px;
+  background: var(--bg-surface);
+  border-radius: 2px;
+  position: relative;
+  margin: 0 auto;
+}
+
+.fader-fill {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  background: var(--accent);
+  border-radius: 2px;
+  opacity: 0.9;
+}
+
+.fader-thumb {
+  position: absolute;
+  left: 50%;
+  width: 12px;
+  height: 12px;
+  background: var(--text-primary);
+  border-radius: var(--radius-md);
+  transform: translateX(-50%);
+}
+
+/* Peak Meter */
+.peak-meter {
+  width: 7px;
+  background: var(--bg-surface);
+  border-radius: 1px;
+  position: relative;
+  margin-left: 4px;
+  flex-shrink: 0;
+}
+
+.meter-fill {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  background: linear-gradient(to top, var(--state-success), var(--state-warning), var(--state-error));
+  border-radius: 1px;
+}
+
+/* Master Strip */
+.master-strip {
+  width: 90px;
+  min-width: 90px;
+  display: flex;
+  flex-direction: column;
+  border-left: 2px solid var(--divider);
+  position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.master-strip .strip-header {
+  background: var(--accent);
+}
+
+.master-strip .strip-name {
+  color: var(--text-on-accent);
+}
+
+/* ========================================
+   Transport Bar
+   ======================================== */
+.transport-bar {
+  height: var(--transport-bar-h);
+  background: var(--bg-panel);
+  border-top: 1px solid var(--divider);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.transport-row {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-3);
+  gap: var(--space-3);
+  height: 28px;
+}
+
+.transport-row + .transport-row {
+  border-top: 1px solid var(--divider);
+}
+
+/* Transport Buttons */
+.transport-btn {
+  height: 24px;
+  padding: 0 var(--space-3);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.transport-btn:hover {
+  background: var(--bg-hover);
+}
+
+.transport-btn.active {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  border-color: var(--accent);
+}
+
+.transport-btn svg {
+  width: 10px;
+  height: 10px;
+  fill: currentColor;
+}
+
+/* BPM Control */
+.bpm-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.bpm-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.bpm-value {
+  font-family: var(--font-mono);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  color: var(--text-primary);
+  min-width: 48px;
+  text-align: center;
+}
+
+.bpm-btn {
+  width: 22px;
+  height: 22px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.bpm-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Position Display */
+.position-group {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+
+.position-value {
+  font-family: var(--font-mono);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: 1px;
+}
+
+/* Time Signature */
+.sig-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sig-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.sig-select {
+  width: 36px;
+  height: 22px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  text-align: center;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+/* Snap Control */
+.snap-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.snap-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.snap-select {
+  width: 56px;
+  height: 22px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  text-align: center;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+/* Follow Button */
+.follow-btn {
+  height: 24px;
+  padding: 0 var(--space-3);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.follow-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.follow-btn.active {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  border-color: var(--accent);
+}
+
+/* ========================================
+   Scrollbar Styling (Global)
+   ======================================== */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--text-primary);
+  border-radius: var(--radius-sm);
+  opacity: 0.12;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  opacity: 0.5;
+}
+
+/* ========================================
+   Utility Classes
+   ======================================== */
+.flex-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.text-mono {
+  font-family: var(--font-mono);
+}
+
+.text-secondary {
+  color: var(--text-secondary);
+}
+
+.text-accent {
+  color: var(--accent);
+}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <!-- ========================================
+       Menu Bar
+       ======================================== -->
+  <div class="menu-bar">
+    <div class="app-title">Mixotype</div>
+    <div class="menu-items">
+      <div class="menu-item">File</div>
+      <div class="menu-item">Edit</div>
+      <div class="menu-item">View</div>
+    </div>
+  </div>
+
+  <!-- ========================================
+       Content Area
+       ======================================== -->
+  <div class="content-area">
+    <!-- Track Panel -->
+    <div class="track-panel">
+      <div class="track-panel-header">
+        <span class="label">TRACKS</span>
+      </div>
+      <div class="track-rows">
+        <!-- Track 1: String -->
+        <div class="track-row selected" style="height: 120px;">
+          <div class="track-row-top">
+            <div class="track-color-bar" style="background: #6C5CE7;"></div>
+            <span class="track-name">String</span>
+            <button class="add-automation-btn">Add Automation</button>
+          </div>
+          <div class="track-row-bottom">
+            <div class="automation-combo-wrapper">
+              <select class="automation-combo">
+                <option>&lt;None&gt;</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <!-- Track 2: Inst Bus -->
+        <div class="track-row" style="height: 120px;">
+          <div class="track-row-top">
+            <div class="track-color-bar" style="background: #FF5252;"></div>
+            <span class="track-name">Inst Bus</span>
+            <button class="add-automation-btn">Add Automation</button>
+          </div>
+          <div class="track-row-bottom">
+            <div class="automation-combo-wrapper">
+              <select class="automation-combo">
+                <option>Volume</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Arrangement View -->
+    <div class="arrangement-view">
+      <!-- Ruler -->
+      <div class="ruler">
+        <div class="ruler-marks">
+          <div class="ruler-mark bar" style="left: 0;"><span class="number">1</span><div class="line"></div></div>
+          <div class="ruler-mark beat" style="left: 60px;"><div class="line"></div></div>
+          <div class="ruler-mark beat" style="left: 120px;"><div class="line"></div></div>
+          <div class="ruler-mark beat" style="left: 180px;"><div class="line"></div></div>
+          <div class="ruler-mark bar" style="left: 240px;"><span class="number">2</span><div class="line"></div></div>
+          <div class="ruler-mark beat" style="left: 300px;"><div class="line"></div></div>
+          <div class="ruler-mark beat" style="left: 360px;"><div class="line"></div></div>
+          <div class="ruler-mark beat" style="left: 420px;"><div class="line"></div></div>
+          <div class="ruler-mark bar" style="left: 480px;"><span class="number">3</span><div class="line"></div></div>
+          <div class="ruler-mark beat" style="left: 540px;"><div class="line"></div></div>
+          <div class="ruler-mark beat" style="left: 600px;"><div class="line"></div></div>
+          <div class="ruler-mark beat" style="left: 660px;"><div class="line"></div></div>
+          <div class="ruler-mark bar" style="left: 720px;"><span class="number">4</span><div class="line"></div></div>
+          <div class="ruler-mark beat" style="left: 780px;"><div class="line"></div></div>
+          <div class="ruler-mark beat" style="left: 840px;"><div class="line"></div></div>
+          <div class="ruler-mark beat" style="left: 900px;"><div class="line"></div></div>
+          <div class="ruler-mark bar" style="left: 960px;"><span class="number">5</span><div class="line"></div></div>
+        </div>
+        <div class="loop-region" style="left: 300px; width: 400px;"></div>
+      </div>
+
+      <!-- Lane Area -->
+      <div class="lane-area">
+        <!-- Lane 1: String (with waveform clip) -->
+        <div class="lane" style="height: 120px;">
+          <div class="clip" style="left: 40px; width: 800px; background: #3A5A6E; color: #8EC8E8;">
+            <div class="clip-body">
+              <div class="clip-waveform">
+                <!-- Simulated waveform -->
+                <div class="waveform-bar" style="left: 10px; height: 30px;"></div>
+                <div class="waveform-bar" style="left: 14px; height: 45px;"></div>
+                <div class="waveform-bar" style="left: 18px; height: 25px;"></div>
+                <div class="waveform-bar" style="left: 22px; height: 55px;"></div>
+                <div class="waveform-bar" style="left: 26px; height: 40px;"></div>
+                <div class="waveform-bar" style="left: 30px; height: 60px;"></div>
+                <div class="waveform-bar" style="left: 34px; height: 35px;"></div>
+                <div class="waveform-bar" style="left: 38px; height: 50px;"></div>
+                <div class="waveform-bar" style="left: 42px; height: 70px;"></div>
+                <div class="waveform-bar" style="left: 46px; height: 45px;"></div>
+                <div class="waveform-bar" style="left: 50px; height: 55px;"></div>
+                <div class="waveform-bar" style="left: 54px; height: 40px;"></div>
+                <div class="waveform-bar" style="left: 58px; height: 65px;"></div>
+                <div class="waveform-bar" style="left: 62px; height: 50px;"></div>
+                <div class="waveform-bar" style="left: 66px; height: 75px;"></div>
+                <div class="waveform-bar" style="left: 70px; height: 55px;"></div>
+                <div class="waveform-bar" style="left: 74px; height: 40px;"></div>
+                <div class="waveform-bar" style="left: 78px; height: 60px;"></div>
+                <div class="waveform-bar" style="left: 82px; height: 45px;"></div>
+                <div class="waveform-bar" style="left: 86px; height: 70px;"></div>
+                <div class="waveform-bar" style="left: 90px; height: 50px;"></div>
+                <div class="waveform-bar" style="left: 94px; height: 35px;"></div>
+                <div class="waveform-bar" style="left: 98px; height: 55px;"></div>
+                <div class="waveform-bar" style="left: 102px; height: 40px;"></div>
+                <div class="waveform-bar" style="left: 106px; height: 65px;"></div>
+                <div class="waveform-bar" style="left: 110px; height: 50px;"></div>
+                <div class="waveform-bar" style="left: 114px; height: 75px;"></div>
+                <div class="waveform-bar" style="left: 118px; height: 55px;"></div>
+                <div class="waveform-bar" style="left: 122px; height: 40px;"></div>
+                <div class="waveform-bar" style="left: 126px; height: 60px;"></div>
+                <div class="waveform-bar" style="left: 130px; height: 45px;"></div>
+                <div class="waveform-bar" style="left: 134px; height: 70px;"></div>
+                <div class="waveform-bar" style="left: 138px; height: 50px;"></div>
+                <div class="waveform-bar" style="left: 142px; height: 35px;"></div>
+                <div class="waveform-bar" style="left: 146px; height: 55px;"></div>
+                <div class="waveform-bar" style="left: 150px; height: 40px;"></div>
+                <div class="waveform-bar" style="left: 154px; height: 65px;"></div>
+                <div class="waveform-bar" style="left: 158px; height: 50px;"></div>
+                <div class="waveform-bar" style="left: 162px; height: 75px;"></div>
+                <div class="waveform-bar" style="left: 166px; height: 55px;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Lane 2: Inst Bus (with automation envelope) -->
+        <div class="lane lane-alternate" style="height: 120px;">
+          <div class="automation-envelope">
+            <svg width="100%" height="100%" style="position: absolute; top: 0; left: 0;">
+              <polyline points="40,70 200,50 350,60 500,30 650,45 800,25 950,40"
+                        fill="none" stroke="#6C5CE7" stroke-width="1.5" opacity="0.8"/>
+            </svg>
+            <div class="automation-point" style="left: 40px; top: 70px;"></div>
+            <div class="automation-point" style="left: 200px; top: 50px;"></div>
+            <div class="automation-point" style="left: 350px; top: 60px;"></div>
+            <div class="automation-point" style="left: 500px; top: 30px;"></div>
+            <div class="automation-point" style="left: 650px; top: 45px;"></div>
+            <div class="automation-point" style="left: 800px; top: 25px;"></div>
+            <div class="automation-point" style="left: 950px; top: 40px;"></div>
+          </div>
+        </div>
+
+        <!-- Playhead -->
+        <div class="playhead" style="left: 320px;"></div>
+      </div>
+
+      <!-- Right Strip -->
+      <div class="right-strip">
+        <div class="height-label">Height</div>
+        <div class="height-slider">
+          <div class="height-slider-fill"></div>
+          <div class="height-slider-thumb"></div>
+        </div>
+        <div class="v-scrollbar">
+          <div class="v-scrollbar-thumb"></div>
+        </div>
+      </div>
+
+      <!-- Bottom Strip -->
+      <div class="bottom-strip">
+        <span class="zoom-label">Zoom</span>
+        <div class="zoom-slider">
+          <div class="zoom-slider-fill"></div>
+          <div class="zoom-slider-thumb"></div>
+        </div>
+        <div class="h-scrollbar">
+          <div class="h-scrollbar-thumb"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Plugin Browser -->
+    <div class="plugin-browser">
+      <div class="resize-handle"></div>
+      <div class="search-bar">
+        <input type="text" class="search-input" placeholder="Search...">
+      </div>
+      <div class="tab-bar">
+        <button class="tab-btn active">All</button>
+        <button class="tab-btn">Vendor</button>
+        <button class="tab-btn">Type</button>
+      </div>
+      <div class="plugin-list">
+        <div class="plugin-item">Abbey Road Chambers Mono</div>
+        <div class="plugin-item">Abbey Road Chambers Mono/Stereo</div>
+        <div class="plugin-item">Abbey Road Chambers Stereo</div>
+        <div class="plugin-item">Abbey Road Plates Mono</div>
+        <div class="plugin-item">Abbey Road Plates Mono/Stereo</div>
+        <div class="plugin-item">Abbey Road Plates Stereo</div>
+        <div class="plugin-item">Abbey Road RS124 Mono</div>
+        <div class="plugin-item">Abbey Road RS124 Stereo</div>
+        <div class="plugin-item">Abbey Road Saturator Mono</div>
+        <div class="plugin-item">Abbey Road Saturator Stereo</div>
+        <div class="plugin-item">Abbey Road Studio 3 5.1/Stereo</div>
+        <div class="plugin-item">Abbey Road Studio 3 7.1/Stereo</div>
+        <div class="plugin-item">Abbey Road Studio 3 Stereo</div>
+        <div class="plugin-item">Abbey Road Vinyl Light Mono</div>
+        <div class="plugin-item">Abbey Road Vinyl Light Stereo</div>
+        <div class="plugin-item">Abbey Road Vinyl Mono</div>
+        <div class="plugin-item">Abbey Road Vinyl Stereo</div>
+        <div class="plugin-item">AmpliTube 5</div>
+        <div class="plugin-item">Auto-Tune Pro</div>
+        <div class="plugin-item">bx_console SSL 4000 E</div>
+        <div class="plugin-item">bx_masterdesk TRUE VIRTUAL</div>
+        <div class="plugin-item">Clarity Vx</div>
+        <div class="plugin-item">Clarity Vx Pro</div>
+        <div class="plugin-item">COSM</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================
+       Mixer Panel
+       ======================================== -->
+  <div class="mixer-panel">
+    <div class="mixer-resize-handle"></div>
+    <div class="mixer-header">
+      <span class="label">MIXER</span>
+    </div>
+    <div class="mixer-strips">
+      <!-- Track Strip: String -->
+      <div class="track-strip">
+        <div class="strip-header">
+          <div class="strip-name" style="background: #6C5CE7; color: white;">String</div>
+          <div class="strip-routing">
+            <select>
+              <option>Master</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Insert Section -->
+        <div class="strip-section" style="height: 80px;">
+          <div class="section-header">
+            <span class="section-label">INSERT</span>
+            <span class="section-add-btn">+</span>
+          </div>
+          <div class="section-slots">
+            <div class="slot">
+              <div class="slot-bypass">B</div>
+              <span class="slot-name">Abbey Road C...</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="splitter"></div>
+
+        <!-- Send Section -->
+        <div class="strip-section" style="height: 60px;">
+          <div class="section-header">
+            <span class="section-label">SENDS</span>
+            <span class="section-add-btn">+</span>
+          </div>
+          <div class="section-slots">
+            <div class="slot">
+              <span class="slot-name">Inst Bus</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="splitter"></div>
+
+        <!-- M/S Controls -->
+        <div class="strip-controls">
+          <div class="ms-btn">M</div>
+          <div class="ms-btn">S</div>
+        </div>
+
+        <!-- Pan -->
+        <div class="pan-area">
+          <div class="pan-slider">
+            <div class="pan-slider-center"></div>
+            <div class="pan-slider-thumb"></div>
+          </div>
+        </div>
+
+        <!-- Fader + Meter -->
+        <div class="fader-area">
+          <div class="fader-track">
+            <div class="fader-fill" style="height: 65%;"></div>
+            <div class="fader-thumb" style="bottom: 65%;"></div>
+          </div>
+          <div class="peak-meter">
+            <div class="meter-fill" style="height: 45%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Track Strip: Inst Bus -->
+      <div class="track-strip">
+        <div class="strip-header">
+          <div class="strip-name" style="background: #FF5252; color: white;">Inst Bus</div>
+          <div class="strip-routing">
+            <select>
+              <option>Master</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Insert Section -->
+        <div class="strip-section" style="height: 80px;">
+          <div class="section-header">
+            <span class="section-label">INSERT</span>
+            <span class="section-add-btn">+</span>
+          </div>
+          <div class="section-slots"></div>
+        </div>
+
+        <div class="splitter"></div>
+
+        <!-- Send Section -->
+        <div class="strip-section" style="height: 60px;">
+          <div class="section-header">
+            <span class="section-label">SENDS</span>
+            <span class="section-add-btn">+</span>
+          </div>
+          <div class="section-slots"></div>
+        </div>
+
+        <div class="splitter"></div>
+
+        <!-- M/S Controls -->
+        <div class="strip-controls">
+          <div class="ms-btn">M</div>
+          <div class="ms-btn">S</div>
+        </div>
+
+        <!-- Pan -->
+        <div class="pan-area">
+          <div class="pan-slider">
+            <div class="pan-slider-center"></div>
+            <div class="pan-slider-thumb"></div>
+          </div>
+        </div>
+
+        <!-- Fader + Meter -->
+        <div class="fader-area">
+          <div class="fader-track">
+            <div class="fader-fill" style="height: 70%;"></div>
+            <div class="fader-thumb" style="bottom: 70%;"></div>
+          </div>
+          <div class="peak-meter">
+            <div class="meter-fill" style="height: 35%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Master Strip -->
+      <div class="master-strip">
+        <div class="strip-header">
+          <div class="strip-name">Master</div>
+        </div>
+        <div class="fader-area" style="flex: 1;">
+          <div class="fader-track">
+            <div class="fader-fill" style="height: 80%;"></div>
+            <div class="fader-thumb" style="bottom: 80%;"></div>
+          </div>
+          <div class="peak-meter">
+            <div class="meter-fill" style="height: 55%;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================
+       Transport Bar
+       ======================================== -->
+  <div class="transport-bar">
+    <!-- Row 1: Play Controls | BPM | Position -->
+    <div class="transport-row">
+      <button class="transport-btn">
+        <svg viewBox="0 0 10 12"><polygon points="0,0 10,6 0,12"/></svg>
+        Play
+      </button>
+      <button class="transport-btn">
+        <svg viewBox="0 0 10 12"><rect x="0" y="0" width="3" height="12"/><rect x="7" y="0" width="3" height="12"/></svg>
+        Pause
+      </button>
+      <button class="transport-btn">
+        <svg viewBox="0 0 10 10"><rect x="0" y="0" width="10" height="10"/></svg>
+        Stop
+      </button>
+      <button class="transport-btn active">
+        <svg viewBox="0 0 12 12"><path d="M6,1 A5,5 0 1,1 1,6" fill="none" stroke="currentColor" stroke-width="1.5"/><polygon points="1,4 1,8 4,6"/></svg>
+        Loop
+      </button>
+
+      <div class="bpm-group">
+        <span class="bpm-label">BPM</span>
+        <span class="bpm-value">120</span>
+        <button class="bpm-btn">-</button>
+        <button class="bpm-btn">+</button>
+      </div>
+
+      <div class="position-group">
+        <span class="position-value">00:00.000</span>
+      </div>
+    </div>
+
+    <!-- Row 2: Time Sig | Snap | Follow -->
+    <div class="transport-row">
+      <div class="sig-group">
+        <span class="sig-label">Time Sig</span>
+        <select class="sig-select">
+          <option>4</option>
+          <option>3</option>
+          <option>6</option>
+        </select>
+        <select class="sig-select">
+          <option>4</option>
+          <option>8</option>
+          <option>2</option>
+        </select>
+      </div>
+
+      <div class="snap-group">
+        <span class="snap-label">Snap</span>
+        <select class="snap-select">
+          <option>1/4</option>
+          <option>1/8</option>
+          <option>1/16</option>
+          <option>1/2</option>
+          <option>1 Bar</option>
+          <option>Off</option>
+        </select>
+      </div>
+
+      <button class="follow-btn active">Follow</button>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

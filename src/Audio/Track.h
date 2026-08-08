@@ -1,0 +1,320 @@
+#pragma once
+#include <JuceHeader.h>
+#include "../Utils/TrackColor.h"
+#include <functional>
+#include <memory>
+#include <vector>
+
+// An audio clip placed on a track. Samples are loaded on the control thread
+// and then only read (immutably) by the audio thread.
+struct Clip
+{
+    juce::String filePath;
+    juce::int64 startTime = 0;      // position on the timeline, in samples
+    juce::int64 length = 0;         // in samples
+    float level = 1.0f;
+    int fadeInSamples = 0;          // linear fade-in at the clip head
+    int fadeOutSamples = 0;         // linear fade-out at the clip tail
+    std::shared_ptr<juce::AudioBuffer<float>> samples; // channel-major PCM
+};
+
+// An immutable snapshot of a track's clip list. Instances are built on the
+// control thread, published via an atomic pointer swap, and destroyed on the
+// control thread after the audio thread has moved on (deferred retirement).
+class ClipList
+{
+public:
+    std::vector<Clip> clips;
+};
+
+// A single mixing track: audio parameters, colour, clips and a plugin chain.
+//
+// Thread model:
+//   - Audio parameters are atomics (any thread).
+//   - Clips are published via atomic pointer swap (see ClipList). The control
+//     side (UI + RPC threads) accesses them under controlLock.
+//   - The plugin chain is owned by the CONTROL threads, guarded by
+//     controlLock (and the engine lock for structural changes). The audio
+//     thread never touches the vector: plugin instances are wrapped into
+//     graph nodes by the Engine. Removed instances and their bypass flags are
+//     destroyed lazily (graveyard) after the audio thread has switched to the
+//     rebuilt graph.
+class Track
+{
+public:
+    enum class Type { Audio, MIDI, Group };
+
+    // Project-file / RPC wire names ("audio" / "midi" / "group"); the single
+    // source of truth for the type <-> string mapping used by the RPC layer
+    // and the project serialiser. Unknown strings map to Audio.
+    static juce::String typeToString(Type type);
+    static Type typeFromString(const juce::String& name);
+
+    explicit Track(int trackId, Type type = Type::Audio);
+    ~Track();
+
+    int getId() const { return id; }
+    Type getType() const { return type; }
+
+    // Audio parameters (safe to call from any thread)
+    void setVolume(float newVolume);
+    float getVolume() const { return volume.load(); }
+
+    void setPan(float newPan);
+    float getPan() const { return pan.load(); }
+
+    void setMute(bool shouldMute);
+    bool isMuted() const { return muted.load(); }
+
+    void setSolo(bool shouldSolo);
+    bool isSoloed() const { return soloed.load(); }
+
+    // Output routing: where this track's audio goes after its plugin chain
+    // and fader. -2 = no destination (<None>), -1 = master bus, any other
+    // value must be a group track's id (validated by the engine). Read by the
+    // engine when rebuilding the graph.
+    void setOutputTarget(int trackId);
+    int getOutputTarget() const { return outputTargetId.load(); }
+
+    // ---- Sends (control threads) ----
+    // A send copies the track's signal (post plugin chain, pre fader) into
+    // another destination: -1 = master, or a group track's id. The engine
+    // validates destinations and rejects cycles. Each send carries its own
+    // volume and mute, both as heap-allocated atomics so the graph's
+    // SendLevelNode can reference them (graveyard pattern, like PluginEntry).
+    struct SendEntry
+    {
+        SendEntry() = default;
+        SendEntry(const SendEntry&) = delete;
+        SendEntry& operator= (const SendEntry&) = delete;
+        SendEntry(SendEntry&& other) noexcept
+            : targetId(other.targetId),
+              volume(std::move(other.volume)),
+              muted(std::move(other.muted))
+        {}
+        SendEntry& operator= (SendEntry&& other) noexcept
+        {
+            targetId = other.targetId;
+            volume = std::move(other.volume);
+            muted = std::move(other.muted);
+            return *this;
+        }
+
+        int targetId = -1;
+        std::unique_ptr<std::atomic<float>> volume;  // 0..2, heap so nodes can hold it
+        std::unique_ptr<std::atomic<bool>> muted;
+    };
+
+    int addSend(int targetId);
+    bool removeSend(int index, juce::int64 currentBlockCount);
+    bool removeSendsTo(int targetId, juce::int64 currentBlockCount);
+    bool setSendTarget(int index, int targetId);
+    // Per-send level / mute (control threads; the graph's SendLevelNode and the
+    // automation snapshot read the same heap atomics). Returns false when the
+    // index is out of range.
+    bool setSendVolume(int index, float volume);
+    bool setSendMute(int index, bool muted);
+    std::vector<int> getSendTargets() const;
+    // Read-only view of the send entries (control threads, controlLock held).
+    // The pointers reference the owning entries' heap atomics; they stay valid
+    // until the entry is removed (then the atomics are retired via the send
+    // graveyard). Used by the engine's graph and automation-snapshot paths.
+    struct SendEntryView
+    {
+        int targetId = -1;
+        const std::atomic<float>* volume = nullptr;
+        const std::atomic<bool>* muted = nullptr;
+    };
+    std::vector<SendEntryView> getSendEntryViews() const;
+    int getNumSends() const;
+
+    // The engine computes "any track soloed" once per block and publishes it
+    // here; the audio path uses it to silence non-soloed tracks. Set once at
+    // construction (before the graph starts). nullptr disables solo logic.
+    void setSoloReference(const std::atomic<bool>* engineAnySolo) { soloFlagRef = engineAnySolo; }
+
+    // Per-block output peak (abs maximum), written by the audio thread (the
+    // track's fader node, see TrackGainNode), read by the UI meter.
+    float getOutputPeak() const { return outputPeak.load(std::memory_order_relaxed); }
+    void reportOutputPeak(float peak) { outputPeak.store(peak, std::memory_order_relaxed); }
+
+    // Name and colour (control threads, guarded by controlLock)
+    void setName(const juce::String& newName);
+    juce::String getName() const;
+    void setColor(juce::Colour baseColor);
+    TrackColorSet getColors() const;
+
+    // ---- Automation UI state (control threads, guarded by controlLock) ----
+    // The list of automation parameters the user has enabled for this track
+    // (see Engine::updateAutomation for the paramId scheme) and the one
+    // currently displayed in the arrangement view (empty = <None>).
+    void addEnabledAutomationParam(const juce::String& paramId);
+    void removeEnabledAutomationParam(const juce::String& paramId);
+    std::vector<juce::String> getEnabledAutomationParams() const;
+    void setSelectedAutomationParam(const juce::String& paramId);
+    juce::String getSelectedAutomationParam() const;
+
+    // Chain-cleanup bookkeeping: keeps the enabled/selected param lists in
+    // step with the plugin chain / send list after structural edits (the
+    // curve data itself is cleaned on the audio thread via the command
+    // queue). `prefix` is "plugin" or "send"; `removedIndex` drops every
+    // "prefix:<removedIndex>:" id and renumbers higher ones down by one.
+    void pruneAutomationParams(const juce::String& prefix, int removedIndex);
+    // Swaps the "prefix:<a>:" / "prefix:<b>:" segments (plugin move).
+    void swapAutomationParamIndexes(const juce::String& prefix, int a, int b);
+
+    // ---- Clips (control threads) ----
+    bool addClip(const Clip& clip, juce::int64 currentBlockCount);
+    bool removeClip(int index, juce::int64 currentBlockCount);
+    // Move/trim: replaces the clip's start and length atomically.
+    bool updateClip(int index, juce::int64 newStart, juce::int64 newLength,
+                    juce::int64 currentBlockCount);
+    bool setClipLevel(int index, float level, juce::int64 currentBlockCount);
+    bool setClipFades(int index, int fadeInSamples, int fadeOutSamples,
+                      juce::int64 currentBlockCount);
+    std::vector<Clip> getClips() const;
+    // Read-only iteration over the current clip list without copying it.
+    // The callback runs with the control lock held: it must not call engine
+    // or track mutators. Use for hot UI paths (paint, hit-testing, drags).
+    void forEachClip(const std::function<void(int index, const Clip& clip)>& fn) const;
+    int getClipCount() const;
+
+    // ---- Plugin chain (control threads) ----
+    struct PluginEntry
+    {
+        PluginEntry() = default;
+        PluginEntry(const PluginEntry&) = delete;
+        PluginEntry& operator= (const PluginEntry&) = delete;
+        PluginEntry(PluginEntry&& other) noexcept
+            : pluginId(std::move(other.pluginId)),
+              instance(std::move(other.instance)),
+              bypassed(std::move(other.bypassed))
+        {}
+        PluginEntry& operator= (PluginEntry&& other) noexcept
+        {
+            pluginId = std::move(other.pluginId);
+            instance = std::move(other.instance);
+            bypassed = std::move(other.bypassed);
+            return *this;
+        }
+
+        juce::String pluginId;      // scanner identifier, used to re-create / serialise
+        std::unique_ptr<juce::AudioProcessor> instance;
+        // Heap-allocated so it outlives the entry: graph nodes reference it
+        // until the old render sequence is retired.
+        std::unique_ptr<std::atomic<bool>> bypassed;
+    };
+
+    int addPlugin(std::unique_ptr<juce::AudioProcessor> plugin, const juce::String& pluginId);
+    void removePlugin(int index, juce::int64 currentBlockCount);
+    // Move a plugin up (-1) or down (+1) in the chain.
+    bool movePlugin(int index, int delta);
+    void setPluginBypassFlag(int index, bool bypass);
+    bool isPluginBypassed(int index) const;
+    int getNumPlugins() const;
+    juce::AudioProcessor* getPlugin(int index);
+    juce::String getPluginId(int index) const;
+
+    // Must be called while holding the engine lock (the Engine's rebuildGraph
+    // path) - the vector is not locked here.
+    const std::vector<PluginEntry>& getPluginEntries() const { return plugins; }
+
+    // ---- Post-fader plugin chain (control threads) ----
+    // A second chain processed AFTER the fader (TrackGainNode) in the graph
+    // topology: TrackProcessor -> pre-fader plugins -> sends tap ->
+    // TrackGainNode -> post-fader plugins -> output target. Same lifecycle
+    // rules as the pre-fader chain (instances owned here, destroyed lazily
+    // via the graveyard after the audio thread switches graphs).
+    int addPostFaderPlugin(std::unique_ptr<juce::AudioProcessor> plugin, const juce::String& pluginId);
+    void removePostFaderPlugin(int index, juce::int64 currentBlockCount);
+    // Move a post-fader plugin up (-1) or down (+1) in the chain.
+    bool movePostFaderPlugin(int index, int delta);
+    void setPostFaderPluginBypassFlag(int index, bool bypass);
+    bool isPostFaderPluginBypassed(int index) const;
+    int getNumPostFaderPlugins() const;
+    juce::AudioProcessor* getPostFaderPlugin(int index);
+    juce::String getPostFaderPluginId(int index) const;
+    const std::vector<PluginEntry>& getPostFaderPluginEntries() const { return postFaderPlugins; }
+
+    // ---- Audio processing ----
+    void prepareToPlay(double sampleRate, int samplesPerBlock);
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages);
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages,
+                      juce::int64 transportPosition);
+
+    // Control thread: destroy retired clip lists / plugin instances once the
+    // audio thread has rendered enough blocks since their removal.
+    void flushRetired(juce::int64 currentBlockCount);
+
+private:
+    // Shared skeleton of the clip-mutation ops: lock, bounds check, copy the
+    // control list, mutate one clip via `mutate` (false aborts the change),
+    // publish the new snapshot. Returns false when the index is out of range
+    // or the mutation was rejected.
+    bool applyToClip(int index, const std::function<bool(Clip&)>& mutate,
+                     juce::int64 currentBlockCount);
+    void swapClipList(ClipList* newList, juce::int64 currentBlockCount);
+    // Bounds check shared by the clip / plugin index accessors.
+    static bool isValidIndex(int index, size_t size)
+    {
+        return index >= 0 && static_cast<size_t>(index) < size;
+    }
+    void renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportPosition);
+
+    int id;
+    Type type;
+    juce::String name;
+    TrackColorSet colors;
+
+    // Guards the control-side mutable state (name, colours, clips, plugins).
+    // Never taken by the audio thread.
+    mutable juce::CriticalSection controlLock;
+
+    std::atomic<float> volume{1.0f};
+    std::atomic<float> pan{0.0f};
+    std::atomic<bool> muted{false};
+    std::atomic<bool> soloed{false};
+    std::atomic<float> outputPeak{0.0f};
+    std::atomic<int> outputTargetId{-1}; // -2 = none, -1 = master bus, else a group track id
+    const std::atomic<bool>* soloFlagRef = nullptr;
+
+    // Clips
+    ClipList* controlClips = new ClipList();          // control-thread authoritative copy
+    std::atomic<ClipList*> audioClips{nullptr};       // immutable snapshot for the audio thread
+    std::vector<ClipList*> retiredClipLists;
+    juce::int64 clipRetireAfterBlock = 0;
+
+    // Plugin chains (control threads only). Two chains: pre-fader (`plugins`)
+    // processed before TrackGainNode, post-fader (`postFaderPlugins`) after
+    // it. Removed instances / bypass flags are destroyed lazily (graveyard)
+    // - the graph's PluginProcessorNodes in the old render sequence still
+    // reference them until the audio thread has switched to the rebuilt graph.
+    std::vector<PluginEntry> plugins;
+    std::vector<std::unique_ptr<juce::AudioProcessor>> pluginGraveyard;
+    std::vector<std::unique_ptr<std::atomic<bool>>> bypassGraveyard;
+    juce::int64 pluginGraveyardClearAfterBlock = 0;
+
+    std::vector<PluginEntry> postFaderPlugins;
+    std::vector<std::unique_ptr<juce::AudioProcessor>> postFaderPluginGraveyard;
+    std::vector<std::unique_ptr<std::atomic<bool>>> postFaderBypassGraveyard;
+    juce::int64 postFaderPluginGraveyardClearAfterBlock = 0;
+
+    // Sends (control threads only; -1 = master, else group id). The fader
+    // (volume/pan) lives in TrackGainNode, not here, so sends can tap the
+    // signal post-plugins/pre-fader in the graph topology. Removed entries'
+    // atomics are destroyed lazily (graveyard) - the graph's SendLevelNode
+    // still references them until the old render sequence is retired.
+    std::vector<SendEntry> sends;
+
+    // Automation UI state (control threads, controlLock held)
+    std::vector<juce::String> enabledAutomationParams;
+    juce::String selectedAutomationParam; // empty = <None>
+    std::vector<std::unique_ptr<std::atomic<float>>> sendVolumeGraveyard;
+    std::vector<std::unique_ptr<std::atomic<bool>>> sendMuteGraveyard;
+    juce::int64 sendGraveyardClearAfterBlock = 0;
+
+    double sampleRate = 44100.0;
+    int blockSize = 512;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Track)
+};

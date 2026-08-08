@@ -1,0 +1,633 @@
+#include "MainContent.h"
+#include "Windows/AudioSettingsPanel.h"
+#include "Windows/ChromeWindow.h"
+#include "../Utils/NativeDialogs.h"
+#include "MixotypeLookAndFeel.h"
+#include "../Utils/AppLogger.h"
+
+MainContent::MainContent(juce::AudioDeviceManager& dm,
+                         Engine& e,
+                         PluginFactory& pf,
+                         ProjectManager& pm)
+    : deviceManager(dm), engine(e), pluginFactory(pf), projectManager(pm),
+      menuBar(this),
+      toolBarFactory(e, pm),
+      trackPanel(e, pm),
+      arrangementView(e, pm),
+      mixerPanel(e, pf, pm),
+      pluginBrowser(pf),
+      transportBar(e, pm),
+      panelResizeBar(*this),
+      trackPanelResizeBar(*this)
+{
+    addAndMakeVisible(menuBar);
+    addAndMakeVisible(toolbar);
+    addAndMakeVisible(trackPanel);
+    addAndMakeVisible(arrangementView);
+    addAndMakeVisible(mixerPanel);
+    addAndMakeVisible(pluginBrowser);
+    addAndMakeVisible(panelResizeBar);
+    addAndMakeVisible(trackPanelResizeBar);
+    addAndMakeVisible(transportBar);
+    addAndMakeVisible(welcomePage);
+
+    // Side-panel resize bars. The browser bar sits to the LEFT of the browser
+    // (drag right = squeeze the browser = narrower), so it shrinks on a right
+    // drag; the track-panel bar sits to the RIGHT of the track panel (drag
+    // right = widen the panel), so it grows on a right drag.
+    panelResizeBar.setTarget([this] { return pluginBrowser.getPanelWidth(); },
+                             [this](int w) { pluginBrowser.setPanelWidth(w); },
+                             false);
+    trackPanelResizeBar.setTarget([this] { return trackPanelWidth; },
+                                  [this](int w)
+                                  {
+                                      trackPanelWidth = juce::jlimit(
+                                          minTrackPanelWidth, maxTrackPanelWidth, w);
+                                  },
+                                  true);
+
+    // Side panel: double-clicking a plugin adds it to the selected track
+    // (falling back to the first track); dragging it onto a mixer strip adds
+    // it there instead.
+    pluginBrowser.onPluginSelected = [this](const juce::PluginDescription& desc)
+    {
+        int trackId = arrangementView.getSelectedTrackId();
+        if (engine.getTrack(trackId) == nullptr)
+        {
+            const auto tracks = engine.getAllTracks();
+            if (tracks.empty())
+                return;
+            trackId = tracks[0]->getId();
+        }
+
+        ProjectManager::UndoScope scope(projectManager);
+        const auto id = desc.createIdentifierString();
+        auto plugin = pluginFactory.createPlugin(id);
+        if (plugin == nullptr)
+            return;
+        engine.addPluginInstanceToTrack(trackId, std::move(plugin), id);
+    };
+
+    // Wire cross-panel state: selection sync, the snap grid and the
+    // arrangement-view auto-follow toggle. The track panel also reads the
+    // arrangement view's lane height / scroll so its rows stay glued to the
+    // lanes (frozen-column look).
+    trackPanel.setArrangementView(&arrangementView);
+    trackPanel.onTrackSelected = [this](int trackId)
+    {
+        arrangementView.selectTrack(trackId);
+    };
+    toolBarFactory.onSnapChanged = [this](int snap)
+    {
+        arrangementView.setSnap(snap);
+    };
+    toolBarFactory.onFollowChanged = [this](bool follow)
+    {
+        arrangementView.setFollowPlayhead(follow);
+    };
+    toolBarFactory.queryFollowPlayhead = [this] { return arrangementView.isFollowingPlayhead(); };
+
+    // Toolbar: modules registered via the factory (layout persistence can later be saved
+    // through toolbar.toString()).
+    // Right-click the toolbar → JUCE customisation dialog (module drag-reorder /
+    // show-hide individually / reset to default).
+    toolbar.setFactory(toolBarFactory);
+    toolbar.addDefaultItems(toolBarFactory);
+
+    // Welcome page: the New/Open buttons run the same file actions as the menu.
+    welcomePage.onNewProject = [this] { newProjectAction(); };
+    welcomePage.onOpenProject = [this] { openProjectAction(); };
+
+    // Global keyboard shortcuts arrive via the parent-chain key dispatch:
+    // keys not consumed by a focused child bubble up to this component.
+    addKeyListener(this);
+
+    startTimerHz(4); // title / selection sync
+
+    // Initial state: without a project the app shows the welcome page (the
+    // DAW panels stay hidden until one is created or loaded).
+    updateLayoutForProjectState();
+}
+
+MainContent::~MainContent()
+{
+    removeKeyListener(this);
+    stopTimer();
+}
+
+juce::StringArray MainContent::getMenuBarNames()
+{
+    return { "File", "Edit", "View" };
+}
+
+juce::PopupMenu MainContent::getMenuForIndex(int topLevelMenuIndex, const juce::String&)
+{
+    juce::PopupMenu menu;
+    const bool hasProject = projectManager.isProjectOpen();
+
+    if (topLevelMenuIndex == 0) // File
+    {
+        menu.addItem(juce::PopupMenu::Item("New Project").setID(newProject));
+        menu.addItem(juce::PopupMenu::Item("Open Project...").setID(openProject));
+        menu.addItem(juce::PopupMenu::Item("Close Project").setID(closeProject)
+                         .setEnabled(hasProject));
+        menu.addSeparator();
+        menu.addItem(juce::PopupMenu::Item("Save Project").setID(saveProject)
+                         .setEnabled(hasProject));
+        menu.addItem(juce::PopupMenu::Item("Save Project As...").setID(saveProjectAs)
+                         .setEnabled(hasProject));
+        menu.addSeparator();
+        menu.addItem(juce::PopupMenu::Item("Import Audio...").setID(importAudio)
+                         .setEnabled(hasProject));
+        menu.addItem(juce::PopupMenu::Item("Export / Bounce...").setID(exportAudio)
+                         .setEnabled(hasProject));
+        menu.addSeparator();
+        menu.addItem(juce::PopupMenu::Item("Audio Settings...").setID(audioSettings));
+        menu.addSeparator();
+        menu.addItem(juce::PopupMenu::Item("Quit").setID(quitApp));
+    }
+    else if (topLevelMenuIndex == 1) // Edit
+    {
+        menu.addItem(juce::PopupMenu::Item("Undo").setID(undoAction)
+                         .setEnabled(hasProject && projectManager.canUndo()));
+        menu.addItem(juce::PopupMenu::Item("Redo").setID(redoAction)
+                         .setEnabled(hasProject && projectManager.canRedo()));
+    }
+    else if (topLevelMenuIndex == 2) // View
+    {
+        menu.addItem(juce::PopupMenu::Item("Zoom In").setID(zoomIn)
+                         .setEnabled(hasProject));
+        menu.addItem(juce::PopupMenu::Item("Zoom Out").setID(zoomOut)
+                         .setEnabled(hasProject));
+        menu.addItem(juce::PopupMenu::Item("Zoom to Fit").setID(zoomToFit)
+                         .setEnabled(hasProject));
+    }
+
+    return menu;
+}
+
+void MainContent::menuItemSelected(int menuItemID, int)
+{
+    switch (menuItemID)
+    {
+        case newProject:    newProjectAction(); break;
+        case openProject:   openProjectAction(); break;
+        case closeProject:  closeProjectAction(); break;
+        case saveProject:   saveProjectAction(false); break;
+        case saveProjectAs: saveProjectAction(true); break;
+        case importAudio:   importAudioAction(); break;
+        case exportAudio:   exportAudioAction(); break;
+        case audioSettings: openAudioSettings(); break;
+        case zoomIn:        arrangementView.zoomHorizontal(1.0 / 1.25); break;
+        case zoomOut:       arrangementView.zoomHorizontal(1.25); break;
+        case zoomToFit:     arrangementView.zoomToFit(); break;
+        case undoAction:    projectManager.undo(); break;
+        case redoAction:    projectManager.redo(); break;
+        case quitApp:       confirmQuit(); break;
+        default: break;
+    }
+}
+
+bool MainContent::keyPressed(const juce::KeyPress& key, juce::Component*)
+{
+    const auto mods = key.getModifiers();
+    const bool ctrl = mods.isCommandDown(); // Ctrl on Windows
+    const auto code = key.getKeyCode();
+
+    // New / Open work in both states (they are the way in from the welcome page).
+    if (ctrl && code == 'O') { openProjectAction(); return true; }
+    if (ctrl && code == 'N') { newProjectAction(); return true; }
+
+    if (!projectManager.isProjectOpen())
+        return false; // all other shortcuts require a project
+
+    if (code == juce::KeyPress::spaceKey)
+    {
+        if (engine.isPlaying())
+            engine.pause();
+        else
+            engine.play();
+        return true;
+    }
+    if (ctrl && code == 'S') { saveProjectAction(mods.isShiftDown()); return true; }
+    if (ctrl && code == 'W') { closeProjectAction(); return true; }
+    if (ctrl && code == 'Z')
+    {
+        if (mods.isShiftDown())
+            projectManager.redo();
+        else
+            projectManager.undo();
+        return true;
+    }
+    if (ctrl && code == 'Y') { projectManager.redo(); return true; }
+    if (code == juce::KeyPress::homeKey) { engine.setPosition(0); return true; }
+    if (code == juce::KeyPress::endKey)
+    {
+        engine.setPosition(arrangementView.projectEnd());
+        return true;
+    }
+    return false;
+}
+
+void MainContent::resized()
+{
+    auto area = getLocalBounds();
+    menuBar.setBounds(area.removeFromTop(MixotypeLookAndFeel::menuBarHeight));
+
+    if (!projectManager.isProjectOpen())
+    {
+        // Welcome state: the welcome page fills everything below the menu bar.
+        welcomePage.setBounds(area);
+        return;
+    }
+
+    // Main layout (UI_DESIGN.md §6.2):
+    //   Menu Bar fixed 28px → Tool Bar fixed 36px → Track Panel 220px default
+    //   (draggable 160-400) | Arrangement stretches | Plugin Browser 300px
+    //   default (draggable 180-500) → Mixer height draggable (300-800) →
+    //   Transport fixed 52px
+    toolbar.setBounds(area.removeFromTop(MixotypeLookAndFeel::toolBarHeight));
+    transportBar.setBounds(area.removeFromBottom(MixotypeLookAndFeel::transportBarHeight));
+    mixerPanel.setBounds(area.removeFromBottom(mixerPanel.getMixerHeight()));
+    trackPanel.setBounds(area.removeFromLeft(trackPanelWidth));
+    trackPanelResizeBar.setBounds(area.removeFromLeft(resizeBarWidth)); // invisible drag handle
+    // Docked plugin browser on the right, with a drag handle on its left
+    // edge; the arrangement view takes whatever is left in the middle.
+    pluginBrowser.setBounds(area.removeFromRight(pluginBrowser.getPanelWidth()));
+    panelResizeBar.setBounds(area.removeFromRight(resizeBarWidth)); // invisible drag handle
+    arrangementView.setBounds(area);
+}
+
+void MainContent::timerCallback()
+{
+    if (projectManager.isProjectOpen())
+    {
+        // Keep the track panel selection in sync with the arrangement view
+        if (trackPanel.getSelectedTrackId() != arrangementView.getSelectedTrackId())
+            trackPanel.setSelectedTrack(arrangementView.getSelectedTrackId());
+    }
+
+    updateWindowTitle();
+}
+
+void MainContent::updateWindowTitle()
+{
+    juce::String title;
+    if (!projectManager.isProjectOpen())
+    {
+        title = ProjectInfo::projectName; // no project: bare app name
+    }
+    else
+    {
+        const auto name = projectManager.getCurrentFile().existsAsFile()
+                          ? projectManager.getCurrentFile().getFileNameWithoutExtension()
+                          : juce::String("Untitled");
+        title = juce::String(ProjectInfo::projectName) + " - " + name
+                + (projectManager.isDirty() ? " *" : "");
+    }
+    if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
+        if (window->getName() != title)
+            window->setName(title);
+}
+
+void MainContent::updateLayoutForProjectState()
+{
+    // The menu bar stays in both states; everything else is swapped as a
+    // whole: DAW panels while a project is open, the welcome page otherwise.
+    const bool projectOpen = projectManager.isProjectOpen();
+    toolbar.setVisible(projectOpen);
+    trackPanel.setVisible(projectOpen);
+    arrangementView.setVisible(projectOpen);
+    mixerPanel.setVisible(projectOpen);
+    pluginBrowser.setVisible(projectOpen);
+    transportBar.setVisible(projectOpen);
+    panelResizeBar.setVisible(projectOpen);
+    trackPanelResizeBar.setVisible(projectOpen);
+    welcomePage.setVisible(!projectOpen);
+
+    resized();
+}
+
+//==============================================================================
+// Unsaved-changes confirmation
+
+void MainContent::withUnsavedCheck(const std::function<void()>& action)
+{
+    if (!projectManager.isDirty())
+    {
+        action();
+        return;
+    }
+
+    // Native (OS) confirmation; the choice arrives asynchronously via the
+    // callback on the message thread (JUCE 9 has no modal loops).
+    NativeDialogs::showYesNoCancel(
+        "Unsaved Changes",
+        "The project has unsaved changes. Save them before continuing?",
+        [this, action](NativeDialogs::Choice choice)
+        {
+            if (choice == NativeDialogs::Choice::yes)
+            {
+                const auto current = projectManager.getCurrentFile();
+                if (current.existsAsFile())
+                {
+                    const auto error = projectManager.save(current);
+                    if (error.failed())
+                    {
+                        showError(error);
+                        return; // save failed: do not run the action
+                    }
+                    action();
+                    return;
+                }
+
+                // No file yet: ask where to save, then run the action.
+                launchSaveChooser([this, action](const juce::File& target)
+                {
+                    const auto error = projectManager.save(target);
+                    if (error.failed())
+                        showError(error);
+                    else
+                        action();
+                });
+            }
+            else if (choice == NativeDialogs::Choice::no)
+            {
+                action();
+            }
+        });
+}
+
+void MainContent::confirmQuit()
+{
+    withUnsavedCheck([this] { JUCEApplication::getInstance()->systemRequestedQuit(); });
+}
+
+//==============================================================================
+// File actions
+
+void MainContent::newProjectAction()
+{
+    withUnsavedCheck([this]
+    {
+        // Ask for the project settings first (name / location / sample rate /
+        // bit depth); the project directory is created only on confirmation.
+        newProjectDialog = std::make_unique<NewProjectDialog>(
+            engine.getEffectiveSampleRate(),
+            [this](const juce::String& name, const juce::File& location,
+                   double rate, int bits, bool copyAudio)
+            {
+                // 1. Switch the device to the requested rate and reset the
+                // engine; failure aborts before anything is created.
+                engine.stop();
+                auto error = projectManager.newProject(rate, bits);
+                if (error.failed())
+                {
+                    showError(error);
+                    return;
+                }
+                projectManager.setCopyAudioOnImport(copyAudio);
+
+                // 2. Create the project directory (Name/Name.mxp + Audio/ +
+                // Cache/ is implied by the saved .mxp) and save the fresh
+                // project so the file reference is established immediately.
+                const auto legalName = juce::File::createLegalFileName(name);
+                const auto projectDir = location.getChildFile(legalName);
+                if (!projectDir.createDirectory().wasOk())
+                {
+                    showError(juce::Result::fail(
+                        "Cannot create the project folder:\n" + projectDir.getFullPathName()));
+                    return;
+                }
+
+                projectManager.setProjectName(name);
+                error = projectManager.save(projectDir.getChildFile(legalName + ".mxp"));
+                if (error.failed())
+                    showError(error);
+                else
+                    MIXO_LOG("project: created " << projectDir.getFullPathName());
+
+                arrangementView.zoomToFit();
+                updateLayoutForProjectState(); // welcome page -> DAW panels
+                juce::MessageManager::callAsync([this] { newProjectDialog.reset(); });
+            });
+    });
+}
+
+void MainContent::openProjectAction()
+{
+    withUnsavedCheck([this]
+    {
+        engine.stop(); // load requires a stopped transport
+
+        // The chooser must outlive the async dialog: destroying it cancels the
+        // selection, so keep it alive by capturing it in the callback lambda.
+        auto chooser = std::make_shared<juce::FileChooser>(
+            "Open Project",
+            juce::File::getSpecialLocation(juce::File::userHomeDirectory),
+            "*.mxp");
+        auto* raw = chooser.get();
+        raw->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                         [this, chooser](const juce::FileChooser& fc)
+        {
+            if (fc.getResult().existsAsFile())
+            {
+                const auto error = projectManager.load(fc.getResult());
+                if (error.failed())
+                    showError(error);
+                else
+                {
+                    MIXO_LOG("project: loaded " << fc.getResult().getFullPathName());
+                    updateLayoutForProjectState(); // welcome page -> DAW panels
+                }
+                arrangementView.zoomToFit();
+            }
+        });
+    });
+}
+
+void MainContent::saveProjectAction(bool saveAs)
+{
+    const auto current = projectManager.getCurrentFile();
+    if (!saveAs && current.existsAsFile())
+    {
+        const auto error = projectManager.save(current);
+        if (error.failed())
+            showError(error);
+        return;
+    }
+
+    launchSaveChooser([this](const juce::File& target)
+    {
+        const auto error = projectManager.save(target);
+        if (error.failed())
+            showError(error);
+        else
+            MIXO_LOG("project: saved " << target.getFullPathName());
+    });
+}
+
+void MainContent::launchSaveChooser(const std::function<void(const juce::File&)>& onSave)
+{
+    // The chooser must outlive the async dialog (destroying it cancels the
+    // selection), so it is captured by the callback lambda.
+    auto chooser = std::make_shared<juce::FileChooser>(
+        "Save Project",
+        juce::File::getSpecialLocation(juce::File::userHomeDirectory)
+            .getChildFile("Untitled.mxp"),
+        "*.mxp");
+    auto* raw = chooser.get();
+    raw->launchAsync(juce::FileBrowserComponent::saveMode
+                         | juce::FileBrowserComponent::canSelectFiles,
+                     [chooser, onSave](const juce::FileChooser& fc)
+    {
+        auto target = fc.getResult();
+        if (target == juce::File{})
+            return; // cancelled
+        if (target.getFileExtension().isEmpty())
+            target = target.withFileExtension("mxp");
+        onSave(target);
+    });
+}
+
+void MainContent::importAudioAction()
+{
+    // The chooser must outlive the async dialog (destroying it cancels the
+    // selection), so it is captured by the callback lambda.
+    auto chooser = std::make_shared<juce::FileChooser>(
+        "Import Audio",
+        juce::File::getSpecialLocation(juce::File::userHomeDirectory),
+        "*.wav;*.flac;*.ogg;*.mp3;*.aiff");
+    auto* raw = chooser.get();
+    raw->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                     [this, chooser](const juce::FileChooser& fc)
+    {
+        if (fc.getResult().existsAsFile())
+            importFileIntoSelectedTrack(fc.getResult());
+    });
+}
+
+void MainContent::exportAudioAction()
+{
+    const bool loopAvailable = engine.isLoopEnabled()
+                               && engine.getLoopEnd() > engine.getLoopStart();
+
+    // Default output: <project dir>/Export/<project name>.wav when the project
+    // is saved, the user's home otherwise.
+    const auto current = projectManager.getCurrentFile();
+    const juce::File defaultPath = current.existsAsFile()
+        ? current.getParentDirectory().getChildFile("Export").getChildFile(
+              current.getFileNameWithoutExtension() + ".wav")
+        : juce::File::getSpecialLocation(juce::File::userHomeDirectory)
+              .getChildFile("Mixotype_Export.wav");
+
+    exportDialog = std::make_unique<ExportDialog>(
+        projectManager.getBitDepth(),
+        projectManager.getProjectSampleRate(),
+        loopAvailable,
+        defaultPath,
+        [this](const juce::File& target, const ProjectManager::ExportOptions& options)
+        {
+            engine.stop(); // the offline render must start from a stopped transport
+            const auto error = projectManager.exportAudio(target, options);
+            if (error.failed())
+                showError(error);
+            else
+                MIXO_LOG("project: exported " << target.getFullPathName());
+            juce::MessageManager::callAsync([this] { exportDialog.reset(); });
+        });
+}
+
+void MainContent::closeProjectAction()
+{
+    if (!projectManager.isProjectOpen())
+        return; // nothing to close in the welcome state
+
+    // Close = discard the current project (after the unsaved prompt) and
+    // return to the no-project welcome page.
+    withUnsavedCheck([this]
+    {
+        projectManager.closeProject();
+        updateLayoutForProjectState(); // DAW panels -> welcome page
+    });
+}
+
+namespace
+{
+    // A settings dialog that hides instead of quitting the app when closed.
+    // Window looks are custom-styled (ChromeWindow): slim title bar + Mixotype brand text +
+    // close button.
+    class SettingsWindow : public ChromeWindow
+    {
+    public:
+        explicit SettingsWindow(juce::AudioDeviceManager& dm)
+            : ChromeWindow("Audio Settings", true,
+                           [this] { setVisible(false); }),  // closing = hide (does not quit the app)
+              panel(dm)
+        {
+            setContentNonOwned(&panel, true);
+            setResizable(true, false);   // no bottom-right resize handle (keeping the original behaviour)
+            setSize(640, 520);
+            centreWithSize(640, 520);
+            setVisible(true);
+        }
+
+    private:
+        AudioSettingsPanel panel;
+    };
+}
+
+void MainContent::openAudioSettings()
+{
+    if (settingsWindow != nullptr)
+    {
+        settingsWindow->setVisible(true);
+        settingsWindow->toFront(true);
+        return;
+    }
+
+    settingsWindow = std::make_unique<SettingsWindow>(deviceManager);
+}
+
+void MainContent::importFileIntoSelectedTrack(const juce::File& file)
+{
+    // Target: the selected track, or the first track
+    int trackId = arrangementView.getSelectedTrackId();
+    auto* track = engine.getTrack(trackId);
+    if (track == nullptr)
+    {
+        const auto tracks = engine.getAllTracks();
+        if (tracks.empty())
+        {
+            NativeDialogs::showWarning("Import failed",
+                                       "Create a track first, then import audio.");
+            return;
+        }
+        track = tracks[0];
+        trackId = track->getId();
+    }
+
+    // Group tracks carry only routed audio, never clips.
+    if (track->getType() == Track::Type::Group)
+    {
+        NativeDialogs::showWarning("Import failed",
+                                   "Group tracks cannot hold audio clips.");
+        return;
+    }
+
+    const juce::int64 time = arrangementView.snapTime(engine.getPosition());
+
+    ProjectManager::UndoScope scope(projectManager);
+    const int clipIndex = arrangementView.importFileAt(file, trackId, time);
+
+    if (clipIndex < 0)
+    {
+        NativeDialogs::showWarning("Import failed",
+                                   "Cannot load audio file:\n" + file.getFullPathName());
+    }
+}
+
+void MainContent::showError(const juce::Result& error)
+{
+    NativeDialogs::showWarning("Mixotype", error.getErrorMessage());
+}

@@ -1,0 +1,597 @@
+// Engine's control-thread API for the track model: adding/removing tracks,
+// output routing, sends, plugin chains and clips. Every mutation takes the
+// engine lock, then triggers a graph rebuild on the message thread via
+// runTopologyUpdate (never while holding the lock). The graph construction
+// itself lives in EngineGraph.cpp; the audio callback in Engine.cpp.
+#include "Engine.h"
+#include "../Utils/AppLogger.h"
+
+//==============================================================================
+// Track management
+
+Track* Engine::addTrack(Track::Type type)
+{
+    return addTrack(type, nextTrackId++);
+}
+
+Track* Engine::addTrack(Track::Type type, int explicitId)
+{
+    Track* ptr = nullptr;
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto track = std::make_unique<Track>(explicitId, type);
+        track->setSoloReference(&anySoloActive);
+        track->prepareToPlay(sampleRate, blockSize);
+        ptr = track.get();
+        tracks.push_back(std::move(track));
+        if (explicitId >= nextTrackId)
+            nextTrackId = explicitId + 1;
+        MIXO_LOG("engine: track " << explicitId << " added (" << tracks.size() << " total)");
+    }
+
+    // Topology update must run on the message thread (graph requirement) and
+    // must not be called while holding the engine lock.
+    runTopologyUpdate([this] { rebuildGraph(); });
+    return ptr;
+}
+
+void Engine::removeTrack(int trackId)
+{
+    if (trackId == masterTrackId)
+        return; // the master bus is permanent
+
+    bool found = false;
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        // Any track routed into the removed track falls back to master, and
+        // sends pointing at it are dropped, so no dangling routing references
+        // survive the rebuild.
+        const auto blockCount = audioBlockCount.load(std::memory_order_relaxed);
+        for (auto& t : tracks)
+        {
+            if (t->getOutputTarget() == trackId)
+                t->setOutputTarget(-1);
+
+            // Automation closure for every send that pointed at the removed
+            // track (same cleanup as removeSendFromTrack): the "send:<i>:"
+            // curves must follow the collapsed list. Largest index first, so
+            // each renumbering step leaves the lower indexes untouched.
+            const auto sendTargets = t->getSendTargets();
+            for (int i = (int) sendTargets.size() - 1; i >= 0; --i)
+            {
+                if (sendTargets[i] != trackId)
+                    continue;
+                t->pruneAutomationParams("send", i);
+                AudioCommand cmd;
+                cmd.type = AudioCommand::Type::automationRemoveSendCurves;
+                cmd.trackId = t->getId();
+                cmd.index = i;
+                enqueueCommand(std::move(cmd));
+            }
+
+            t->removeSendsTo(trackId, blockCount);
+        }
+
+        for (auto it = tracks.begin(); it != tracks.end(); ++it)
+        {
+            if ((*it)->getId() == trackId)
+            {
+                // Remove from the live vector and defer the actual destruction
+                // until the audio thread has switched to the rebuilt graph
+                // (the fresh track snapshot is published by rebuildGraph).
+                graveyard.emplace_back(std::move(*it));
+                tracks.erase(it);
+                graveyardClearAfterBlock.store(audioBlockCount.load(std::memory_order_relaxed) + 2,
+                                               std::memory_order_relaxed);
+                MIXO_LOG("engine: track " << trackId << " removed");
+                found = true;
+                break;
+            }
+        }
+    }
+
+    if (found)
+    {
+        // Drop every automation curve of the removed track (applied on the
+        // audio thread via the command queue, so this is safe while playing).
+        AudioCommand cmd;
+        cmd.type = AudioCommand::Type::automationClearTrack;
+        cmd.trackId = trackId;
+        enqueueCommand(std::move(cmd));
+
+        runTopologyUpdate([this] { rebuildGraph(); }); // graph no longer references it
+    }
+}
+
+void Engine::clearAllTracks()
+{
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        // Move every user track to the graveyard; their destruction is
+        // deferred until the audio thread has switched to the (now empty)
+        // graph. The master bus survives, reset to its defaults (a new
+        // project / loaded project starts from a clean master: no plugins,
+        // neutral volume/pan, unmuted, unsoloed).
+        if (tracks.size() <= 1)
+            return;
+
+        const auto blockCount = audioBlockCount.load(std::memory_order_relaxed);
+        Track* master = nullptr;
+        for (auto it = tracks.begin(); it != tracks.end();)
+        {
+            if ((*it)->getId() == masterTrackId)
+            {
+                master = it->get();
+                ++it;
+                continue;
+            }
+            graveyard.emplace_back(std::move(*it));
+            it = tracks.erase(it);
+        }
+        graveyardClearAfterBlock.store(blockCount + 2, std::memory_order_relaxed);
+
+        if (master != nullptr)
+        {
+            for (int i = master->getNumPlugins() - 1; i >= 0; --i)
+                master->removePlugin(i, blockCount);
+            for (int i = master->getNumPostFaderPlugins() - 1; i >= 0; --i)
+                master->removePostFaderPlugin(i, blockCount);
+            master->setVolume(1.0f);
+            master->setPan(0.0f);
+            master->setMute(false);
+            master->setSolo(false);
+        }
+    }
+
+    // Drop every curve of the removed tracks (track ids are never reused, so
+    // they would otherwise linger in the map forever). ProjectManager only
+    // calls this with the transport stopped, which is the documented safe
+    // condition for the control-side clearAll (it takes the map's spin lock,
+    // so a concurrent drain is excluded too).
+    automation.clearAll();
+
+    runTopologyUpdate([this] { rebuildGraph(); });
+}
+
+void Engine::setTrackOutput(int trackId, int outputTargetId)
+{
+    bool changed = false;
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto* track = getTrack(trackId);
+        if (track == nullptr)
+            return;
+
+        // Routing to one's self would bypass the graph entirely; always invalid.
+        if (outputTargetId == trackId)
+            return;
+
+        // -2 (<None>) and -1 (master) are valid without any track lookup.
+        if (outputTargetId == -2 || outputTargetId == -1)
+        {
+            track->setOutputTarget(outputTargetId);
+            changed = true;
+        }
+        else
+        {
+            auto* target = getTrack(outputTargetId);
+            // The destination must exist and be a group track: only group
+            // tracks can be mixed into by other tracks.
+            if (target == nullptr || target->getType() != Track::Type::Group)
+                return;
+            if (wouldCreateRoutingCycle(trackId, outputTargetId))
+                return;
+
+            track->setOutputTarget(outputTargetId);
+            changed = true;
+        }
+    }
+
+    if (changed)
+    {
+        MIXO_LOG("engine: track " << trackId << " output -> " << outputTargetId);
+        runTopologyUpdate([this] { rebuildGraph(); });
+    }
+}
+
+int Engine::getTrackOutput(int trackId) const
+{
+    const juce::ScopedLock lock(engineLock);
+    auto* track = const_cast<Engine*>(this)->getTrack(trackId);
+    return track != nullptr ? track->getOutputTarget() : -1;
+}
+
+void Engine::requestGraphRebuild()
+{
+    runTopologyUpdate([this] { rebuildGraph(); });
+}
+
+int Engine::addSendToTrack(int trackId, int targetId)
+{
+    int index = -1;
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto* track = getTrack(trackId);
+        if (track == nullptr)
+            return -1;
+
+        // Destination must be master (-1) or an existing group track.
+        if (targetId != -1)
+        {
+            auto* target = getTrack(targetId);
+            if (target == nullptr || target->getType() != Track::Type::Group)
+                return -1;
+        }
+        // A send to the same place as the output would duplicate the signal
+        // into one bus (post-fader + pre-fader copies summing together).
+        if (targetId == track->getOutputTarget())
+            return -1;
+        if (wouldCreateRoutingCycle(trackId, targetId))
+            return -1;
+
+        index = track->addSend(targetId);
+    }
+
+    if (index >= 0)
+    {
+        MIXO_LOG("engine: track " << trackId << " send " << index << " -> " << targetId);
+        runTopologyUpdate([this] { rebuildGraph(); });
+    }
+    return index;
+}
+
+bool Engine::removeSendFromTrack(int trackId, int index)
+{
+    bool ok = false;
+    {
+        const juce::ScopedLock lock(engineLock);
+        auto* track = getTrack(trackId);
+        ok = track != nullptr
+             && track->removeSend(index, audioBlockCount.load(std::memory_order_relaxed));
+        if (ok && track != nullptr)
+        {
+            // Automation closure: drop "send:<index>:" curves, renumber the
+            // higher ones down (their paramIds move with the collapsed list).
+            track->pruneAutomationParams("send", index);
+            AudioCommand cmd;
+            cmd.type = AudioCommand::Type::automationRemoveSendCurves;
+            cmd.trackId = trackId;
+            cmd.index = index;
+            enqueueCommand(std::move(cmd));
+        }
+    }
+    if (ok)
+    {
+        MIXO_LOG("engine: track " << trackId << " send " << index << " removed");
+        runTopologyUpdate([this] { rebuildGraph(); });
+    }
+    return ok;
+}
+
+bool Engine::setSendTargetOnTrack(int trackId, int index, int targetId)
+{
+    bool ok = false;
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto* track = getTrack(trackId);
+        if (track == nullptr)
+            return false;
+        if (targetId != -1)
+        {
+            auto* target = getTrack(targetId);
+            if (target == nullptr || target->getType() != Track::Type::Group)
+                return false;
+        }
+        if (targetId == track->getOutputTarget())
+            return false;
+        if (wouldCreateRoutingCycle(trackId, targetId))
+            return false;
+
+        ok = track->setSendTarget(index, targetId);
+    }
+    if (ok)
+    {
+        MIXO_LOG("engine: track " << trackId << " send " << index << " -> " << targetId);
+        runTopologyUpdate([this] { rebuildGraph(); });
+    }
+    return ok;
+}
+
+std::vector<int> Engine::getSendTargetsOfTrack(int trackId)
+{
+    const juce::ScopedLock lock(engineLock);
+    auto* track = getTrack(trackId);
+    return track != nullptr ? track->getSendTargets() : std::vector<int>();
+}
+
+Track* Engine::getTrack(int trackId)
+{
+    const juce::ScopedLock lock(engineLock);
+    for (auto& t : tracks)
+        if (t->getId() == trackId) return t.get();
+    return nullptr;
+}
+
+Track* Engine::getMasterTrack()
+{
+    return getTrack(masterTrackId);
+}
+
+int Engine::getNumTracks() const
+{
+    const juce::ScopedLock lock(engineLock);
+    return static_cast<int>(tracks.size());
+}
+
+std::vector<Track*> Engine::getAllTracks()
+{
+    const juce::ScopedLock lock(engineLock);
+    std::vector<Track*> result;
+    for (auto& t : tracks)
+        if (t->getId() != masterTrackId)
+            result.push_back(t.get());
+    return result;
+}
+
+std::vector<Track*> Engine::getAllTracksIncludingMaster()
+{
+    const juce::ScopedLock lock(engineLock);
+    std::vector<Track*> result;
+    for (auto& t : tracks)
+        result.push_back(t.get());
+    return result;
+}
+
+//==============================================================================
+// Plugin chain
+
+int Engine::addPluginInstanceToTrack(int trackId, std::unique_ptr<juce::AudioProcessor> instance,
+                                     const juce::String& pluginId)
+{
+    int index = -1;
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto* track = getTrack(trackId);
+        if (track == nullptr)
+            return -1;
+
+        index = track->addPlugin(std::move(instance), pluginId);
+        MIXO_LOG("engine: plugin added to track " << trackId << " (" << pluginId << ")");
+    }
+
+    runTopologyUpdate([this] { rebuildGraph(); });
+    return index;
+}
+
+void Engine::removePluginFromTrack(int trackId, int index)
+{
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto* track = getTrack(trackId);
+        if (track == nullptr)
+            return;
+
+        track->removePlugin(index, audioBlockCount.load(std::memory_order_relaxed));
+
+        // Automation closure: the removed plugin's curves ("plugin:<index>:*")
+        // are dropped and the higher indexes renumber down by one - on the
+        // audio thread via the queue (safe while playing), plus the track's
+        // enabled/selected param lists.
+        track->pruneAutomationParams("plugin", index);
+        AudioCommand cmd;
+        cmd.type = AudioCommand::Type::automationRemovePluginCurves;
+        cmd.trackId = trackId;
+        cmd.index = index;
+        enqueueCommand(std::move(cmd));
+
+        MIXO_LOG("engine: plugin " << index << " removed from track " << trackId);
+    }
+
+    runTopologyUpdate([this] { rebuildGraph(); }); // retire the old sequence
+}
+
+void Engine::setPluginBypass(int trackId, int index, bool bypass)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return;
+
+    // The atomic flag is read by the plugin's graph node on the audio thread.
+    track->setPluginBypassFlag(index, bypass);
+    MIXO_LOG("engine: plugin bypass track " << trackId << " index " << index << " = " << (bypass ? 1 : 0));
+}
+
+bool Engine::movePluginOnTrack(int trackId, int index, int delta)
+{
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto* track = getTrack(trackId);
+        if (track == nullptr)
+            return false;
+        const int newIndex = index + delta;
+        if (newIndex < 0 || newIndex >= track->getNumPlugins())
+            return false;
+        if (!track->movePlugin(index, delta))
+            return false;
+
+        // Automation closure: the two plugins swapped chain positions, so the
+        // "plugin:<i>:" param ids must follow the instances.
+        track->swapAutomationParamIndexes("plugin", index, newIndex);
+        AudioCommand cmd;
+        cmd.type = AudioCommand::Type::automationSwapPluginCurves;
+        cmd.trackId = trackId;
+        cmd.index = index;
+        cmd.index2 = newIndex;
+        enqueueCommand(std::move(cmd));
+
+        MIXO_LOG("engine: plugin " << index << " moved by " << delta << " on track " << trackId);
+    }
+
+    runTopologyUpdate([this] { rebuildGraph(); }); // node order changed
+    return true;
+}
+
+//==============================================================================
+// Post-fader plugin chain
+
+int Engine::addPostFaderPluginToTrack(int trackId, std::unique_ptr<juce::AudioProcessor> instance,
+                                      const juce::String& pluginId)
+{
+    int index = -1;
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto* track = getTrack(trackId);
+        if (track == nullptr)
+            return -1;
+
+        index = track->addPostFaderPlugin(std::move(instance), pluginId);
+        MIXO_LOG("engine: post-fader plugin added to track " << trackId << " (" << pluginId << ")");
+    }
+
+    runTopologyUpdate([this] { rebuildGraph(); });
+    return index;
+}
+
+void Engine::removePostFaderPluginFromTrack(int trackId, int index)
+{
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto* track = getTrack(trackId);
+        if (track == nullptr)
+            return;
+
+        track->removePostFaderPlugin(index, audioBlockCount.load(std::memory_order_relaxed));
+
+        // Automation closure: the removed plugin's curves ("postfader:<index>:*")
+        // are dropped and the higher indexes renumber down by one.
+        track->pruneAutomationParams("postfader", index);
+        AudioCommand cmd;
+        cmd.type = AudioCommand::Type::automationRemovePostFaderPluginCurves;
+        cmd.trackId = trackId;
+        cmd.index = index;
+        enqueueCommand(std::move(cmd));
+
+        MIXO_LOG("engine: post-fader plugin " << index << " removed from track " << trackId);
+    }
+
+    runTopologyUpdate([this] { rebuildGraph(); }); // retire the old sequence
+}
+
+void Engine::setPostFaderPluginBypass(int trackId, int index, bool bypass)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return;
+
+    // The atomic flag is read by the plugin's graph node on the audio thread.
+    track->setPostFaderPluginBypassFlag(index, bypass);
+    MIXO_LOG("engine: post-fader plugin bypass track " << trackId << " index " << index << " = " << (bypass ? 1 : 0));
+}
+
+bool Engine::movePostFaderPluginOnTrack(int trackId, int index, int delta)
+{
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto* track = getTrack(trackId);
+        if (track == nullptr)
+            return false;
+        const int newIndex = index + delta;
+        if (newIndex < 0 || newIndex >= track->getNumPostFaderPlugins())
+            return false;
+        if (!track->movePostFaderPlugin(index, delta))
+            return false;
+
+        // Automation closure: the "postfader:<i>:" param ids follow the swap.
+        track->swapAutomationParamIndexes("postfader", index, newIndex);
+        AudioCommand cmd;
+        cmd.type = AudioCommand::Type::automationSwapPostFaderPluginCurves;
+        cmd.trackId = trackId;
+        cmd.index = index;
+        cmd.index2 = newIndex;
+        enqueueCommand(std::move(cmd));
+
+        MIXO_LOG("engine: post-fader plugin " << index << " moved by " << delta << " on track " << trackId);
+    }
+
+    runTopologyUpdate([this] { rebuildGraph(); }); // node order changed
+    return true;
+}
+
+//==============================================================================
+// Clips
+
+bool Engine::addClipToTrack(int trackId, const Clip& clip)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    if (track->getType() == Track::Type::Group)
+        return false; // Group tracks are fed by routing, never by clips
+    const bool ok = track->addClip(clip, audioBlockCount.load(std::memory_order_relaxed));
+    MIXO_LOG("engine: clip added to track " << trackId << " at " << clip.startTime
+            << " len " << clip.length << " (" << clip.filePath << ")");
+    return ok;
+}
+
+bool Engine::removeClipFromTrack(int trackId, int index)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    const bool ok = track->removeClip(index, audioBlockCount.load(std::memory_order_relaxed));
+    MIXO_LOG("engine: clip " << index << " removed from track " << trackId);
+    return ok;
+}
+
+bool Engine::resizeClipOnTrack(int trackId, int index, juce::int64 newStart, juce::int64 newLength)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    // Track::updateClip validates the index and clamps the range itself.
+    return track->updateClip(index, newStart, newLength,
+                             audioBlockCount.load(std::memory_order_relaxed));
+}
+
+bool Engine::setClipLevelOnTrack(int trackId, int index, float level)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    return track->setClipLevel(index, level, audioBlockCount.load(std::memory_order_relaxed));
+}
+
+bool Engine::setClipFadesOnTrack(int trackId, int index, int fadeInSamples, int fadeOutSamples)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    return track->setClipFades(index, fadeInSamples, fadeOutSamples,
+                               audioBlockCount.load(std::memory_order_relaxed));
+}

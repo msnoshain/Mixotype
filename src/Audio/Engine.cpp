@@ -1,0 +1,568 @@
+// The central audio engine: owns the AudioProcessorGraph and drives
+// processing from the audio device callback. This file holds the runtime
+// core - lifecycle, transport state, the lock-free command queue, the audio
+// callback, offline rendering, deferred destruction and automation
+// application. Track/plugin/clip management lives in EngineTrackManagement.cpp
+// and graph construction in EngineGraph.cpp.
+#include "Engine.h"
+#include "../ControlAPI/AudioMonitor.h"
+#include "../Utils/AppLogger.h"
+
+Engine::Engine() = default;
+
+Engine::~Engine()
+{
+    shutdown();
+
+    delete controlTrackArray;
+    for (auto* arr : retiredTrackArrays)
+        delete arr;
+    if (audioTrackArray.load() != nullptr && audioTrackArray.load() != controlTrackArray)
+        delete audioTrackArray.load();
+}
+
+void Engine::initialise(juce::AudioDeviceManager& dm)
+{
+    deviceManager = &dm;
+    dm.addAudioCallback(this);
+
+    // The master bus is a group-type Track: a summing destination for every
+    // track routed to -1, whose signal runs through its own pre-fader
+    // plugins / fader / post-fader plugins and straight to the output device.
+    // It is created once here and survives clearAllTracks() / project loads.
+    {
+        const juce::ScopedLock lock(engineLock);
+        auto master = std::make_unique<Track>(masterTrackId, Track::Type::Group);
+        master->setName("Master");
+        master->setSoloReference(&anySoloActive);
+        master->prepareToPlay(sampleRate, blockSize);
+        tracks.push_back(std::move(master));
+    }
+
+    // Default config; audioDeviceAboutToStart will override with the real
+    // device settings once a device is running.
+    graph.setPlayConfigDetails(2, 2, sampleRate, blockSize);
+    graph.prepareToPlay(sampleRate, blockSize);
+    rebuildGraph();
+
+    startTimer(100);
+    MIXO_LOG("engine: initialised");
+}
+
+void Engine::shutdown()
+{
+    stopTimer();
+
+    if (deviceManager != nullptr)
+    {
+        deviceManager->removeAudioCallback(this);
+        deviceManager = nullptr;
+    }
+
+    graph.clear();
+    inputNode = nullptr;
+    outputNode = nullptr;
+    tracks.clear();
+    graveyard.clear();
+    controlTrackArray->tracks.clear();
+    controlTrackArray->automationSnapshots.clear();
+    MIXO_LOG("engine: shutdown");
+}
+
+//==============================================================================
+// Transport
+
+void Engine::setMasterVolume(float volume)
+{
+    // Up to 2.0 (+6 dB) so the fader can boost, not just attenuate. Applied
+    // by the master track's TrackGainNode (smoothing lives in dsp::Gain).
+    if (auto* master = getTrack(masterTrackId))
+        master->setVolume(volume);
+}
+
+float Engine::getMasterVolume() const
+{
+    auto* master = const_cast<Engine*>(this)->getTrack(masterTrackId);
+    return master != nullptr ? master->getVolume() : 1.0f;
+}
+
+void Engine::setMasterMute(bool muted)
+{
+    if (auto* master = getTrack(masterTrackId))
+        master->setMute(muted);
+}
+
+bool Engine::isMasterMuted() const
+{
+    auto* master = const_cast<Engine*>(this)->getTrack(masterTrackId);
+    return master != nullptr && master->isMuted();
+}
+
+void Engine::setMasterSolo(bool soloed)
+{
+    if (auto* master = getTrack(masterTrackId))
+        master->setSolo(soloed);
+}
+
+bool Engine::isMasterSoloed() const
+{
+    auto* master = const_cast<Engine*>(this)->getTrack(masterTrackId);
+    return master != nullptr && master->isSoloed();
+}
+
+void Engine::setMasterPan(float pan)
+{
+    if (auto* master = getTrack(masterTrackId))
+        master->setPan(pan);
+}
+
+float Engine::getMasterPan() const
+{
+    auto* master = const_cast<Engine*>(this)->getTrack(masterTrackId);
+    return master != nullptr ? master->getPan() : 0.0f;
+}
+
+void Engine::play()
+{
+    if (rendering.load())
+        return; // don't start playback while an offline render is running
+    playing.store(true);
+    MIXO_LOG("transport: play");
+}
+void Engine::stop()
+{
+    playing.store(false);
+    position.store(0);
+    MIXO_LOG("transport: stop");
+}
+void Engine::pause() { playing.store(false); MIXO_LOG("transport: pause"); }
+
+void Engine::setPosition(juce::int64 samplePosition)
+{
+    position.store(juce::jmax<juce::int64>(0, samplePosition));
+}
+
+void Engine::setBPM(double newBpm) { bpm.store(newBpm); }
+
+void Engine::setLoopEnabled(bool enabled) { loopEnabled.store(enabled); }
+
+void Engine::setLoopRegion(juce::int64 startSample, juce::int64 endSample)
+{
+    const juce::int64 start = juce::jmax<juce::int64>(0, startSample);
+    const juce::int64 end = juce::jmax(start + 1, endSample);
+    loopStart.store(start);
+    loopEnd.store(end);
+}
+
+void Engine::setTimeSignature(int numerator, int denominator)
+{
+    const int num = juce::jlimit(1, 32, numerator);
+    const int den = juce::jlimit(1, 32, denominator);
+    timeSigNum.store(num);
+    timeSigDen.store(den);
+}
+
+int Engine::getLatencySamples() const
+{
+    int latency = graph.getLatencySamples();
+    if (audioDevice != nullptr)
+        latency += audioDevice->getOutputLatencyInSamples();
+    return latency;
+}
+
+//==============================================================================
+// Command queue
+
+bool Engine::enqueueCommand(AudioCommand&& cmd)
+{
+    if (commandQueue.push(std::move(cmd)))
+        return true;
+
+    MIXO_LOG("engine: WARNING audio command queue full - command dropped");
+    return false;
+}
+
+void Engine::drainCommandQueue()
+{
+    if (hasPendingCommand)
+    {
+        if (applyCommand(pendingCommand))
+            hasPendingCommand = false;
+        else
+            return; // spin lock contended; try again next block
+    }
+
+    AudioCommand cmd;
+    while (commandQueue.pop(cmd))
+    {
+        if (!applyCommand(cmd))
+        {
+            pendingCommand = std::move(cmd);
+            hasPendingCommand = true;
+            return;
+        }
+    }
+}
+
+bool Engine::applyCommand(const AudioCommand& cmd)
+{
+    switch (cmd.type)
+    {
+        case AudioCommand::Type::automationSetPoint:
+        case AudioCommand::Type::automationRemovePoint:
+        case AudioCommand::Type::automationClear:
+        case AudioCommand::Type::automationClearTrack:
+        case AudioCommand::Type::automationRemovePluginCurves:
+        case AudioCommand::Type::automationRemoveSendCurves:
+        case AudioCommand::Type::automationSwapPluginCurves:
+            return automation.applyCommand(cmd);
+
+        default:
+            return true;
+    }
+}
+
+//==============================================================================
+// Offline render
+
+juce::Result Engine::renderToFile(const juce::File& file, juce::int64 numSamples)
+{
+    if (playing.load())
+        return juce::Result::fail("Stop transport before rendering");
+
+    const double rate = sampleRate > 0 ? sampleRate : 44100.0;
+    const int numChannels = juce::jmax(1, juce::jmax(graph.getTotalNumInputChannels(),
+                                                     graph.getTotalNumOutputChannels()));
+    const int renderBlockSize = juce::jmax(64, blockSize);
+
+    std::unique_ptr<juce::OutputStream> stream(file.createOutputStream());
+    if (stream == nullptr)
+        return juce::Result::fail("Cannot create output file: " + file.getFullPathName());
+
+    juce::WavAudioFormat wavFormat;
+    std::unique_ptr<juce::AudioFormatWriter> writer(wavFormat.createWriterFor(
+        stream.release(), rate, numChannels, 32, {}, 0));
+    if (writer == nullptr)
+        return juce::Result::fail("Cannot create WAV writer for: " + file.getFullPathName());
+
+    rendering.store(true);
+    MIXO_LOG("engine: render start -> " << file.getFullPathName() << " (" << numSamples << " samples)");
+
+    juce::AudioBuffer<float> renderBuffer(numChannels, renderBlockSize);
+    juce::MidiBuffer midiMessages;
+
+    juce::int64 rendered = 0;
+    while (rendered < numSamples)
+    {
+        const int n = static_cast<int>(juce::jmin<juce::int64>(renderBlockSize, numSamples - rendered));
+        renderBuffer.clear();
+        midiMessages.clear();
+
+        updateAutomation();
+        graph.processBlock(renderBuffer, midiMessages);
+
+        if (!writer->writeFromFloatArrays(renderBuffer.getArrayOfReadPointers(), numChannels, n))
+        {
+            rendering.store(false);
+            return juce::Result::fail("Failed to write audio data");
+        }
+
+        position.fetch_add(n);
+        rendered += n;
+    }
+
+    rendering.store(false);
+    MIXO_LOG("engine: render finished (" << rendered << " samples)");
+    return juce::Result::ok();
+}
+
+//==============================================================================
+// Audio device callback
+
+void Engine::audioDeviceIOCallbackWithContext(
+    const float* const* inputChannelData,
+    int numInputChannels,
+    float* const* outputChannelData,
+    int numOutputChannels,
+    int numSamples,
+    const juce::AudioIODeviceCallbackContext& context)
+{
+    audioBlockCount.fetch_add(1, std::memory_order_relaxed);
+
+    // Clear all device outputs first, so unused ranges stay silent.
+    for (int ch = 0; ch < numOutputChannels; ++ch)
+        if (outputChannelData[ch] != nullptr)
+            juce::FloatVectorOperations::clear(outputChannelData[ch], numSamples);
+
+    juce::MidiBuffer midiMessages;
+
+    // Drain queued commands on every block, even when the transport is
+    // stopped: the UI reads curves back live (getCurvePoints), so automation
+    // edits made while stopped (add / drag / remove points) must land in the
+    // curve map immediately instead of waiting for the next play.
+    // While rendering, skip the drain: renderToFile drives updateAutomation
+    // from its own thread, and a concurrent drain would race on the map.
+    if (!rendering.load())
+        drainCommandQueue();
+
+    if (playing.load() && !rendering.load())
+    {
+        // Apply automation curves before rendering this block
+        updateAutomation();
+
+        const auto graphIns = graph.getTotalNumInputChannels();
+        const auto graphOuts = graph.getTotalNumOutputChannels();
+
+        // The graph reads device input from the first graphIns channels of the
+        // buffer and writes its output into the first graphOuts channels.
+        // tempBuffer is pre-allocated in audioDeviceAboutToStart; we only view
+        // it here (no allocation on the audio thread).
+        const int samples = juce::jmin(numSamples, tempBuffer.getNumSamples());
+        juce::AudioBuffer<float> buffer(tempBuffer.getArrayOfWritePointers(),
+                                        tempBuffer.getNumChannels(), 0, samples);
+        buffer.clear();
+
+        for (int ch = 0; ch < juce::jmin(graphIns, numInputChannels); ++ch)
+            if (inputChannelData[ch] != nullptr)
+                buffer.copyFrom(ch, 0, inputChannelData[ch], samples);
+
+        graph.processBlock(buffer, midiMessages);
+        position.fetch_add(samples);
+
+        // Loop wrap: when the playhead passes the loop end, jump back to the
+        // start. Only live playback loops; offline renders do not wrap.
+        if (loopEnabled.load(std::memory_order_relaxed))
+        {
+            const auto loopEndVal = loopEnd.load(std::memory_order_relaxed);
+            if (loopEndVal > loopStart.load(std::memory_order_relaxed)
+                && position.load(std::memory_order_relaxed) >= loopEndVal)
+                position.store(loopStart.load(std::memory_order_relaxed),
+                               std::memory_order_relaxed);
+        }
+
+        // Publish the solo mix state before the next block: any track in solo
+        // silences the rest. Read from the immutable snapshot (audio thread).
+        // The master bus is skipped: it is a group-type summing destination
+        // and its own solo flag is decorative (soloing it would silence every
+        // input and produce silence; child tracks enforce solo themselves).
+        {
+            bool anySolo = false;
+            if (auto* array = audioTrackArray.load(std::memory_order_acquire))
+                for (auto* track : array->tracks)
+                    if (track->getId() != masterTrackId && track->isSoloed())
+                    {
+                        anySolo = true;
+                        break;
+                    }
+            anySoloActive.store(anySolo, std::memory_order_relaxed);
+        }
+
+        // Master meter level.
+        float peak = 0.0f;
+        for (int ch = 0; ch < juce::jmin(graphOuts, buffer.getNumChannels()); ++ch)
+            peak = juce::jmax(peak, buffer.getMagnitude(ch, 0, samples));
+        masterPeak.store(peak, std::memory_order_relaxed);
+
+        for (int ch = 0; ch < juce::jmin(graphOuts, numOutputChannels); ++ch)
+            if (outputChannelData[ch] != nullptr)
+                juce::FloatVectorOperations::copy(outputChannelData[ch],
+                                                  buffer.getReadPointer(ch), samples);
+
+        // Feed the master-bus output into the shared-memory monitor if enabled.
+        if (auto* monitor = audioMonitor.load(std::memory_order_relaxed))
+            monitor->writeAudioBlock(buffer.getArrayOfReadPointers(),
+                                     juce::jmin(graphOuts, buffer.getNumChannels()), samples);
+    }
+}
+
+void Engine::audioDeviceAboutToStart(juce::AudioIODevice* device)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    audioDevice = device;
+    sampleRate = device->getCurrentSampleRate();
+    blockSize = device->getCurrentBufferSizeSamples();
+
+    const auto numIns = juce::jmax(0, device->getActiveInputChannels().countNumberOfSetBits());
+    const auto numOuts = juce::jmax(0, device->getActiveOutputChannels().countNumberOfSetBits());
+
+    graph.setPlayConfigDetails(numIns, numOuts, sampleRate, blockSize);
+    graph.prepareToPlay(sampleRate, blockSize);
+
+    tempBuffer.setSize(juce::jmax(1, juce::jmax(numIns, numOuts)), blockSize);
+
+    for (auto& track : tracks)
+        track->prepareToPlay(sampleRate, blockSize);
+
+    MIXO_LOG("audio: device started - " << (audioDevice != nullptr ? audioDevice->getName() : "?")
+            << " rate " << sampleRate << " block " << blockSize
+            << " ins " << numIns << " outs " << numOuts);
+}
+
+void Engine::audioDeviceStopped()
+{
+    MIXO_LOG("audio: device stopped");
+    audioDevice = nullptr;
+    graph.releaseResources();
+}
+
+//==============================================================================
+// Housekeeping
+
+void Engine::timerCallback()
+{
+    const juce::ScopedLock lock(engineLock);
+
+    const auto blockCount = audioBlockCount.load(std::memory_order_relaxed);
+
+    if (!graveyard.empty() && blockCount >= graveyardClearAfterBlock.load(std::memory_order_relaxed))
+        graveyard.clear();
+
+    if (!retiredTrackArrays.empty() && blockCount >= trackArrayRetireAfterBlock)
+    {
+        for (auto* arr : retiredTrackArrays)
+            delete arr;
+        retiredTrackArrays.clear();
+    }
+
+    for (auto& track : tracks)
+        track->flushRetired(blockCount);
+}
+
+void Engine::updateAutomation()
+{
+    const auto currentPos = position.load();
+
+    // Iterate the immutable snapshot, never the live vector (the audio thread
+    // must not touch data structures mutated on control threads). The snapshot
+    // carries the plugin/send automation targets, built by rebuildGraph.
+    //
+    // Empty curves are skipped: a curve that exists but has no points (e.g.
+    // after clear, or after removing its last point) must not force the
+    // parameter to interpolate()'s 0.0 default.
+    TrackArray* array = audioTrackArray.load(std::memory_order_acquire);
+    if (array == nullptr)
+        return;
+
+    const int numTracks = static_cast<int>(array->tracks.size());
+    for (int i = 0; i < numTracks; ++i)
+    {
+        auto* track = array->tracks[i];
+        const int trackId = track->getId();
+
+        // Track-level params (atomics). Volume curves store the gain as a
+        // [0..1] linear value (0.5 = unity/0dB, matching the envelope's dB
+        // y-axis in the arrangement view), so the value must be scaled up to
+        // Track::setVolume's [0..2] range; a curve value of 1.0 = +6 dB.
+        if (const auto* curve = automation.findCurve(trackId, "volume"))
+            if (curve->getNumPoints() > 0)
+                track->setVolume(curve->getValueAtTime(static_cast<double>(currentPos)) * 2.0f);
+
+        // Pan curves are normalised 0..1 and map onto the pan range -1..1
+        // with 0.5 = centre (ControlAPI contract); the fader's own range is
+        // already -1..1, so a curve value must be remapped before setPan.
+        if (const auto* curve = automation.findCurve(trackId, "pan"))
+            if (curve->getNumPoints() > 0)
+                track->setPan(static_cast<float>(curve->getValueAtTime(static_cast<double>(currentPos))
+                                                 * 2.0 - 1.0));
+
+        if (const auto* curve = automation.findCurve(trackId, "mute"))
+            if (curve->getNumPoints() > 0)
+                track->setMute(curve->getValueAtTime(static_cast<double>(currentPos)) >= 0.5f);
+
+        // Plugin / send params (from the graph-build snapshot).
+        if (i < static_cast<int>(array->automationSnapshots.size()))
+        {
+            const auto& snapshot = array->automationSnapshots[i];
+            if (snapshot == nullptr)
+                continue;
+
+            for (const auto& target : snapshot->pluginTargets)
+            {
+                if (const auto* curve = automation.findCurve(trackId, target.paramId))
+                    if (curve->getNumPoints() > 0)
+                        target.param->setValue(curve->getValueAtTime(static_cast<double>(currentPos)));
+            }
+
+            for (const auto& target : snapshot->postFaderPluginTargets)
+            {
+                if (const auto* curve = automation.findCurve(trackId, target.paramId))
+                    if (curve->getNumPoints() > 0)
+                        target.param->setValue(curve->getValueAtTime(static_cast<double>(currentPos)));
+            }
+
+            for (const auto& target : snapshot->sendTargets)
+            {
+                if (const auto* curve = automation.findCurve(trackId, target.volumeParamId))
+                    if (curve->getNumPoints() > 0)
+                        target.volume->store(curve->getValueAtTime(static_cast<double>(currentPos)),
+                                             std::memory_order_relaxed);
+
+                if (const auto* curve = automation.findCurve(trackId, target.muteParamId))
+                    if (curve->getNumPoints() > 0)
+                        target.muted->store(curve->getValueAtTime(static_cast<double>(currentPos)) >= 0.5f,
+                                            std::memory_order_relaxed);
+            }
+        }
+    }
+}
+
+//==============================================================================
+// Automation display names (moved here from the UI layer so the RPC methods
+// in src/ControlAPI can use them without depending on UI headers)
+
+juce::String automationParamDisplayName(Engine& engine, Track& track,
+                                        const juce::String& paramId)
+{
+    if (paramId == "volume") return "Volume";
+    if (paramId == "pan")    return "Pan";
+    if (paramId == "mute")   return "Mute";
+
+    if (paramId.startsWith("plugin:") || paramId.startsWith("postfader:"))
+    {
+        const bool isPost = paramId.startsWith("postfader:");
+        const auto parts = juce::StringArray::fromTokens(paramId, ":", "");
+        if (parts.size() >= 3)
+        {
+            const int pluginIndex = parts[1].getIntValue();
+            const int paramIndex = parts[2].getIntValue();
+            auto* plugin = isPost ? track.getPostFaderPlugin(pluginIndex)
+                                  : track.getPlugin(pluginIndex);
+            if (plugin != nullptr)
+            {
+                const auto& parameters = plugin->getParameters();
+                if (paramIndex >= 0 && paramIndex < parameters.size())
+                    return plugin->getName() + " - " + parameters[paramIndex]->getName(40);
+            }
+        }
+        return paramId;
+    }
+
+    if (paramId.startsWith("send:"))
+    {
+        const auto parts = juce::StringArray::fromTokens(paramId, ":", "");
+        if (parts.size() >= 3)
+        {
+            const int sendIndex = parts[1].getIntValue();
+            const bool isVolume = parts[2] == "volume";
+            const auto views = track.getSendEntryViews();
+            if (sendIndex >= 0 && sendIndex < (int) views.size())
+            {
+                const int target = views[sendIndex].targetId;
+                juce::String targetName;
+                if (target == -1)
+                    targetName = "Master";
+                else if (auto* targetTrack = engine.getTrack(target))
+                    targetName = targetTrack->getName();
+                else
+                    targetName = "?";
+
+                return "Send " + juce::String(sendIndex + 1) + " (" + targetName + ")"
+                       + (isVolume ? " Volume" : " Mute");
+            }
+        }
+        return paramId;
+    }
+
+    return paramId;
+}

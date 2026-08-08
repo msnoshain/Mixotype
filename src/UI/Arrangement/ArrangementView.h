@@ -1,0 +1,310 @@
+#pragma once
+#include <JuceHeader.h>
+#include "../../Audio/Engine.h"
+#include "../../App/ProjectManager.h"
+#include "../MixotypeLookAndFeel.h"
+#include "../../Utils/GainConversions.h"
+#include <functional>
+#include <optional>
+
+// The arrangement view: one lane per track showing clip rectangles with
+// waveform thumbnails, the automation envelope for the selected parameter,
+// a time ruler (bar/beat or seconds) and a moving playhead.
+//
+// Editing features:
+//   - Zoom: Ctrl+wheel = horizontal zoom around the mouse; Ctrl+Shift+wheel =
+//     track height zoom; plain wheel = vertical scroll; Shift+wheel = pan.
+//   - Ruler: click = seek, drag = select loop region, right-click = clear loop.
+//   - Clips: click to select, drag to move, drag edges to trim, right-click
+//     for a context menu (delete / duplicate / gain / fades), Delete to remove.
+//   - Automation: double-click to add a point, drag to move, right-click or
+//     Delete to remove (existing behaviour, now snap-aware).
+//   - OS file drag & drop imports audio into the lane under the cursor.
+class ArrangementView : public juce::Component,
+                        public juce::Timer,
+                        public juce::FileDragAndDropTarget,
+                        public juce::ScrollBar::Listener
+{
+public:
+    ArrangementView(Engine& engine, ProjectManager& projectManager);
+    ~ArrangementView() override;
+
+    void paint(juce::Graphics& g) override;
+    void resized() override;
+    void timerCallback() override;
+
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
+    bool keyPressed(const juce::KeyPress& key) override;
+
+    // ScrollBar::Listener
+    void scrollBarMoved(juce::ScrollBar* bar, double newRangeStart) override;
+
+    // FileDragAndDropTarget
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragEnter(const juce::StringArray& files, int x, int y) override;
+    void fileDragMove(const juce::StringArray& files, int x, int y) override;
+    void fileDragExit(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
+
+    int getSelectedTrackId() const { return selectedTrackId; }
+    void selectTrack(int trackId) { selectedTrackId = trackId; repaint(); }
+
+    // Snap grid: note divisor. 16 = 1/16 note, 8 = 1/8, 4 = 1/4, 2 = 1/2,
+    // 1 = whole bar, 0 = off.
+    void setSnap(int noteDivisor) { snapDivisor = juce::jlimit(0, 16, noteDivisor); repaint(); }
+
+    void zoomToFit();
+    void zoomHorizontal(double factor);
+
+    // The lane height (track panel rows align to it).
+    double getLaneHeight() const { return laneHeight; }
+
+    // Scroll/zoom state consumed by the track panel so its rows stay glued
+    // to the lanes (frozen-column look).
+    double getVerticalScroll() const { return verticalScroll; }
+    static constexpr int getRulerHeight() { return rulerHeight; }
+
+    // Auto-follow: while enabled and playing, the view pans so the playhead
+    // stays in view. Manual horizontal scrolling turns it off.
+    void setFollowPlayhead(bool follow) { followPlayhead = follow; }
+    bool isFollowingPlayhead() const { return followPlayhead; }
+
+    // Snaps a sample position to the current grid (identity when snap is off).
+    juce::int64 snapTime(juce::int64 sample) const;
+
+    // End of the project: max(clip start + length), used for the horizontal
+    // scroll range, zoom-to-fit and the End key.
+    juce::int64 projectEnd() const;
+
+    // Loads a file and places a clip on the given track at the given time
+    // (snapped). Returns the new clip index, or -1 on failure. The caller is
+    // responsible for undo bookkeeping (ProjectManager::UndoScope).
+    int importFileAt(const juce::File& file, int trackId, juce::int64 time);
+
+private:
+    // Size constants all come from LookAndFeel (UI_DESIGN.md §6.5):
+    // ruler 30px, scrollbar 14px, bottom zoom strip 28px, right height strip 28px
+    static constexpr int rulerHeight = MixotypeLookAndFeel::rulerHeight;
+    static constexpr int scrollbarThickness = MixotypeLookAndFeel::scrollbarThickness;
+    static constexpr int zoomStripHeight = MixotypeLookAndFeel::zoomStripHeight;   // bottom strip: zoom slider + h-scrollbar
+    static constexpr int heightStripWidth = MixotypeLookAndFeel::heightStripWidth; // right strip: height slider + v-scrollbar
+    static constexpr int zoomSliderWidth = 180;  // fixed width of the timeline zoom slider (§6.5)
+    static constexpr int heightSliderHeight = 100; // fixed height of the track-height slider (§6.5)
+    static constexpr double minLaneHeight = 40.0;
+    static constexpr double maxLaneHeight = 320.0;
+    // Zoom limits (samples per pixel); the strip slider uses the same range.
+    static constexpr double minSamplesPerPixel = 50.0;
+    static constexpr double maxSamplesPerPixel = 200000.0;
+    static constexpr double wheelZoomFactor = 1.1;   // Ctrl+wheel / Ctrl+Shift+wheel
+    static constexpr double minClipLength = 64;      // clips never trim below this
+    static constexpr double minTimelineSeconds = 60; // minimum h-scroll / zoom-to-fit range
+    static constexpr float pointHitTolerance = 7.0f; // automation point / clip-edge grab radius
+    static constexpr float clipEdgeHitTolerance = 3.0f; // clip body hit zone beyond the edges
+    static constexpr float automationMargin = 8.0f;  // envelope inset inside a lane
+    static constexpr float followMargin = 0.8f;      // auto-follow: playhead must stay left of this
+    static constexpr int zoomStripLabelWidth = 48;   // "Zoom" label area (prototype .zoom-label 48px)
+    static constexpr int heightStripLabelHeight = 34; // "Height" label area (prototype .height-label 34px)
+
+    Engine& engine;
+    ProjectManager& projectManager;
+
+    // Gesture undo scope (clip drag / automation drag / value editor window);
+    // released when the gesture commits.
+    std::unique_ptr<ProjectManager::UndoScope> undoScope;
+
+    // View state
+    double samplesPerPixel = 1000.0;
+    juce::int64 viewStart = 0;
+    double laneHeight = 100.0;
+    double verticalScroll = 0.0;
+    int snapDivisor = 4; // note divisor (0 = off); default 1/4, matching the transport bar
+    bool followPlayhead = false;
+
+    int selectedTrackId = -1;
+
+    // Clip selection / drag state
+    struct ClipSelection
+    {
+        int trackId = -1;
+        int clipIndex = -1;
+    };
+    ClipSelection selectedClip;
+
+    enum class DragMode { None, MoveClip, TrimLeft, TrimRight, AutomationPoint, LoopSelect };
+    DragMode dragMode = DragMode::None;
+
+    struct ClipDragState
+    {
+        int trackId = -1;
+        int clipIndex = -1;
+        juce::int64 grabOffsetSamples = 0; // click position - clip start
+        juce::int64 currentStart = 0;      // live clip edge, kept in sync
+        juce::int64 currentLength = 0;     //   by each drag update
+    };
+    std::unique_ptr<ClipDragState> clipDrag;
+
+    struct LoopDragState
+    {
+        int startX = 0;
+        int currentX = 0;
+        bool moved = false;
+    };
+    std::unique_ptr<LoopDragState> loopDrag;
+
+    struct HoverPoint
+    {
+        int trackId = -1;
+        juce::String paramId;
+        int pointIndex = -1;
+        double time = 0.0;
+        float value = 0.0f;
+    };
+    std::unique_ptr<HoverPoint> hover;
+
+    struct AutomationDragState
+    {
+        int trackId = -1;
+        juce::String paramId;
+        int pointIndex = -1;
+        double time = 0.0;
+        float value = 0.0f;
+    };
+    std::unique_ptr<AutomationDragState> automationDrag;
+
+    // OS drag & drop preview
+    bool dragOver = false;
+    juce::Point<int> dragOverPos;
+
+    // Scrollbars (ScrollBar(bool) is "shouldBeVertical": horizontal bar for
+    // the timeline, vertical bar for the lanes).
+    juce::ScrollBar hScrollBar{false};
+    juce::ScrollBar vScrollBar{true};
+
+    // Strip zoom controls: fixed-width timeline-zoom slider at the bottom
+    // left, track-height slider at the top of the right strip. The rest of
+    // each strip is filled by the scrollbars. Kept in step with wheel/menu
+    // zooming via the timer (skipped while dragging).
+    juce::Slider zoomSlider;
+    juce::Slider heightSlider;
+    bool zoomSliderDragging = false;
+    bool heightSliderDragging = false;
+
+    // A small modal window editing one numeric value (clip gain, fade length).
+    class ValueEditorWindow : public juce::DocumentWindow
+    {
+    public:
+        ValueEditorWindow(const juce::String& title, double minV, double maxV, double initial,
+                          std::function<void(double)> onValue, std::function<void()> onDone);
+        void closeButtonPressed() override;
+        // Ends the edit (delivers onDone once); the owner calls this before
+        // replacing the window so the undo scopes nest predictably.
+        void dismiss();
+
+    private:
+        std::function<void()> onDoneCb;
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ValueEditorWindow)
+    };
+    std::unique_ptr<ValueEditorWindow> valueEditor;
+
+    // Geometry helpers
+    juce::Rectangle<int> contentRect() const;
+    int laneForY(float y) const; // lane index for a y coordinate (scroll-aware)
+    Track* trackForLane(int lane) const;
+    juce::Rectangle<int> laneRectFor(int lane, juce::Rectangle<int> content) const;
+    juce::int64 xToSample(float x) const { return viewStart + (juce::int64) (x * samplesPerPixel); }
+    float sampleToX(juce::int64 sample) const
+    {
+        return (float) ((sample - viewStart) / samplesPerPixel);
+    }
+    double samplesPerBeat() const;
+    bool findClipAt(juce::Point<float> pos, int& clipIndexOut, bool& onLeftEdge,
+                    bool& onRightEdge) const;
+    // Y position of a lane's top edge (scroll-aware).
+    float laneTopY(int lane) const
+    {
+        return (float) (rulerHeight + lane * laneHeight - verticalScroll);
+    }
+    // Automation value (0..1) for a y coordinate inside a lane; the single
+    // source of truth for double-click adds and drags. dB-tapered (exact
+    // inverse of yForValue): the curve value is a linear gain scaled to [0..1]
+    // (0.5 = unity/0dB), the lane's y-axis is the dB position of that gain.
+    float valueForY(int lane, float y) const
+    {
+        const float usableH = (float) laneHeight - automationMargin * 2.0f;
+        const float norm = juce::jlimit(0.0f, 1.0f,
+            1.0f - (y - laneTopY(lane) - automationMargin) / usableH);
+        return normalizedToGain(norm) / 2.0f;
+    }
+    // Envelope y coordinate for a value (mirrors drawAutomation's mapping).
+    // dB-tapered: v=0.5 (0dB) sits ~2/3 down the usable lane, v=1.0 (+6dB) at
+    // the top, v=0.0 (silence) at the bottom — finer control near 0dB.
+    float yForValue(int lane, float v) const
+    {
+        const float usableH = (float) laneHeight - automationMargin * 2.0f;
+        return laneTopY(lane) + automationMargin
+               + (1.0f - gainToNormalized(v * 2.0f)) * usableH;
+    }
+    // Copies the clip at (trackId, clipIndex); false when it does not exist.
+    bool getClip(int trackId, int clipIndex, Clip& out) const;
+    // [sampleToX(start), sampleToX(start + length)]
+    juce::Range<float> clipXRange(const Clip& clip) const
+    {
+        return { sampleToX(clip.startTime), sampleToX(clip.startTime + clip.length) };
+    }
+    // The loop region's pixel range, or nullopt when disabled.
+    std::optional<juce::Range<float>> loopRegionXRange() const;
+    // The selected parameter's curve points for a track (empty when none).
+    std::vector<AutomationPoint> selectedCurvePoints(Track& track) const;
+
+    // Zoom controls
+    void setSamplesPerPixel(double spp); // centre-anchored, clamped (strip slider)
+    void setLaneHeight(double height);   // top-lane anchored (strip slider)
+    // Zooms around an arbitrary anchor x (wheel / menu); clamped + repaints.
+    void setSamplesPerPixelAround(double spp, float anchorX);
+    // Track-height zoom keeping the lane under `anchorLane` fixed on screen.
+    void zoomTrackHeightAround(double factor, int anchorLane);
+
+    void updateScrollbars();
+    // Writes a scrollbar position through the bar (which clamps to its range)
+    // and reads the clamped value back into the member.
+    void setHScroll(double start);
+    void setVScroll(double start);
+
+    void drawRuler(juce::Graphics& g, juce::Rectangle<int> content);
+    void drawLane(juce::Graphics& g, int lane, Track& track, juce::Rectangle<int> content);
+    void drawClip(juce::Graphics& g, Track& track, const Clip& clip, int clipIndex, int lane,
+                  juce::Rectangle<int> content);
+    void drawWaveformInto(juce::Graphics& g, const Clip& clip, juce::Rectangle<float> clipRect);
+    void drawAutomation(juce::Graphics& g, Track& track, int lane, juce::Rectangle<int> content);
+    void drawLoopRegion(juce::Graphics& g, juce::Rectangle<int> content);
+
+    void enqueueAutomationSetPoint(int trackId, const juce::String& paramId, double time, float value);
+    void enqueueAutomationRemovePoint(int trackId, const juce::String& paramId, int pointIndex);
+
+    void findHoverPoint(juce::Point<float> pos);
+    void startAutomationDrag(const HoverPoint& point);
+    void updateAutomationDrag(const juce::MouseEvent& e);
+    void commitAutomationDrag();
+
+    void startClipDrag(int trackId, int clipIndex, bool onLeft, bool onRight, float mouseX);
+    void updateClipDrag(const juce::MouseEvent& e);
+    void commitClipDrag();
+    void deleteClip(int trackId, int clipIndex);
+    void duplicateClip(int trackId, int clipIndex);
+    void showClipMenu(const juce::MouseEvent& e, int trackId, int clipIndex);
+    // Adds a "Fade In..."/"Fade Out..." menu item editing one fade while
+    // keeping the other (editIn selects which one is edited).
+    void addFadeMenuItem(juce::PopupMenu& menu, const juce::String& title, int trackId,
+                         int clipIndex, const Clip& clip, bool editIn);
+    void openClipValueEditor(const juce::String& title, double minV, double maxV, double initial,
+                             const std::function<void(double)>& apply);
+    void deleteSelectedClip();
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ArrangementView)
+};

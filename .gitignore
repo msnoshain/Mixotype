@@ -1,0 +1,12 @@
+# Build output
+build/
+
+# IDE
+.vs/
+*.user
+
+# Claude Code session state
+.claude/
+
+# Local helper script
+run_claude.ps1
