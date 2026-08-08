@@ -50,7 +50,7 @@ src/
 ├── PluginHost/                   # 插件扫描与实例化
 │   ├── PluginScanner.h/cpp       # 插件发现：子进程扫描 + XML 缓存 + 黑名单
 │   ├── PluginFactory.h/cpp       # 插件实例化（按路径/ID/描述）
-│   └── ScanProtector.cpp         # SEH 保护的扫描入口（子进程内）
+│   └── ScanProtector.cpp         # 扫描入口（平台守卫：Windows SEH 保护；POSIX 无保护——扫描始终在子进程）
 ├── ControlAPI/                   # AI 控制层（接口权威见 docs/CONTROL_API.md）
 │   ├── JsonRpcServer.h/cpp       # TCP 服务器：逐行 JSON-RPC 2.0
 │   ├── CommandDispatcher.h/cpp   # 注册表分发：查找方法→契约校验→执行→错误信封（串行化）
@@ -205,6 +205,15 @@ $cmake = "D:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\Comm
 ```
 
 构建产物：`build/Mixotype_artefacts/Debug/Mixotype.exe`
+
+**Linux（实测验证于 WSL2 Ubuntu 22.04，GCC 11.4）**：依赖 `build-essential cmake ninja-build pkg-config libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libxrender-dev libxi-dev libfreetype6-dev libfontconfig1-dev libcurl4-openssl-dev`（缺一个会在配置/编译期报对应头缺失，如 `ft2build.h`=freetype、`XInput2.h`=libxi）。构建目录建议放 ext4 文件系统（WSL 内）而非 `/mnt/` 挂载盘（9p I/O 慢）：
+
+```bash
+cmake -S <源码目录> -B ~/mixotype-build-linux -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build ~/mixotype-build-linux
+```
+
+产物：`~/mixotype-build-linux/Mixotype_artefacts/Debug/Mixotype`（ELF，字体/logo 由 POST_BUILD 拷到同目录；WSLg 下 GUI 可直接显示）。
 
 完整工具链信息见架构文档附录（§8 开发环境配置）。
 

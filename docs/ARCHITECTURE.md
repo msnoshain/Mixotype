@@ -320,7 +320,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 
 ### 4.8 JSON-RPC 控制层
 
-- 协议：换行分隔的 JSON-RPC 2.0；`StreamingSocket` 非阻塞读（`waitUntilReady` + `read(false)`）。监听 socket 是服务器成员：`waitForNextConnection` 的 `accept` 为阻塞模式，`stop()` 关闭监听 socket 唤醒它（否则线程与 `join` 永久挂起、退出卡死）。
+- 协议：换行分隔的 JSON-RPC 2.0；`StreamingSocket` 非阻塞读。客户端读循环：`waitUntilReady(true, 100)` 等待**可读**（socket 几乎总是可写，等可写会让循环在无数据时满转烧 CPU）+ `read(false)` 非阻塞读；**`read` 返回 0（对端关闭）或 <0（读错误）一律 break 断开**（JUCE 对 EAGAIN 返回 -1、仅 EOF 返回 0）——否则关闭的连接保持"可读"状态，循环以 100% CPU 空转（Linux 实测触发：冒烟测试的 nc 连接退出后两个客户端线程各烧满一核）。监听 socket 是服务器成员：`waitForNextConnection` 的 `accept` 为阻塞模式，`stop()` 关闭监听 socket 唤醒它（否则线程与 `join` 永久挂起、退出卡死）。
 - **客户端线程全量 join**：`stop()` 先 join 服务线程，再关闭全部存活客户端 socket（唤醒阻塞读）并 join 每个客户端线程，随后才销毁 dispatcher——detached 客户端线程会在 shutdown 后引用已析构的 dispatcher（use-after-free）。客户端不发 `\n` 时缓冲上限 1 MiB，超限断开。
 - `CommandDispatcher::dispatch` 全程持 `commandLock` 串行化所有命令（多客户端不并发改引擎）；再叠加 engineLock/controlLock 与 UI 线程协调。
 - **方法注册表分发**（取代 v1 的 if 链）：每个方法是一个 `RpcMethod` 子类（`methods/` 按域分组），在 `MethodRegistry` 按完整方法名注册（`registry.add<XxxMethod>("track.create")`，重复注册断言）。`dispatch` 流程固定：解析请求 → 注册表查找（未命中 `-32601`）→ `validateParams` 按方法的 `ParamSchema` 契约校验（缺必填/类型不符 → `-32602`）→ `execute(ctx, params)` → 捕获 `RpcError` 统一转错误信封。`params` 缺省等价于 `{}`（JSON-RPC 2.0 规范）。资源不存在等领域错误经 `ExecutionContext::requireTrack` 等助手抛出 `-32000` 系领域码（TrackNotFound/PluginNotFound/...，见 [CONTROL_API.md](CONTROL_API.md) §5）。新增方法 = 一个 `RpcMethod` 子类 + 一行注册，不触碰分发主逻辑。
@@ -446,7 +446,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 
 ### 8.4 JUCE 模块
 
-JUCE 作为源码**vendor 进主仓库 git 跟踪**（`src/ThirdParty/JUCE/`，固定于某 master 提交，已含两处修补——CMake 兼容与 `StoredMemoryFonts` 退出崩溃，见 §8.6；非 git submodule），通过 `add_subdirectory(src/ThirdParty/JUCE)` 集成。使用的模块：
+JUCE 作为源码**vendor 进主仓库 git 跟踪**（`src/ThirdParty/JUCE/`，固定于某 master 提交，已含三处修补——CMake 兼容、`StoredMemoryFonts` 退出崩溃与 SIMD int64 特化，见 §8.6；非 git submodule），通过 `add_subdirectory(src/ThirdParty/JUCE)` 集成。使用的模块：
 
 | 模块 | 用途 |
 |------|------|
@@ -487,6 +487,12 @@ JUCE 作为源码**vendor 进主仓库 git 跟踪**（`src/ThirdParty/JUCE/`，�
 **CMake 4.x 与 JUCE 版本文件不兼容**：CMake 4.3 移除了 `write_basic_package_version_file` 的 `COMPATIBILITY ExactVersion` 值，JUCE 仓库的 `CMakeLists.txt`（`src/ThirdParty/JUCE/CMakeLists.txt:143`）仍使用它，首次配置或 CMakeLists 变更后重新配置会报错 `Bad COMPATIBILITY value`。已就地修补为 `SameMajorVersion`（版本门控语义不变）。若升级 JUCE 后重新出现，需重新应用此修补。
 
 **JUCE 内存字体注册表单例退出时崩溃（`StoredMemoryFonts`）**：`src/ThirdParty/JUCE/modules/juce_graphics/fonts/juce_Typeface.cpp` 的 `StoredMemoryFonts::get()` 原为函数内静态对象，其内部 `std::list` 保存内存字体的注册 token。应用在命名空间级静态变量中缓存 `Typeface::Ptr`（`UI/MixotypeLookAndFeel.cpp` 的 `misansRegular`/`misansBold`，静态初始化期构造，退出时**晚于**运行期构造的单例被析构），退出静态析构阶段释放最后一引用 → `CachedTypefaces::~CachedTypefaces` → 对已销毁的 list 执行 `erase` → MSVC Debug 断言 **"list erase iterator outside range"**（实测崩溃栈：`initterm_e` → `misansBold` 析构 → `StoredMemoryFonts::remove`）。已就地修补为**有意泄漏**（`new StoredMemoryFonts()` 堆分配、不销毁），保证单例存活期覆盖所有 token 擦除；运行时行为不变（进程级单例，泄漏一个空 list 无影响）。**升级 JUCE 后需重新应用此修补**；同模式隐患（函数内静态 `std::list` + 析构期 erase）在 `juce_GraphicsContext.cpp` 的 `GlyphCacheRegistry` 同样存在，若升级后出现同类退出断言，按同一方式修补。
+
+**JUCE SIMD int64 特化缺失（Linux LP64 编译失败）**：`src/ThirdParty/JUCE/modules/juce_dsp/native/juce_SIMDNativeOps_sse.h` 与 `juce_SIMDNativeOps_avx.h` 的 `SIMDNativeOps<int64_t>`/`SIMDNativeOps<uint64_t>` 特化以 C `int64_t` 为键，而 JUCE 的 `juce::int64` 在非 MSVC 平台定义为 `long long`（`juce_core/maths/juce_MathsFunctions.h`）。MSVC（LLP64）下 `int64_t == long long` 恰好匹配；Linux LP64 下 `int64_t == long` ≠ `long long`，任何 `SIMDRegister<juce::int64>` 实例化（`Track`/`Engine`/`ProjectManager` 的 `juce::int64` 用法）报 `invalid use of incomplete type 'SIMDNativeOps<long long>'`。已就地修补：两文件 `namespace juce::dsp` 结束前新增 `SIMDNativeOps<long long>`/`<unsigned long long>` 继承别名特化（`#if ! defined (_MSC_VER)` 守卫，LLP64 无需）。**升级 JUCE 后需重新应用此修补**。
+
+**`ProjectManager::exportAudio` 默认实参（GCC 编译失败）**：头文件原为 `exportAudio(const File&, const ExportOptions& options = {})`——`ExportOptions` 是含默认成员初始化器的嵌套聚合，GCC（区别于 MSVC）拒绝在包含类内值初始化它（"default member initializer required before the end of its enclosing class"）。已移除默认实参（全部调用点本就显式传参，见 §4.10）。若将来需要省略 options 的调用形式，改用重载而非默认实参。
+
+**Linux 平台构建**：实测验证于 WSL2 Ubuntu 22.04（GCC 11.4 + CMake 3.22 + Ninja），依赖：`build-essential cmake ninja-build pkg-config libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libxrender-dev libxi-dev libfreetype6-dev libfontconfig1-dev libcurl4-openssl-dev`。项目源码侧的平台守卫：`CrashHandler`（`#ifdef _WIN32`，POSIX 空实现）、`ScanProtector`（`#if defined(_WIN32)` SEH 路径 + POSIX 无保护路径——扫描始终在子进程，插件崩溃只影响子进程，两种平台宿主行为一致）。Linux 下无崩溃报告（POSIX 分支为空实现）与扫描崩溃跳过（子进程死亡，下次扫描重试）。
 
 ### 8.7 跨平台构建参考
 

@@ -55,9 +55,9 @@ cmake -B build -G "Xcode"
 cmake --build build --config Debug
 
 # Linux (Ubuntu/Debian)
-sudo apt install build-essential libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype6-dev libcurl4-openssl-dev cmake
-cmake -B build -G "Unix Makefiles"
-cmake --build build --config Debug
+sudo apt install build-essential cmake ninja-build pkg-config libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libxrender-dev libxi-dev libfreetype6-dev libfontconfig1-dev libcurl4-openssl-dev
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
 ```
 
 运行 `build/Mixotype_artefacts/Debug/Mixotype.exe`。首次启动会自动扫描已安装的 VST3 插件，只需等待一次。随后新建工程、拖入音频，即可开始混音。

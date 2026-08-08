@@ -55,9 +55,9 @@ cmake -B build -G "Xcode"
 cmake --build build --config Debug
 
 # Linux (Ubuntu/Debian)
-sudo apt install build-essential libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype6-dev libcurl4-openssl-dev cmake
-cmake -B build -G "Unix Makefiles"
-cmake --build build --config Debug
+sudo apt install build-essential cmake ninja-build pkg-config libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libxrender-dev libxi-dev libfreetype6-dev libfontconfig1-dev libcurl4-openssl-dev
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
 ```
 
 Run `build/Mixotype_artefacts/Debug/Mixotype.exe`. On first launch the app scans your installed VST3 plugins — a one-time step. Then create a project, drag in your audio, and start mixing.
