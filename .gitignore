@@ -5,8 +5,10 @@ build/
 .vs/
 *.user
 
-# Claude Code session state
-.claude/
+# Claude Code session state (skills/ is tracked so they ship with the repo)
+.claude/*
+!.claude/skills/
+!.claude/skills/**
 
 # Local helper script
 run_claude.ps1
