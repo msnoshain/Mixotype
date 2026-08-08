@@ -103,7 +103,11 @@ void JsonRpcServer::handleClient(juce::StreamingSocket* client, CommandDispatche
 
     while (running.load() && client->isConnected())
     {
-        if (!client->waitUntilReady(false, 100))
+        // Wait for readability: a socket is almost always writable, so
+        // waitUntilReady(false) returns immediately and the loop would spin at
+        // 100% CPU (and never actually sleep the 100 ms). Waiting for
+        // readability only returns when data (or EOF/error) is pending.
+        if (!client->waitUntilReady(true, 100))
             continue;
 
         const int bytesRead = client->read(chunk, (int) sizeof(chunk), false);
@@ -139,13 +143,13 @@ void JsonRpcServer::handleClient(juce::StreamingSocket* client, CommandDispatche
                 }
             }
         }
-        else if (bytesRead < 0)
-        {
-            break; // read error
-        }
         else
         {
-            // No data available right now; keep waiting.
+            // bytesRead == 0 means the peer closed the connection (JUCE
+            // returns -1 for a transient EAGAIN, 0 only on EOF); < 0 is a read
+            // error. Either way, stop looping: a closed socket stays readable
+            // forever, so without this break the loop would spin at full CPU.
+            break;
         }
     }
 

@@ -1,4 +1,12 @@
 #include "PluginScanner.h"
+
+// The scan always runs in a child process (PluginScanner::startBackgroundScan),
+// so on every platform a crashing plugin only takes down the scanner process,
+// never the host. The difference is only in what survives inside that process:
+// SEH (Windows) catches the crash and lets the scan continue with the remaining
+// plugins; POSIX has no equivalent, so the scan process dies and the cache is
+// written on the next scan run. The host behaviour is identical either way.
+#if defined(_WIN32)
 #include <excpt.h>
 
 namespace
@@ -27,3 +35,14 @@ int MixotypeScanWithCrashProtection(PluginScanner& scanner)
         return 1;
     }
 }
+
+#else // POSIX: no SEH; scan runs unprotected, the child process dies on a crash.
+
+int MixotypeScanWithCrashProtection(PluginScanner& scanner)
+{
+    scanner.scanDefaultPaths();
+    scanner.scanCompleted();
+    return 0;
+}
+
+#endif

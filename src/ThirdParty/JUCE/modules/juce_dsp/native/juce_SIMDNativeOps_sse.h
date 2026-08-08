@@ -731,5 +731,19 @@ struct SIMDNativeOps<uint64_t>
 
 JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 
+// Local JUCE 9 fix (re-apply after a JUCE upgrade): on Linux LP64 the C
+// stdint types are `long`/`unsigned long` while juce::int64/uint64 are
+// `long long`/`unsigned long long`, so the specialisations above (keyed on
+// int64_t/uint64_t) do not cover SIMDRegister<juce::int64> and the compiler
+// sees an incomplete SIMDNativeOps<long long>. MSVC's LLP64 model makes
+// int64_t == long long, so nothing extra is needed there.
+#if ! defined (_MSC_VER)
+template <>
+struct SIMDNativeOps<long long> : SIMDNativeOps<int64_t> {};
+
+template <>
+struct SIMDNativeOps<unsigned long long> : SIMDNativeOps<uint64_t> {};
+#endif
+
 } // namespace juce::dsp
 /** @endcond */

@@ -661,5 +661,16 @@ struct SIMDNativeOps<uint64_t>
 
 JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 
+// Local JUCE 9 fix (re-apply after a JUCE upgrade): same as in
+// juce_SIMDNativeOps_sse.h — alias the long long SIMD types to the int64_t
+// specialisations for Linux LP64 where the two typedefs differ.
+#if ! defined (_MSC_VER)
+template <>
+struct SIMDNativeOps<long long> : SIMDNativeOps<int64_t> {};
+
+template <>
+struct SIMDNativeOps<unsigned long long> : SIMDNativeOps<uint64_t> {};
+#endif
+
 } // namespace juce::dsp
 /** @endcond */

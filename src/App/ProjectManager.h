@@ -68,8 +68,12 @@ public:
         double sampleRate = 0.0;          // 0 = project sample rate
     };
     // Offline bounce with the given options (bit depth 16/24/32; the target
-    // sample rate is resampled from the rendered playback-rate audio).
-    juce::Result exportAudio(const juce::File& file, const ExportOptions& options = {});
+    // sample rate is resampled from the rendered playback-rate audio). No
+    // default argument here: ExportOptions is a nested aggregate with default
+    // member initialisers, which GCC (unlike MSVC) refuses to value-initialise
+    // inside the enclosing class ("default member initializer required before
+    // the end of its enclosing class"). Callers pass explicit options.
+    juce::Result exportAudio(const juce::File& file, const ExportOptions& options);
 
     // Imports an audio file as a clip on a track (shared by the UI and the
     // clip.import RPC): when the project has a directory and the source lies
