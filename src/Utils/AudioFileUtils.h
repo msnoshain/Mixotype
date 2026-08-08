@@ -15,6 +15,11 @@ namespace AudioFileUtils
     // Reads the source's sample rate without loading the samples; 0 on failure.
     double getSampleRateOf(const juce::File& file);
 
+    // Estimated sample count of a file converted to targetSampleRate (reads
+    // only the header, no sample data); 0 on failure. Used for skeleton clips
+    // shown while the real import runs in the background.
+    juce::int64 getLengthInSamplesOf(const juce::File& file, double targetSampleRate);
+
     // Loads audio resampled to targetSampleRate using an on-disk SRC cache:
     // after the first conversion the result is written to
     // <cacheDir>/<hash>@<rate>.wav (float32) and later loads read it directly,

@@ -19,7 +19,11 @@
 //     for a context menu (delete / duplicate / gain / fades), Delete to remove.
 //   - Automation: double-click to add a point, drag to move, right-click or
 //     Delete to remove (existing behaviour, now snap-aware).
-//   - OS file drag & drop imports audio into the lane under the cursor.
+//   - OS file drag & drop drops skeleton clips into the lane under the
+//     cursor immediately (loading icon; audio loads in the background, one
+//     file at a time); a new track (named after the file) is created when
+//     dropping on an area without a lane, and multiple files continue down
+//     the track order (creating tracks as needed).
 class ArrangementView : public juce::Component,
                         public juce::Timer,
                         public juce::FileDragAndDropTarget,
@@ -177,9 +181,13 @@ private:
     };
     std::unique_ptr<AutomationDragState> automationDrag;
 
-    // OS drag & drop preview
+    // OS drag & drop preview: the dragged files and their estimated lengths
+    // (read from the file headers when the drag enters), so the preview can
+    // draw skeleton clips without touching the disk during paint.
     bool dragOver = false;
     juce::Point<int> dragOverPos;
+    juce::StringArray dragFiles;
+    std::vector<juce::int64> dragLengths;
 
     // Scrollbars (ScrollBar(bool) is "shouldBeVertical": horizontal bar for
     // the timeline, vertical bar for the lanes).
@@ -215,6 +223,15 @@ private:
     // Geometry helpers
     juce::Rectangle<int> contentRect() const;
     int laneForY(float y) const; // lane index for a y coordinate (scroll-aware)
+    // Per-file drop targets for a drag at `y` (shared by the drag preview
+    // and filesDropped, so the preview shows exactly where the files will
+    // land): the first file goes to the track under the cursor, the rest
+    // continue down the track order (group tracks skipped). A lane index
+    // >= tracks.size() means a new track will be created there (appended at
+    // the end of the order). Returns an empty vector when the whole drop is
+    // rejected (the pointer is over a group track).
+    std::vector<int> dropTargetLanes(const std::vector<Track*>& tracks,
+                                     const juce::StringArray& files, int y) const;
     Track* trackForLane(int lane) const;
     juce::Rectangle<int> laneRectFor(int lane, juce::Rectangle<int> content) const;
     juce::int64 xToSample(float x) const { return viewStart + (juce::int64) (x * samplesPerPixel); }

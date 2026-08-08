@@ -7,6 +7,7 @@
 #include "../UiHelpers.h"
 #include "../../Utils/NativeDialogs.h"
 #include "../../Utils/AppLogger.h"
+#include "../../Utils/AudioFileUtils.h"
 #include <algorithm>
 #include <cmath>
 
@@ -503,9 +504,15 @@ bool ArrangementView::isInterestedInFileDrag(const juce::StringArray& files)
     return false;
 }
 
-void ArrangementView::fileDragEnter(const juce::StringArray&, int x, int y)
+void ArrangementView::fileDragEnter(const juce::StringArray& files, int x, int y)
 {
     dragOver = true;
+    dragFiles = files;
+    dragLengths.clear();
+    dragLengths.reserve(files.size());
+    const double targetRate = engine.getEffectiveSampleRate();
+    for (const auto& f : files)
+        dragLengths.push_back(AudioFileUtils::getLengthInSamplesOf(juce::File(f), targetRate));
     dragOverPos = { x, y };
     repaint();
 }
@@ -519,29 +526,63 @@ void ArrangementView::fileDragMove(const juce::StringArray&, int x, int y)
 void ArrangementView::fileDragExit(const juce::StringArray&)
 {
     dragOver = false;
+    dragFiles.clear();
+    dragLengths.clear();
     repaint();
+}
+
+std::vector<int> ArrangementView::dropTargetLanes(const std::vector<Track*>& tracks,
+                                                  const juce::StringArray& files, int y) const
+{
+    // The first file lands on the track under the cursor; the rest continue
+    // down the track order, skipping group tracks. Lanes beyond the current
+    // track count mean "a new track will be created there, appended at the
+    // end of the order". The drag preview and filesDropped share this, so
+    // the preview shows exactly where the files will land.
+    std::vector<int> lanes;
+    lanes.reserve(files.size());
+
+    int cursor = laneForY((float) y);
+    if (cursor >= 0 && cursor < (int) tracks.size()
+        && tracks[cursor]->getType() == Track::Type::Group)
+        return {}; // the whole drop is rejected
+
+    int newTracksPlanned = 0;
+    for (int i = 0; i < files.size(); ++i)
+    {
+        while (cursor >= 0 && cursor < (int) tracks.size()
+               && tracks[cursor]->getType() == Track::Type::Group)
+            ++cursor;
+
+        if (cursor >= 0 && cursor < (int) tracks.size())
+        {
+            lanes.push_back(cursor);
+            ++cursor;
+        }
+        else
+        {
+            lanes.push_back((int) tracks.size() + newTracksPlanned);
+            ++newTracksPlanned;
+        }
+    }
+    return lanes;
 }
 
 void ArrangementView::filesDropped(const juce::StringArray& files, int x, int y)
 {
     dragOver = false;
+    dragFiles.clear();
+    dragLengths.clear();
 
-    const int lane = laneForY((float) y);
-    auto* track = trackForLane(lane);
-    if (track == nullptr)
-    {
-        const auto tracks = engine.getAllTracks();
-        if (tracks.empty())
-        {
-            NativeDialogs::showWarning("Import failed",
-                                       "Create a track first, then drop audio files.");
-            return;
-        }
-        track = tracks[0];
-    }
-
-    // Group tracks carry only routed audio; dropping onto them is rejected.
-    if (track->getType() == Track::Type::Group)
+    // All files land at the mouse position (snapped), one per track, on the
+    // lanes the drag preview showed. The drop only places SKELETON clips
+    // (no audio yet, with a loading icon); the actual import (copy +
+    // resample) runs on a background thread, one file at a time — see
+    // ProjectManager::scanAndEnqueueLoadingClips, which the view's timer
+    // calls every tick.
+    auto tracks = engine.getAllTracks();
+    const auto lanes = dropTargetLanes(tracks, files, y);
+    if (lanes.empty())
     {
         NativeDialogs::showWarning("Import failed",
                                    "Group tracks cannot hold audio clips.");
@@ -549,18 +590,46 @@ void ArrangementView::filesDropped(const juce::StringArray& files, int x, int y)
     }
 
     const juce::int64 time = snapTime(juce::jmax<juce::int64>(0, xToSample((float) x)));
+    const double targetRate = engine.getEffectiveSampleRate();
 
     ProjectManager::UndoScope scope(projectManager);
-    bool anyImported = false;
-    for (const auto& f : files)
+
+    // Create the tracks the preview promised with ONE topology update
+    // (per-track rebuilds would stall the UI when dropping many files onto
+    // an empty area). New tracks are appended, so they land exactly on the
+    // lanes computed above; each takes the name of the first file on it.
+    const int newTrackCount = juce::jmax(0, lanes.back() - (int) tracks.size() + 1);
+    if (newTrackCount > 0)
     {
-        if (importFileAt(juce::File(f), track->getId(), time) >= 0)
-            anyImported = true;
+        const auto created = engine.addTracks(newTrackCount);
+        for (int k = 0; k < newTrackCount; ++k)
+        {
+            const int lane = (int) tracks.size() + k;
+            for (int i = 0; i < (int) files.size(); ++i)
+                if (lanes[i] == lane)
+                {
+                    created[k]->setName(juce::File(files[i]).getFileNameWithoutExtension());
+                    break;
+                }
+        }
+        tracks = engine.getAllTracks();
     }
 
-    if (!anyImported)
-        NativeDialogs::showWarning("Import failed",
-                                   "None of the dropped files could be loaded.");
+    for (int i = 0; i < (int) files.size(); ++i)
+    {
+        const juce::File file(files[i]);
+
+        // Skeleton: length estimated from the file header so the clip's
+        // extent matches the real audio (SRC ratio included); the loader
+        // fills in the exact length once the import finished.
+        Clip clip;
+        clip.filePath = file.getFullPathName();
+        clip.startTime = time;
+        clip.length = juce::jmax<juce::int64>(1,
+            AudioFileUtils::getLengthInSamplesOf(file, targetRate));
+        clip.loading = true;
+        engine.addClipToTrack(tracks[lanes[i]]->getId(), clip);
+    }
 }
 
 int ArrangementView::importFileAt(const juce::File& file, int trackId, juce::int64 time)

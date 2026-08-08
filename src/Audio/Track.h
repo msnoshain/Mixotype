@@ -6,7 +6,8 @@
 #include <vector>
 
 // An audio clip placed on a track. Samples are loaded on the control thread
-// and then only read (immutably) by the audio thread.
+// (or, for dropped files, on the background import thread) and then only
+// read (immutably) by the audio thread.
 struct Clip
 {
     juce::String filePath;
@@ -16,6 +17,9 @@ struct Clip
     int fadeInSamples = 0;          // linear fade-in at the clip head
     int fadeOutSamples = 0;         // linear fade-out at the clip tail
     std::shared_ptr<juce::AudioBuffer<float>> samples; // channel-major PCM
+    // Skeleton state: the clip is visible (drawn without a waveform) while
+    // its audio loads in the background. Transient - never persisted.
+    bool loading = false;
 };
 
 // An immutable snapshot of a track's clip list. Instances are built on the
@@ -172,6 +176,12 @@ public:
     bool setClipLevel(int index, float level, juce::int64 currentBlockCount);
     bool setClipFades(int index, int fadeInSamples, int fadeOutSamples,
                       juce::int64 currentBlockCount);
+    // Fills in the audio of a skeleton clip (loading == true) after its
+    // background import finished; no-ops when the clip at `index` is not
+    // awaiting its load (e.g. an undo/redo replaced it).
+    bool setClipData(int index, std::shared_ptr<juce::AudioBuffer<float>> samples,
+                     const juce::String& filePath, juce::int64 length,
+                     juce::int64 currentBlockCount);
     std::vector<Clip> getClips() const;
     // Read-only iteration over the current clip list without copying it.
     // The callback runs with the control lock held: it must not call engine

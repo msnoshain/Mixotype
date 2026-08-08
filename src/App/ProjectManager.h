@@ -30,6 +30,7 @@ class ProjectManager
 public:
     ProjectManager(Engine& engine, PluginFactory& pluginFactory,
                    juce::AudioDeviceManager& deviceManager);
+    ~ProjectManager();
 
     // Clears all tracks/automation and resets transport, then configures the
     // project metadata and tries to switch the audio device to `sampleRate`
@@ -82,6 +83,17 @@ public:
     // Cache/). Returns the new clip index, or -1 on failure.
     int importClip(int trackId, const juce::File& source,
                    juce::int64 startTime, float level);
+
+    // ---- Async import (drag & drop) ----
+    // The UI adds a skeleton clip (Clip::loading = true, no samples) right
+    // away; the heavy work — copying the original into Audio/ and resampling
+    // to the playback rate — runs on a single background thread, one file at
+    // a time, so dropping many files never freezes the message thread. Each
+    // finished clip is swapped in on the message thread. Call this from a
+    // periodic UI timer (the arrangement view): it queues every skeleton
+    // clip that is not queued yet, which also re-queues skeletons restored
+    // by undo/redo (those never pass through the drop handler again).
+    void scanAndEnqueueLoadingClips();
 
     // Resolves a stored clip path: relative paths are relative to the project
     // directory (currentFile's parent), absolute paths are used as-is.
@@ -155,6 +167,42 @@ public:
     juce::Result restoreStateXml(const juce::String& xml);
 
 private:
+    // One queued background import: the skeleton clip's position plus the
+    // policy/folders/rate captured at enqueue time (the project may change
+    // while the file loads; the entry then works against its own snapshot).
+    struct PendingImport
+    {
+        int trackId = -1;
+        int clipIndex = -1;
+        juce::File source;      // original file (copied into Audio/ on load)
+        juce::File projectDir;  // the .mxp's parent (empty when unsaved)
+        juce::File audioFolder; // projectDir/Audio (created on demand)
+        juce::File cacheFolder; // projectDir/Cache (created on demand)
+        bool copyAudio = true;
+        double targetRate = 0.0;
+    };
+
+    // Single worker: processes the queue sequentially (file I/O + SRC never
+    // on the message thread). Started in the constructor, stopped in the
+    // destructor.
+    class ImportLoader : public juce::Thread
+    {
+    public:
+        explicit ImportLoader(ProjectManager& managerRef)
+            : juce::Thread("Audio Import"), manager(managerRef) {}
+        void run() override { manager.runImportLoader(); }
+    private:
+        ProjectManager& manager;
+    };
+
+    void runImportLoader();
+    void processImport(const PendingImport& job);
+    PendingImport makePendingImport(int trackId, int clipIndex, const juce::File& source);
+
+    std::deque<PendingImport> importQueue;
+    juce::CriticalSection importQueueLock;
+    std::unique_ptr<ImportLoader> importLoader;
+
     // Builds the ValueTree from the live engine state (message thread).
     juce::ValueTree buildProjectTree() const;
     // Recreates engine state from a parsed ValueTree (message thread). Clip

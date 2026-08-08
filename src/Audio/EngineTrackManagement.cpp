@@ -5,6 +5,7 @@
 // itself lives in EngineGraph.cpp; the audio callback in Engine.cpp.
 #include "Engine.h"
 #include "../Utils/AppLogger.h"
+#include "../Utils/TrackColor.h"
 
 //==============================================================================
 // Track management
@@ -19,20 +20,46 @@ Track* Engine::addTrack(Track::Type type, int explicitId)
     Track* ptr = nullptr;
     {
         const juce::ScopedLock lock(engineLock);
-
-        auto track = std::make_unique<Track>(explicitId, type);
-        track->setSoloReference(&anySoloActive);
-        track->prepareToPlay(sampleRate, blockSize);
-        ptr = track.get();
-        tracks.push_back(std::move(track));
-        if (explicitId >= nextTrackId)
-            nextTrackId = explicitId + 1;
-        MIXO_LOG("engine: track " << explicitId << " added (" << tracks.size() << " total)");
+        ptr = createTrackLocked(type, explicitId);
     }
 
     // Topology update must run on the message thread (graph requirement) and
     // must not be called while holding the engine lock.
     runTopologyUpdate([this] { rebuildGraph(); });
+    return ptr;
+}
+
+std::vector<Track*> Engine::addTracks(int count, Track::Type type)
+{
+    std::vector<Track*> created;
+    created.reserve(count);
+    {
+        const juce::ScopedLock lock(engineLock);
+        for (int i = 0; i < count; ++i)
+            created.push_back(createTrackLocked(type, nextTrackId));
+    }
+    runTopologyUpdate([this] { rebuildGraph(); });
+    return created;
+}
+
+Track* Engine::createTrackLocked(Track::Type type, int explicitId)
+{
+    auto track = std::make_unique<Track>(explicitId, type);
+    track->setSoloReference(&anySoloActive);
+    track->prepareToPlay(sampleRate, blockSize);
+
+    // A random colour from the preset palette for every new track (the user
+    // can change it via the colour picker); the Track default blue is only
+    // a fallback. Project loads overwrite this with the saved colour right
+    // after addTrack.
+    const auto palette = TrackColor::getPresetPalette();
+    track->setColor(palette[juce::Random::getSystemRandom().nextInt(palette.size())]);
+
+    Track* ptr = track.get();
+    tracks.push_back(std::move(track));
+    if (explicitId >= nextTrackId)
+        nextTrackId = explicitId + 1;
+    MIXO_LOG("engine: track " << explicitId << " added (" << tracks.size() << " total)");
     return ptr;
 }
 
@@ -573,6 +600,19 @@ bool Engine::resizeClipOnTrack(int trackId, int index, juce::int64 newStart, juc
     // Track::updateClip validates the index and clamps the range itself.
     return track->updateClip(index, newStart, newLength,
                              audioBlockCount.load(std::memory_order_relaxed));
+}
+
+bool Engine::setClipDataOnTrack(int trackId, int index,
+                                std::shared_ptr<juce::AudioBuffer<float>> samples,
+                                const juce::String& filePath, juce::int64 length)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    return track->setClipData(index, std::move(samples), filePath, length,
+                              audioBlockCount.load(std::memory_order_relaxed));
 }
 
 bool Engine::setClipLevelOnTrack(int trackId, int index, float level)

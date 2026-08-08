@@ -213,6 +213,21 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
     if (clip.samples != nullptr && clipRect.getWidth() > 2.0f)
         drawWaveformInto(g, clip, clipRect);
 
+    // Skeleton clip awaiting its background import: a rotating arc spinner
+    // at the clip's centre (the view repaints at 30 Hz, so it animates).
+    if (clip.loading && clipRect.getWidth() > 12.0f)
+    {
+        const juce::int64 ms = juce::Time::getMillisecondCounter();
+        const float angle = juce::degreesToRadians((float) ((ms / 6) % 360));
+        const float radius = juce::jmin(9.0f, clipRect.getHeight() * 0.18f);
+        const auto centre = clipRect.getCentre();
+        juce::Path arc;
+        arc.addArc(centre.x - radius, centre.y - radius, radius * 2.0f, radius * 2.0f,
+                   angle, angle + juce::degreesToRadians(250.0f), true);
+        g.setColour(juce::Colours::white.withAlpha(0.85f));
+        g.strokePath(arc, juce::PathStrokeType(2.0f));
+    }
+
     // Fade curves
     if (clip.fadeInSamples > 0 && clipRect.getWidth() > 4.0f)
         drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.fadeInSamples), true);

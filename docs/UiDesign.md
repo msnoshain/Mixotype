@@ -215,6 +215,18 @@
 
 文字字号 13px Bold 等宽；按钮文字放不下时回退 ON/OFF。
 
+### 5.2b CheckBox（复选钮——表单选项）
+
+| 属性 | 值 |
+|------|-----|
+| 结构 | 左侧 14×14 方框 + 右侧标签文字（间距 8px），行内垂直居中 |
+| 方框 | 3px 圆角（`--radius-md`）；未勾选 `--bg-surface` 填充 + `--border-default` 边框；勾选 `--accent` 填充 + 白色对勾（两段折线，1.8px 描边） |
+| 文字 | 等宽 13px 左对齐；未勾选 `--text-secondary`，勾选 `--text-primary` |
+| 交互 | 同 ToggleButton（点击切换勾选态） |
+| 使用处 | 新建工程对话框的拷贝策略（§8.5）；自动化参数选择器的行内复选沿用 §8.5 同规格绘制 |
+
+样式分派：`MixotypeLookAndFeel::drawToggleButton` 对命名（`setName`）为 `"CheckBox"` 的 ToggleButton 绘制此样式，其余走 §5.2 功能色分派（差异记录 #35）。
+
 ### 5.3 ComboBox（下拉框）
 
 | 属性 | 值 |
@@ -419,8 +431,6 @@ Lane 高度范围 40-320px；缩放范围 50-200000 采样/像素。
 **Track Strip 内自上而下布局**（固定值）：
 
 ```
-名称区 20px（轨道色背景 + 白字 14px Bold）
-2px
 输出路由 ComboBox 24px（§5.3）
 2px
 "INSERT" 标签行 24px（标签 + 右侧 16px "+" 按钮）        ← insertLabelArea
@@ -434,13 +444,13 @@ Send 插槽列表（可变高度，默认最多显示 2 行）
 M/S 按钮行 28px（M、S 各占半宽，按钮 24px 高）
 Pan 滑杆 22px
 电平表列 12px | 推子（剩余空间，最小 130px；推子样式见 §8.2）
+2px
+名称区 20px（轨道色背景 + 白字 14px Bold）
 ```
 
 **Master Strip 内自上而下布局**（与普通通道条统一风格：同面板底色、同插槽/按钮/推子样式；仅名称区为主题色 accent 标识；无输出路由与 Send 区——master 是混音终端。POST-FADER 区与普通通道的 Send 区同位、同为可拖拽分配高度）：
 
 ```
-名称区 20px（accent 背景 + textOnAccent 白字 14px Bold，"Master" 不可改名）
-2px
 "INSERT" 标签行 24px（推子前效果链插槽，+ 按钮走同一插件浏览器）
 2px
 Insert 插槽列表（可变高度，滚动条 8px）
@@ -452,6 +462,8 @@ POST-FADER 插槽列表（可变高度，默认最多显示 2 行）
 M/S 按钮行 28px
 Pan 滑杆 22px
 电平表列 12px | 推子（剩余空间，最小 130px）
+2px
+名称区 20px（accent 背景 + textOnAccent 白字 14px Bold，"Master" 不可改名）
 ```
 
 - 高度预算分配：推子保底 → pan/mutes/标签/分割条固定 → insert/send 列表分剩余（send 默认 ≤2 行，insert 取余）；**普通条与 Master 条共用同一预算函数与面板级用户值**（`userInsertH`/`userFaderH`，`MixerPanel::computeStripHeightBudget`）——拖动任意一条的分割条，全部通道同步重排（Master 的 pre/post 列表分别扮演 insert/send 的角色）
@@ -539,6 +551,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 静音 lane | 黑 30% 压暗 |
 | 自动化编辑态 | 选中参数时 lane 黑 35% 压暗（音频块变暗，包络线成为视觉焦点） |
 | 片段 | 上下各缩进 8px、2px 圆角、填充 `colors.waveform` 90%（轨道色派生）、边框白色 8%；选中态 2px `--accent` 边框 |
+| 加载中片段（骨架） | 同片段样式（填充色块，**不绘波形**）；中心绘制**旋转弧形加载图标**（白色 85%、2px、250° 弧、18px 直径，随 30Hz 重绘旋转）。异步导入完成的瞬间换入真实数据与波形（差异记录 #37） |
 | 波形 | 逐列竖线、白色 55% |
 | 标尺 | 面板底；小节数字等宽 14px 次要色 + 底部 12px `--text-tertiary` 刻度线；拍线 6px `--border-subtle`；时间刻度（秒）同样式 |
 | 标尺循环区 | 顶部 4px `--accent` 60% 条 + 两端 1px `--accent` 边界线 |
@@ -547,7 +560,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 自动化包络线 | `--accent` 80%、1.5px；**Y 轴为 dB 对数刻度**（与推子同一映射，`GainConversions.h`）：曲线值 0.5 = 0 dB 落在 lane 可用区 3/4 处，1.0 = +6 dB 顶端，0.0 = 静音底端；越靠 0 dB 越精细 |
 | 自动化点 | 6px 圆形、`--accent` 填充 + 1px `--text-primary` 描边；悬停 8px、`--accent-hover` |
 | 自动化基线（无点时） | `--accent` 35% 虚线（4-4 间距），位于 **0 dB 线**（可用区 3/4 处） |
-| 拖放预览 | 目标 lane `--accent` 25% 填充 + 1px 描边 |
+| 拖放预览 | 每个被拖文件一个**半透明骨架**（同片段几何：轨道色 45% 填充 + 白色虚线描边 + 顶部文件名标签），位置 = 实际落点（时间 = 鼠标 x 吸附后的网格点，轨道 = 鼠标 y 所在轨道及按序顺延的分轨）——**随鼠标实时移动**；落点超出轨道数时以 `--accent` 色显示在**将新建轨道**的位置；拖到编组轨上显示红色拒绝框（`--state-error` 18% 填充 + 1px 边框）。预览与实际导入共用同一落点解析（差异记录 #38） |
 | 底部缩放条 | `--bg-panel` + 顶 1px `--divider`；"Zoom" 等宽 12px 次要色 |
 | 右侧高度条 | `--bg-panel` + 左 1px `--divider`；"Height" 旋转 90° 等宽 12px 次要色 |
 
@@ -556,11 +569,11 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 元素 | 规范 |
 |------|------|
 | 面板头 | 24px，"MIXER" 等宽 12px SemiBold 次要色 + 底部 1px `--divider` |
-| 名称区 | 轨道色背景（静音用 muted 变体）、白字 14px Bold、20px 高 |
+| 名称区 | **条底部 20px**（轨道色背景，静音用 muted 变体）、白字 14px Bold |
 | 分割条 | 4px `--bg-hover`；悬停 `--accent-muted` 35% |
 | 峰值表 | **推子左侧 12px 列**（1px 圆角、`--bg-surface` 底，高度随推子区）；**dB 对数刻度**（`peakToMeterLevel`，`GainConversions.h`）：0 dBFS = 条顶、-60 dBFS = 条底，四段渐密（-6/-12/-24 dBFS 参考点：顶部 20% 只含 6 dB、底部 36% 含 36 dB）——越靠顶越精细；填充三色带按 dBFS 参考点：绿 < -12 dBFS、黄 -12~-6 dBFS、红 ≥ -6 dBFS（红带在顶端） |
 | 音量推子 | 轨道为**细白线**：2px 宽、纯白 90%（`--text` 白线）、居中于推子列；**滑动时不对轨道着色**（无 accent 填充，拇指位置即值）；**拇指 20×14**（宽/低，真实推子比例）、`--text` 填充、3px 圆角；**行程为 dB 对数刻度**（滑杆内部 0..1 归一化，`gainToNormalized`/`normalizedToGain` 双向转换，二者精确互逆）：+6 dB = 顶端、**0 dB 线在行程 3/4 处（顶端下 1/4）**、底端 = -∞ 静音；四段各 25% 行程（+6~0 / 0~-12 / -12~-24 / -24~-70 dB），零线附近最精细 |
-| Master Strip | 与普通通道条统一：面板色底 + 顶部 20px `--accent` 条 + textOnAccent 白字；含 INSERT/POST-FADER 插槽区（POST 与 Send 同位、可拖拽分割条）、M/S、Pan、左侧电平表列 + 推子 |
+| Master Strip | 与普通通道条统一：面板色底 + **底部 20px `--accent` 条** + textOnAccent 白字；含 INSERT/POST-FADER 插槽区（POST 与 Send 同位、可拖拽分割条）、M/S、Pan、左侧电平表列 + 推子 |
 
 ### 8.3 轨道列表视觉
 
@@ -589,7 +602,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 工具提示 | `--bg-elevated` 底 + `--border-default` 描边 |
 | 插件浮动窗口（PluginWindow） | **自定义风格窗体 ChromeWindow**（§5.13）：标题栏品牌字后显示插件名，可缩放（右下角手柄）；内容 = 插件 editor（resizeToFit，尺寸跟随插件 UI） |
 | 启动开屏页（StartupWindow） | 560×340、原生标题栏；控制台文本区等宽 15px、独立深底 `#101018`、无边框；逐行输出启动序列日志 |
-| 新建工程对话框（NewProjectDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 480×330；表单行 = 标签 110px（等宽 14px 次要色）+ 控件；工程名 TextEditor（§5.8）；位置 Label（surface 底）+ "Browse..." 按钮（目录 FileChooser）；采样率 ComboBox（44.1/48/88.2/96 kHz，预选当前设备率）；位深 ComboBox（16/24/32，默认 24）；拷贝开关 ToggleButton（§5.2 "Copy imported audio into the project folder"，默认开）；底部 "Cancel" / "Create Project"（accent 选中态） |
+| 新建工程对话框（NewProjectDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 480×330；表单行 = 标签 110px（等宽 14px 次要色）+ 控件；工程名 TextEditor（§5.8）；位置 Label（surface 底）+ "Browse..." 按钮（目录 FileChooser）；采样率 ComboBox（44.1/48/88.2/96 kHz，预选当前设备率）；位深 ComboBox（16/24/32，默认 24）；拷贝策略 CheckBox（§5.2b "Copy imported audio into the project folder"，默认勾选）；底部 "Cancel" / "Create Project"（accent 选中态） |
 | 导出对话框（ExportDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 500×320；输出文件 TextEditor + "Browse..."（*.wav 保存）；范围 ComboBox（Whole Project / Loop Region，无循环时禁用）；位深 ComboBox（默认工程位深）；采样率 ComboBox（首项 "Project (N Hz)" + 44.1/48/88.2/96 kHz，默认跟随工程）；底部 "Cancel" / "Export"。默认路径 `<工程目录>/Export/<工程名>.wav`（未保存工程 = 用户主目录） |
 
 ### 8.6 轨道色派生（TrackColor）
@@ -726,6 +739,10 @@ add_custom_command(TARGET Mixotype POST_BUILD
 | 33 | **欢迎语字号加大**（用户反馈迭代） | `fontTitle` 28px | **40px**（全局字号档位同步调整：13/14/15/16/18/20/**40**px） | 用户反馈：欢迎语字号太小，要求效果明显。图标保持 105px 不变（= 40px 字号 ×2.625）；问候语在图标行高（105px）内垂直居中。`fontTitle` 仅欢迎页使用，无其他影响 |
 | 34 | **图标绘制防锯齿（预缩放缓存）**（用户反馈迭代） | `getAppIcon()` 返回 1024×1024 原图，欢迎页/标题栏经渲染器 `drawImageWithin` 单次缩到 105/18px 绘制（默认 medium 插值）——大幅缩小锯齿明显 | **新增 `getAppIcon(int size)`**：渐进式减半缩放（每步面积平均 box 滤波，与 CMake 构建期 ico 生成器 `rescaleImageForIcon` 同款）后 high（bicubic）最终收尾，按尺寸缓存于 `MixotypeLookAndFeel` 静态 map；绘制点改为 1:1 blit 预缩放图，无二次插值。消息线程独占缓存，无需锁 | 用户反馈：图标在欢迎页（105px）与 ChromeWindow 标题栏（18px）锯齿非常明显。附赠收益：paint 变为 1:1 拷贝，比每次重采样更快。平台图标（ico）由构建期生成器生成，本就渐进式缩放，不受影响 |
 | 31 | **软件图标落地（logo.png）** | 欢迎页为 70×70 虚线占位框 + "M" 字（#30）；ChromeWindow 标题栏无图标（纯文字品牌字）；exe 无平台图标 | **产品图标 `src/Assets/logo.png`（1024×1024 深底方图）**：① exe 平台图标（任务栏/原生标题栏/资源管理器）经 CMake `ICON_BIG` 在**配置期**生成嵌入（Windows `icon.ico`、macOS `.icns`、iOS xcassets）——一次素材跨平台生效；② UI 绘制副本以**运行目录文件**分发（与字体同模式，构建时 POST_BUILD 拷贝），`MixotypeLookAndFeel::getAppIcon()` 惰性读取、缺失跳过绘制并记日志；③ 欢迎页虚线占位框**移除**、改绘真实图标（§8.7 产品图标行）；④ ChromeWindow 标题栏品牌字前新增 18px 产品图标（§5.13） | 用户提供正式图标设计并希望作为程序图标；**否决二进制数据嵌入**（`juce_add_binary_data` 拖慢每次构建），改"平台图标生成 + 运行目录文件"双通道（与字体分发哲学一致） |
+| 35 | **新建工程拷贝策略改为 CheckBox** | 拷贝开关与 M/S/B 同用 §5.2 扁平开关样式（全 UI 唯一 ToggleButton 长文本场景，观感与"开关按钮"不符） | **新增 CheckBox 样式（§5.2b）**：14×14 圆角方框 + 勾选态 `--accent` 填充与白色对勾 + 左侧标签文字；`drawToggleButton` 按组件命名（`setName("CheckBox")`）分派，其余 ToggleButton 不受影响 | 用户需求：表单选项应呈现为复选钮而非开关芯片。样式沿用 §8.5 自动化参数选择器复选框的既有视觉（方框尺寸/圆角/填充/边框同规格），仅补充白色对勾与文字色变化 |
+| 36 | **混音台名称区移到底部** | 名称区位于通道条**顶部**（20px） | **移到底部**：推子之下 2px 间隔、20px 名称区（轨道色/静音变体背景，Master 为 accent 条）；路由/插槽/推子布局不变 | 用户需求：通道条名称应在底部（贴近推子，常见于硬件台与主流 DAW）。布局改动仅 `MixerStrips` 的 paint/resized 两处（普通条与 Master 条同步） |
+| 37 | **拖放导入异步化（骨架 + 加载图标）** | 拖放导入在消息线程同步执行拷贝 + SRC 转换，多文件时 UI 卡死 | **立即放置骨架 clip**（无波形、`Clip::loading`，长度按文件头估算），显示旋转弧形加载图标（§8.1）；拷贝 + 重采样移至**单后台线程逐个执行**（`ProjectManager` 导入队列），完成经消息线程换入真实数据（`Track::setClipData`），失败则移除骨架。菜单导入与 `clip.import` RPC 仍同步 | 用户需求：拖动导入许多音轨后程序外观无响应。骨架模型与音频线程兼容（`renderClips` 对空 samples 跳过）；轨道数/编辑/撤销均不受影响（`loading` 为瞬态字段不落盘） |
+| 38 | **拖放预览改为骨架指示** | 拖入时仅高亮鼠标所在 lane（`--accent` 25% + 描边），多文件/新轨道无指示，落点不可预知 | **每个文件一个半透明骨架**（§8.1 拖放预览行），进入视图立即显示、随鼠标实时移动；多文件按落点分轨预览，未创建轨道用 `--accent` 显示在将出现的位置；编组轨红色拒绝框。预览与 `filesDropped` 共用 `ArrangementView::dropTargetLanes` 解析，所见即所得 | 用户需求：进入编排视图即应看到骨架与导入位置指示，多个文件应有各自轨道上的多个骨架（即使轨道尚未创建）。文件长度在 `fileDragEnter` 读头估算一次并缓存，paint 不做 I/O |
 
 ## 11. 设计决策溯源
 

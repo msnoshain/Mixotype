@@ -40,6 +40,40 @@ namespace
     // Pre-scaled icon variants, one per requested size (see getAppIcon(int));
     // message-thread only, so no locking needed.
     std::map<int, juce::Image> scaledAppIcons;
+
+    // Checkbox style (UiDesign.md §5.2b) for toggles opted in by naming
+    // themselves "CheckBox" (see drawToggleButton): a 14×14 rounded box with
+    // a check mark and a left-aligned label, instead of the semantic M/S/B
+    // chip. Off: surface fill + default border; on: accent fill + white check.
+    void drawCheckBox(juce::Graphics& g, const juce::ToggleButton& button)
+    {
+        const auto bounds = button.getLocalBounds();
+        const auto box = juce::Rectangle<int>(0, (bounds.getHeight() - 14) / 2, 14, 14);
+
+        g.setColour(button.getToggleState() ? MixotypeLookAndFeel::accentColour
+                                            : MixotypeLookAndFeel::surfaceColour);
+        g.fillRoundedRectangle(box.toFloat(), MixotypeLookAndFeel::radiusMd);
+        g.setColour(MixotypeLookAndFeel::borderColour);
+        g.drawRoundedRectangle(box.toFloat().reduced(0.5f), MixotypeLookAndFeel::radiusMd, 1.0f);
+
+        if (button.getToggleState())
+        {
+            // White two-segment check mark inside the box
+            juce::Path check;
+            check.startNewSubPath((float) box.getX() + 3.0f, (float) box.getCentreY());
+            check.lineTo((float) box.getX() + 6.0f, (float) box.getBottom() - 3.0f);
+            check.lineTo((float) box.getRight() - 3.0f, (float) box.getY() + 3.0f);
+            g.setColour(MixotypeLookAndFeel::textOnAccent());
+            g.strokePath(check, juce::PathStrokeType(1.8f));
+        }
+
+        g.setColour(button.getToggleState() ? MixotypeLookAndFeel::textColour
+                                            : MixotypeLookAndFeel::textSecondary);
+        g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
+        g.drawText(button.getButtonText(), box.getRight() + 8, 0,
+                   bounds.getWidth() - box.getRight() - 8, bounds.getHeight(),
+                   juce::Justification::centredLeft);
+    }
 }
 
 const juce::Image& MixotypeLookAndFeel::getAppIcon()
@@ -235,6 +269,14 @@ void MixotypeLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& 
 void MixotypeLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
                                            bool highlighted, bool down)
 {
+    // Checkbox variant for form options (e.g. the new-project copy policy):
+    // components opt in by naming themselves "CheckBox" (UiDesign.md §5.2b).
+    if (button.getName() == "CheckBox")
+    {
+        drawCheckBox(g, button);
+        return;
+    }
+
     // §5.2 toggle buttons: surface + secondary-colour text when off; functional-colour
     // background + on-accent text when on. The functional colour is dispatched by button
     // semantics: M = mute red, S = solo yellow, B = bypass orange, anything else

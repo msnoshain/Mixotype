@@ -195,6 +195,11 @@ void ArrangementView::timerCallback()
     // no-op while nothing changed.
     updateScrollbars();
 
+    // Start the background import for any skeleton clip that is not queued
+    // yet (the drop handler adds skeletons; this scan also re-queues the
+    // ones restored by undo/redo).
+    projectManager.scanAndEnqueueLoadingClips();
+
     // Keep the strip sliders in step with wheel/menu zooming (skip while the
     // user is dragging them).
     if (!zoomSliderDragging)
@@ -262,18 +267,71 @@ void ArrangementView::paint(juce::Graphics& g)
     // Loop region shading over the lanes
     drawLoopRegion(g, content);
 
-    // OS drag & drop preview: highlight the drop lane
-    if (dragOver)
+    // OS drag & drop preview: one skeleton clip per dragged file, at the
+    // exact lanes/position the drop will use (dropTargetLanes is shared with
+    // filesDropped). Half-transparent fill + dashed outline marks the
+    // preview; lanes beyond the track count show where new tracks would be
+    // created (accent colour). A drop on a group track shows a red reject
+    // frame instead.
+    if (dragOver && !dragFiles.isEmpty())
     {
-        const int lane = laneForY((float) dragOverPos.y);
-        auto* track = trackForLane(lane);
-        if (track != nullptr)
+        const auto tracks = engine.getAllTracks();
+        const auto lanes = dropTargetLanes(tracks, dragFiles, dragOverPos.y);
+        const float startX = sampleToX(
+            snapTime(juce::jmax<juce::int64>(0, xToSample((float) dragOverPos.x))));
+
+        if (lanes.empty())
         {
-            const auto laneRect = laneRectFor(lane, content);
-            g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.25f));
-            g.fillRect(laneRect);
-            g.setColour(MixotypeLookAndFeel::accentColour);
-            g.drawRect(laneRect, 1);
+            const int lane = laneForY((float) dragOverPos.y);
+            if (lane >= 0)
+            {
+                const auto laneRect = laneRectFor(lane, content);
+                g.setColour(MixotypeLookAndFeel::stateError.withAlpha(0.18f));
+                g.fillRect(laneRect);
+                g.setColour(MixotypeLookAndFeel::stateError);
+                g.drawRect(laneRect, 1);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < dragFiles.size(); ++i)
+            {
+                const int lane = lanes[i];
+                const auto laneRect = laneRectFor(lane, content);
+                // Clamp the preview to the view: a minutes-long file at high
+                // zoom would be billions of pixels wide, and the dashed
+                // outline is generated on the FULL path (a huge
+                // createDashedStroke would hang the UI). The visible width
+                // plus a little overshoot is all the preview needs.
+                const float viewOvershoot = (float) content.getWidth() + 40.0f;
+                auto skeleton = juce::Rectangle<float>(
+                    startX, (float) laneRect.getY() + 8,
+                    juce::jmin(viewOvershoot,
+                               juce::jmax(2.0f, (float) dragLengths[i] * (float) samplesPerPixel)),
+                    (float) laneRect.getHeight() - 16);
+
+                const bool isNewTrack = lane >= (int) tracks.size();
+                g.setColour((isNewTrack ? MixotypeLookAndFeel::accentColour
+                                        : tracks[lane]->getColors().waveform)
+                                .withAlpha(0.45f));
+                g.fillRoundedRectangle(skeleton, MixotypeLookAndFeel::radiusSm);
+
+                // Dashed outline marks the preview (JUCE 9 has no
+                // drawDashedPath; stroke a created dashed stroke instead).
+                g.setColour(juce::Colours::white.withAlpha(0.4f));
+                juce::Path outline;
+                outline.addRoundedRectangle(skeleton, MixotypeLookAndFeel::radiusSm);
+                const float dashes[] = { 4.0f, 3.0f };
+                juce::Path dashed;
+                juce::PathStrokeType(1.0f).createDashedStroke(dashed, outline, dashes, 2);
+                g.strokePath(dashed, juce::PathStrokeType(1.0f));
+
+                // File name (same label style as the real clips)
+                g.setColour(juce::Colours::black.withAlpha(0.6f));
+                g.setFont(juce::Font(MixotypeLookAndFeel::smallFontSize));
+                g.drawText(juce::File(dragFiles[i]).getFileName(),
+                           skeleton.removeFromTop(16), juce::Justification::centred);
+            }
         }
     }
     g.restoreState();

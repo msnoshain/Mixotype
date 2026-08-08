@@ -27,7 +27,18 @@ namespace
 }
 
 ProjectManager::ProjectManager(Engine& e, PluginFactory& pf, juce::AudioDeviceManager& dm)
-    : engine(e), pluginFactory(pf), deviceManager(dm) {}
+    : engine(e), pluginFactory(pf), deviceManager(dm)
+{
+    importLoader = std::make_unique<ImportLoader>(*this);
+    importLoader->startThread();
+}
+
+ProjectManager::~ProjectManager()
+{
+    // Let the loader finish the file it is working on (or time out), then
+    // die: pending entries just no-op on the message thread afterwards.
+    importLoader->stopThread(5000);
+}
 
 void ProjectManager::attachUndoGesture(juce::Slider& slider, ProjectManager& pm,
                                        std::unique_ptr<UndoScope>& scope)
@@ -340,6 +351,135 @@ int ProjectManager::importClip(int trackId, const juce::File& source,
     if (auto* track = engine.getTrack(trackId))
         return track->getClipCount() - 1;
     return -1;
+}
+
+//==============================================================================
+// Async import (drag & drop): skeleton clips are added by the UI, the heavy
+// work runs here on one background thread, results are applied on the
+// message thread.
+
+void ProjectManager::scanAndEnqueueLoadingClips()
+{
+    // Message thread (called from the arrangement view's timer). Every
+    // skeleton clip (loading flag, no samples yet) is queued for the import
+    // worker unless an entry for it is already queued. The scan is what
+    // starts dropped imports; it also re-queues skeletons restored by
+    // undo/redo, which never pass through the drop handler again.
+    for (auto* track : engine.getAllTracks())
+    {
+        if (track->getType() == Track::Type::Group)
+            continue; // group tracks never hold clips
+
+        const int trackId = track->getId();
+        track->forEachClip([&](int index, const Clip& clip)
+        {
+            if (!clip.loading || clip.samples != nullptr)
+                return;
+
+            const juce::ScopedLock lock(importQueueLock);
+            for (const auto& queued : importQueue)
+                if (queued.trackId == trackId && queued.clipIndex == index)
+                    return; // already queued
+            importQueue.push_back(makePendingImport(trackId, index, juce::File(clip.filePath)));
+            importLoader->notify();
+        });
+    }
+}
+
+ProjectManager::PendingImport ProjectManager::makePendingImport(int trackId, int clipIndex,
+                                                                const juce::File& source)
+{
+    // Capture the import policy and the project folders now (message
+    // thread); the project may change while the file loads.
+    PendingImport job;
+    job.trackId = trackId;
+    job.clipIndex = clipIndex;
+    job.source = source;
+    job.projectDir = currentFile.getParentDirectory();
+    job.audioFolder = getAudioFolder();
+    job.cacheFolder = getCacheFolder();
+    job.copyAudio = copyAudioOnImport;
+    job.targetRate = engine.getEffectiveSampleRate();
+    return job;
+}
+
+void ProjectManager::runImportLoader()
+{
+    // One file at a time ("imports load gradually, clip by clip").
+    while (!importLoader->threadShouldExit())
+    {
+        PendingImport job;
+        bool hasJob = false;
+        {
+            const juce::ScopedLock lock(importQueueLock);
+            if (!importQueue.empty())
+            {
+                job = importQueue.front();
+                importQueue.pop_front();
+                hasJob = true;
+            }
+        }
+
+        if (!hasJob)
+        {
+            importLoader->wait(500); // sleeps until notified (or the exit check)
+            continue;
+        }
+
+        processImport(job);
+    }
+}
+
+void ProjectManager::processImport(const PendingImport& job)
+{
+    // Mirrors importClip's steps 1-2, off the message thread: copy the
+    // ORIGINAL audio into the project's Audio/ folder whenever the captured
+    // policy asks for it, then load resampled to the playback rate (SRC
+    // cache under Cache/, created on demand).
+    juce::File stored = job.source;
+    if (job.copyAudio && job.audioFolder != juce::File{}
+        && !job.source.isAChildOf(job.projectDir))
+    {
+        if (job.audioFolder.createDirectory().wasOk())
+        {
+            const auto dest = job.audioFolder.getChildFile(job.source.getFileName())
+                                  .getNonexistentSibling();
+            if (job.source.copyFileTo(dest))
+                stored = dest;
+            else
+                MIXO_LOG("project: could not copy " << job.source.getFileName()
+                        << " into " << job.audioFolder.getFullPathName());
+        }
+    }
+
+    std::shared_ptr<juce::AudioBuffer<float>> samples;
+    if (job.cacheFolder != juce::File{})
+        samples = AudioFileUtils::loadAudioFileWithCache(stored, job.targetRate, job.cacheFolder);
+    else
+        samples = AudioFileUtils::loadAudioFile(stored, job.targetRate);
+
+    if (samples == nullptr)
+    {
+        // Unloadable file: drop the skeleton clip on the message thread.
+        const juce::String name = job.source.getFileName();
+        juce::MessageManager::callAsync([this, job, name]
+        {
+            engine.removeClipFromTrack(job.trackId, job.clipIndex);
+            MIXO_LOG("import: failed to load " << name << " (skeleton clip removed)");
+        });
+        return;
+    }
+
+    const juce::String storedPath = job.projectDir.isDirectory()
+                                        && stored.isAChildOf(job.projectDir)
+                                        ? stored.getRelativePathFrom(job.projectDir)
+                                        : stored.getFullPathName();
+    juce::MessageManager::callAsync([this, job, samples, storedPath]
+    {
+        // No-ops when the skeleton was replaced/undone in the meantime.
+        engine.setClipDataOnTrack(job.trackId, job.clipIndex, samples,
+                                  storedPath, (juce::int64) samples->getNumSamples());
+    });
 }
 
 juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOptions& options)

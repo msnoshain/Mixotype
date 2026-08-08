@@ -90,6 +90,15 @@ namespace AudioFileUtils
         return reader->sampleRate;
     }
 
+    juce::int64 getLengthInSamplesOf(const juce::File& file, double targetSampleRate)
+    {
+        std::unique_ptr<juce::AudioFormatReader> reader(getFormatManager().createReaderFor(file));
+        if (reader == nullptr || reader->sampleRate <= 0.0)
+            return 0;
+        const double rateRatio = targetSampleRate > 0.0 ? targetSampleRate / reader->sampleRate : 1.0;
+        return (juce::int64) std::round((double) reader->lengthInSamples * rateRatio);
+    }
+
     std::shared_ptr<juce::AudioBuffer<float>> loadAudioFile(const juce::File& file,
                                                             double targetSampleRate)
     {

@@ -281,6 +281,24 @@ bool Track::setClipFades(int index, int fadeInSamples, int fadeOutSamples,
     }, currentBlockCount);
 }
 
+bool Track::setClipData(int index, std::shared_ptr<juce::AudioBuffer<float>> samples,
+                        const juce::String& filePath, juce::int64 length,
+                        juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [samples, filePath, length](Clip& clip) -> bool
+    {
+        // Only fill a clip that still awaits its load: an undo/redo or an
+        // edit may have replaced the skeleton in the meantime.
+        if (!clip.loading || clip.samples != nullptr)
+            return false;
+        clip.loading = false;
+        clip.samples = samples;
+        clip.filePath = filePath;
+        clip.length = juce::jmax<juce::int64>(1, length);
+        return true;
+    }, currentBlockCount);
+}
+
 std::vector<Clip> Track::getClips() const
 {
     const juce::ScopedLock lock(controlLock);

@@ -39,6 +39,11 @@ public:
 
     Track* addTrack(Track::Type type = Track::Type::Audio);
     Track* addTrack(Track::Type type, int explicitId);
+    // Bulk creation for drag & drop: creates `count` tracks with ONE
+    // topology update at the end (per-track rebuilds would stall the UI when
+    // dropping many files onto an empty arrangement). Tracks get consecutive
+    // ids and are appended at the end of the order.
+    std::vector<Track*> addTracks(int count, Track::Type type = Track::Type::Audio);
     void removeTrack(int trackId);
     void clearAllTracks();
     Track* getTrack(int trackId);
@@ -89,6 +94,11 @@ public:
     bool resizeClipOnTrack(int trackId, int index, juce::int64 newStart, juce::int64 newLength);
     bool setClipLevelOnTrack(int trackId, int index, float level);
     bool setClipFadesOnTrack(int trackId, int index, int fadeInSamples, int fadeOutSamples);
+    // Fills in the audio of a skeleton clip after its background import
+    // finished (message thread; no-ops when the clip is no longer pending).
+    bool setClipDataOnTrack(int trackId, int index,
+                            std::shared_ptr<juce::AudioBuffer<float>> samples,
+                            const juce::String& filePath, juce::int64 length);
 
     // Master bus. Volume/pan/mute/solo live on the master Track (id
     // masterTrackId); the fader/pan are applied by its TrackGainNode. The
@@ -166,6 +176,10 @@ public:
     juce::AudioProcessorGraph& getGraph() { return graph; }
 
 private:
+    // Creates one track and appends it to the track vector. engineLock must
+    // be held (shared by addTrack and addTracks); returns the new track.
+    Track* createTrackLocked(Track::Type type, int explicitId);
+
     // ---- Automation targets ----
     // The audio thread cannot take controlLock to read Track::plugins /
     // Track::sends, so the graph build publishes a lock-free snapshot of the

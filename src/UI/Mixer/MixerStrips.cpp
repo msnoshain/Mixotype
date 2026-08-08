@@ -391,12 +391,12 @@ void MixerPanel::TrackStrip::paint(juce::Graphics& g)
     const bool isMuted = track->isMuted();
     g.fillAll(MixotypeLookAndFeel::panelColour);
 
-    // Name area (top 20px, matching nameLabel's bounds in resized): painted
+    // Name area (bottom 20px, matching nameLabel's bounds in resized): painted
     // with the track's own colour, like the colour bar in the track list
     // (prototype .strip-name: track-colour background). 20px fits a 14px Bold
     // track name (scales with the font scale; UiDesign.md §6.6).
     g.setColour(isMuted ? colors.muted : colors.base);
-    g.fillRect(juce::Rectangle<int>(0, 0, getWidth(), 20));
+    g.fillRect(juce::Rectangle<int>(0, getHeight() - 20, getWidth(), 20));
 
     // Section label (prototype .section-label): 12px monospace SemiBold,
     // secondary colour.
@@ -424,15 +424,17 @@ void MixerPanel::TrackStrip::drawMeter(juce::Graphics& g)
 void MixerPanel::TrackStrip::resized()
 {
     // Fixed-width strip (UiDesign.md §6.6), top to bottom:
-    // name area 20px → routing combo 24px → INSERT section (24px label row
-    // + slot list) → splitter → SENDS section → splitter → M/S 28px → pan
-    // 22px → fader (remaining height; the level meter is fused into the
-    // fader area). The name area / label rows scale up with the font scale
-    // (UiDesign.md §6.6, deviation log #14).
+    // routing combo 24px → INSERT section (24px label row + slot list) →
+    // splitter → SENDS section → splitter → M/S 28px → pan 22px → fader
+    // (remaining height; the level meter is fused into the fader area) →
+    // name area 20px at the bottom. The name area / label rows scale up with
+    // the font scale (UiDesign.md §6.6, deviation log #14).
     auto area = getLocalBounds();
 
-    nameLabel.setBounds(area.removeFromTop(20));
-    area.removeFromTop(2);
+    // Reserve the bottom name area first so the sections above keep their
+    // fixed heights.
+    nameLabel.setBounds(area.removeFromBottom(20));
+    area.removeFromBottom(2);
 
     outputRouting.setBounds(area.removeFromTop(24).reduced(4, 1)); // §5.7 routing combo 24px
     area.removeFromTop(2);
@@ -658,7 +660,7 @@ void MixerPanel::MasterStrip::paint(juce::Graphics& g)
     // is accent-coloured to mark the master's identity (UiDesign.md §6.6).
     g.fillAll(MixotypeLookAndFeel::panelColour);
     g.setColour(MixotypeLookAndFeel::accentColour);
-    g.fillRect(juce::Rectangle<int>(0, 0, getWidth(), 20));
+    g.fillRect(juce::Rectangle<int>(0, getHeight() - 20, getWidth(), 20));
 
     // Section labels (prototype .section-label): 12px monospace SemiBold,
     // secondary colour.
@@ -684,19 +686,20 @@ void MixerPanel::MasterStrip::drawMeter(juce::Graphics& g)
 
 void MixerPanel::MasterStrip::resized()
 {
-    // Master strip (UiDesign.md §6.6), top to bottom: accent name bar 20px →
-    // INSERT section (24px label row + pre-fader slot list) → splitter →
-    // POST-FADER section (24px label row + post-fader slot list) → splitter →
-    // M/S 28px → pan 22px → fader (remaining, min 130px) with the level meter
-    // column on its left. The POST-FADER section sits where the track strips'
-    // send section sits, and the two splitter bars behave the same
-    // (computeStripHeightBudget + panel-level userInsertH/userFaderH), so the
-    // master's section heights track the other channels' layout. No routing
-    // combo and no sends: the master is the terminal output.
+    // Master strip (UiDesign.md §6.6), top to bottom: INSERT section (24px
+    // label row + pre-fader slot list) → splitter → POST-FADER section (24px
+    // label row + post-fader slot list) → splitter → M/S 28px → pan 22px →
+    // fader (remaining, min 130px) with the level meter column on its left →
+    // accent name bar 20px at the bottom. The POST-FADER section sits where
+    // the track strips' send section sits, and the two splitter bars behave
+    // the same (computeStripHeightBudget + panel-level userInsertH/
+    // userFaderH), so the master's section heights track the other channels'
+    // layout. No routing combo and no sends: the master is the terminal
+    // output.
     auto area = getLocalBounds();
 
-    nameLabel.setBounds(area.removeFromTop(20));
-    area.removeFromTop(2);
+    nameLabel.setBounds(area.removeFromBottom(20));
+    area.removeFromBottom(2);
 
     static constexpr int labelHeight = 24;  // section label row
     static constexpr int panHeight = 22;

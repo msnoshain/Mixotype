@@ -80,6 +80,8 @@ NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
     addAndMakeVisible(bitDepthBox);
 
     // --- Copy-audio policy (default on: project stays self-contained) ---
+    // Named "CheckBox" to opt into the checkbox style (UiDesign.md §5.2b).
+    copyAudioToggle.setName("CheckBox");
     copyAudioToggle.setButtonText("Copy imported audio into the project folder");
     copyAudioToggle.setToggleState(true, juce::dontSendNotification);
     copyAudioToggle.setTooltip("When enabled, importing a file copies the ORIGINAL audio "
