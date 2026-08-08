@@ -78,36 +78,31 @@ wsl -e bash -lc "cd /mnt/<盘>/<解压目录> && nohup ./Mixotype >/tmp/mixotype
 
 ## README 模板
 
+面向**真实 Linux 用户**的分发说明：不提 WSL/Windows，只描述 Linux 环境下的安装、运行与行为。语言风格与用户实际交付的 README 保持一致（当前为中文）。
+
 ```text
-Mixotype (Linux Release) - 运行说明
+Mixotype (Linux Release)
 ====================================
 
 Mixotype 是一款面向 AI 自动混音的数字音频工作站（DAW）。本包为 Linux
-(x86-64) Release 版，通过 WSL 在 Windows 上运行，窗口经 WSLg 显示到
-Windows 桌面。
+(x86-64) Release 版。
 
 一、环境要求
 ------------
-1. Windows 10/11 已安装 WSL2，并启用 WSLg（GUI 支持）：
-   wsl --update        # 确保 WSL 为最新版
-   wsl --status        # 确认 WSL 版本为 2
-2. 安装系统依赖（在 WSL 发行版内执行一次）：
-   sudo apt install libasound2 libpulse0 libfreetype6 libfontconfig1 \
-                    libx11-6 libxrandr2 libxinerama1 libxcursor1 \
-                    libxext6 libxrender1 libxi6
-   （只装运行时库即可；若提示缺失其他库，按提示补装。）
+x86-64 Linux 发行版 + 图形环境（X11/Wayland）。安装运行依赖
+（Debian/Ubuntu）：
 
-二、启动
---------
-在 Windows 终端（PowerShell / CMD）执行：
+  sudo apt install libasound2 libpulse0 libfreetype6 libfontconfig1 \
+                   libx11-6 libxrandr2 libxinerama1 libxcursor1 \
+                   libxext6 libxrender1 libxi6
 
-   wsl -e /mnt/c/<解压路径>/Mixotype
+其他发行版按包管理器安装等效包（缺失库时 `ldd ./Mixotype` 可查看）。
 
-也可以先进入 WSL 再运行：
+二、安装与启动
+--------------
+解压本包后，在终端进入目录执行：
 
-   wsl
-   cd /mnt/d/tools/Mixotype-Linux-Release
-   ./Mixotype
+  ./Mixotype
 
 首次启动会经历数秒启动序列（音频设备 -> 引擎 -> 插件扫描），随后进入
 欢迎页，新建工程即可使用。
@@ -123,24 +118,19 @@ Windows 桌面。
 四、程序行为说明
 ----------------
 - 便携运行：日志（logs/）、插件扫描缓存（plugin-list.xml）、崩溃报告
-  （crashes/）均生成在可执行文件所在目录，随拷随用。
-- 音频：WSL 内没有真实声卡，程序使用 PulseAudio 虚拟设备——混音、
-  导出等功能完整可用，但本机无声。如需真实音频，请将工程导入 Windows
-  版 Mixotype 或使用带声卡直通的 WSL 配置。
-- AI 控制接口：程序启动后监听 TCP 127.0.0.1:9832（JSON-RPC 2.0）。
-  WSL2 默认开启 localhost 转发，Windows 上的任何程序可直接连接
-  127.0.0.1:9832 控制本程序，接口手册见项目 docs/CONTROL_API.md。
-- 插件：首次启动自动扫描 WSL 内的 VST3 插件（~/.vst3、/usr/lib/vst3 等
-  目录）；未安装任何插件时显示 0 个属正常。
+  （crashes/）均生成在可执行文件所在目录，随拷随用；卸载即删除目录。
+- 音频：使用系统默认音频设备（ALSA/PulseAudio/Jack），可在菜单
+  "Audio Settings" 中调整设备与缓冲。
+- AI 控制接口：程序启动后监听本机 TCP 127.0.0.1:9832（JSON-RPC 2.0），
+  AI 程序可连接控制，接口手册见项目 docs/CONTROL_API.md。
+- 插件：首次启动自动扫描系统 VST3 插件目录（~/.vst3、/usr/lib/vst3、
+  /usr/local/lib/vst3 等）；未安装任何插件时显示 0 个属正常。
 - 退出：关闭主窗口即可；JSON-RPC 客户端断开连接不会影响程序运行。
 
 五、常见问题
 ------------
-1. 启动后无窗口：
-   确认 WSLg 可用（wsl --status 应显示 "WSLg: 1.x.x"）；
-   wsl --shutdown 后重新启动。
-2. 提示缺少动态库：
-   按第一节安装依赖，或运行 `ldd ./Mixotype` 查看缺失项后补装。
+1. 启动后无窗口：确认图形环境（DISPLAY/Wayland）正常。
+2. 提示缺少动态库：运行 `ldd ./Mixotype` 查看缺失项，按第一节补装。
 3. 想卸载：直接删除本目录即可（无注册表、无系统级安装）。
 ```
 
