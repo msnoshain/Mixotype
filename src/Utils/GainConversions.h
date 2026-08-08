@@ -74,21 +74,27 @@ inline float normalizedToGain(float normalized)
 }
 
 // Linear peak magnitude → normalized meter level [0..1] on a dB scale with
-// 0 dBFS (linear 1.0) pinned to the top and -60 dBFS at the bottom. Four
-// segments get progressively finer towards the top, so a mastered song
-// peaking at -2..-3 dBFS reads high on the bar (~88-93%):
+// 0 dBFS (linear 1.0) pinned to the top and -60 dBFS at the bottom. The
+// most-used range 0..-30 dBFS occupies the top 75% of the travel. The top
+// 20% covers 0..-12 dBFS, so the windowed-RMS level of loud material (RMS
+// sits ~8-10 dB below its peaks) still reaches into it (UiDesign.md §8.2):
 //   linear 1.000 ( 0 dBFS)   → 1.00 (top)
-//   linear 0.707 (-3 dBFS)   → 0.90
-//   linear 0.500 (-6 dBFS)   → 0.80
-//   linear 0.250 (-12 dBFS)  → 0.60
-//   linear 0.063 (-24 dBFS)  → 0.33
+//   linear 0.501 (-6 dBFS)   → 0.90
+//   linear 0.251 (-12 dBFS)  → 0.80
+//   linear 0.032 (-30 dBFS)  → 0.25
 //   linear 0.001 (-60 dBFS)  → 0.00 (bottom)
 // Below -60 dBFS the bar reads empty (bottom).
+//
+// Note: the middle segments used to interpolate with (lowerPos - upperPos)
+// instead of (upperPos - lowerPos), which inverted them - every level between
+// -6 and -24 dBFS lit the bar to 80-100% and the bands were misplaced. The
+// segment formula below keeps (upperPos - lowerPos), matching the fader
+// functions above.
 inline float peakToMeterLevel(float linearPeak)
 {
-    constexpr float neg6Pos  = 0.80f;   // -6 dBFS position
-    constexpr float neg12Pos = 0.60f;   // -12 dBFS position
-    constexpr float neg24Pos = 0.33f;   // -24 dBFS position
+    constexpr float neg6Pos  = 0.90f;   // -6 dBFS position
+    constexpr float neg12Pos = 0.80f;   // -12 dBFS position (top 20% covers 0..-12 dBFS)
+    constexpr float neg30Pos = 0.25f;   // -30 dBFS position (0..-30 dB spans the top 75%)
     constexpr float floorDb  = -60.0f;  // display floor
 
     if (linearPeak <= 1e-6f)
@@ -99,10 +105,10 @@ inline float peakToMeterLevel(float linearPeak)
     if (dBfs >= -6.0f)
         return 1.0f + (dBfs / 6.0f) * (1.0f - neg6Pos);
     if (dBfs >= -12.0f)
-        return neg6Pos + ((dBfs + 6.0f) / 6.0f) * (neg12Pos - neg6Pos);
-    if (dBfs >= -24.0f)
-        return neg12Pos + ((dBfs + 12.0f) / 12.0f) * (neg24Pos - neg12Pos);
+        return neg6Pos + ((dBfs + 6.0f) / 6.0f) * (neg6Pos - neg12Pos);
+    if (dBfs >= -30.0f)
+        return neg12Pos + ((dBfs + 12.0f) / 18.0f) * (neg12Pos - neg30Pos);
     if (dBfs < floorDb)
         return 0.0f;
-    return (dBfs - floorDb) / (-24.0f - floorDb) * neg24Pos;
+    return (dBfs - floorDb) / (-30.0f - floorDb) * neg30Pos;
 }

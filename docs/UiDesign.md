@@ -571,7 +571,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 面板头 | 24px，"MIXER" 等宽 12px SemiBold 次要色 + 底部 1px `--divider` |
 | 名称区 | **条底部 20px**（轨道色背景，静音用 muted 变体）、白字 14px Bold |
 | 分割条 | 4px `--bg-hover`；悬停 `--accent-muted` 35% |
-| 峰值表 | **推子左侧 12px 列**（1px 圆角、`--bg-surface` 底，高度随推子区）；**dB 对数刻度**（`peakToMeterLevel`，`GainConversions.h`）：0 dBFS = 条顶、-60 dBFS = 条底，四段渐密（-6/-12/-24 dBFS 参考点：顶部 20% 只含 6 dB、底部 36% 含 36 dB）——越靠顶越精细；填充三色带按 dBFS 参考点：绿 < -12 dBFS、黄 -12~-6 dBFS、红 ≥ -6 dBFS（红带在顶端） |
+| 峰值表 | **推子左侧 12px 列**（1px 圆角、`--bg-surface` 底，高度随推子区）；**dB 对数刻度**（`peakToMeterLevel`，`GainConversions.h`）：0 dBFS = 条顶、-60 dBFS = 条底，**常用区段 0~-30 dBFS 占顶部 75%**，**顶部 20% 覆盖 0~-12 dBFS**（参考点 -6/-12/-30 dBFS 位于 0.90/0.80/0.25）——大响度素材的窗口 RMS 电平（一般低于峰值 8~10 dB）仍能进入顶部区；**检测为窗口 RMS**（`LevelDetector.h`：逐 block RMS + **20ms** 单极点平滑，接入 `TrackGainNode` 与 master 总线计量）——响应灵敏又无逐 block 抖动（差异记录 #39）；填充三色带按 dBFS 参考点：绿 < -12 dBFS、黄 -12~-6 dBFS、红 ≥ -6 dBFS（红带在顶端，红/黄带各占 10%） |
 | 音量推子 | 轨道为**细白线**：2px 宽、纯白 90%（`--text` 白线）、居中于推子列；**滑动时不对轨道着色**（无 accent 填充，拇指位置即值）；**拇指 20×14**（宽/低，真实推子比例）、`--text` 填充、3px 圆角；**行程为 dB 对数刻度**（滑杆内部 0..1 归一化，`gainToNormalized`/`normalizedToGain` 双向转换，二者精确互逆）：+6 dB = 顶端、**0 dB 线在行程 3/4 处（顶端下 1/4）**、底端 = -∞ 静音；四段各 25% 行程（+6~0 / 0~-12 / -12~-24 / -24~-70 dB），零线附近最精细 |
 | Master Strip | 与普通通道条统一：面板色底 + **底部 20px `--accent` 条** + textOnAccent 白字；含 INSERT/POST-FADER 插槽区（POST 与 Send 同位、可拖拽分割条）、M/S、Pan、左侧电平表列 + 推子 |
 
@@ -743,6 +743,7 @@ add_custom_command(TARGET Mixotype POST_BUILD
 | 36 | **混音台名称区移到底部** | 名称区位于通道条**顶部**（20px） | **移到底部**：推子之下 2px 间隔、20px 名称区（轨道色/静音变体背景，Master 为 accent 条）；路由/插槽/推子布局不变 | 用户需求：通道条名称应在底部（贴近推子，常见于硬件台与主流 DAW）。布局改动仅 `MixerStrips` 的 paint/resized 两处（普通条与 Master 条同步） |
 | 37 | **拖放导入异步化（骨架 + 加载图标）** | 拖放导入在消息线程同步执行拷贝 + SRC 转换，多文件时 UI 卡死 | **立即放置骨架 clip**（无波形、`Clip::loading`，长度按文件头估算），显示旋转弧形加载图标（§8.1）；拷贝 + 重采样移至**单后台线程逐个执行**（`ProjectManager` 导入队列），完成经消息线程换入真实数据（`Track::setClipData`），失败则移除骨架。菜单导入与 `clip.import` RPC 仍同步 | 用户需求：拖动导入许多音轨后程序外观无响应。骨架模型与音频线程兼容（`renderClips` 对空 samples 跳过）；轨道数/编辑/撤销均不受影响（`loading` 为瞬态字段不落盘） |
 | 38 | **拖放预览改为骨架指示** | 拖入时仅高亮鼠标所在 lane（`--accent` 25% + 描边），多文件/新轨道无指示，落点不可预知 | **每个文件一个半透明骨架**（§8.1 拖放预览行），进入视图立即显示、随鼠标实时移动；多文件按落点分轨预览，未创建轨道用 `--accent` 显示在将出现的位置；编组轨红色拒绝框。预览与 `filesDropped` 共用 `ArrangementView::dropTargetLanes` 解析，所见即所得 | 用户需求：进入编排视图即应看到骨架与导入位置指示，多个文件应有各自轨道上的多个骨架（即使轨道尚未创建）。文件长度在 `fileDragEnter` 读头估算一次并缓存，paint 不做 I/O |
+| 39 | **电平表行程重划与检测窗口**（用户反馈迭代） | #27 的刻度：参考点 -6/-12/-24 dBFS 位于 0.80/0.60/0.33；检测为逐 block 瞬时绝对值峰值（UI 30Hz 指数衰减），跳动过快 | **行程重划**：常用区段 **0~-30 dBFS 占顶部 75%**（参考点 -6/-12/-30 dBFS 位于 0.90/0.80/0.25，-60 dBFS 底端；**顶部 20% 覆盖 0~-12 dBFS**——经用户实听反馈迭代：初版参考点 0.85/0.70 下大响度歌曲的 RMS 进不了顶部 20%，上调后 RMS 电平（一般低于峰值 8~10 dB）可进入）；**检测改窗口 RMS**：新增 `src/Utils/LevelDetector.h`（逐 block RMS 跨通道取最大 + 单极点平滑，**20ms** 时间窗口——初版 300ms 经用户两轮反馈缩短至 100ms/20ms，实时安全无锁无分配），接入 `TrackGainNode`（每轨）与引擎回调（master 总线），RPC `outputPeak` 语义随之变为窗口 RMS 电平（ControlApi.md 已同步） | 用户反馈：电平大多数时候集中在顶部、且峰值跳动过快。行程重划把常用混音区段（0~-30 dB）铺满顶部 75% 行程、更精细；检测窗口让表头像 VU 表一样平缓移动。**顺带修复**：旧 `peakToMeterLevel` 中段两段插值方向写反（`lowerPos - upperPos` 而非 `upperPos - lowerPos`），-6~-24 dBFS 的电平被映射到 80~100%、黄带几乎不可见——正是"集中在顶部"的根因；重写后按 `upperPos - lowerPos`（与推子函数一致）并核对了分段连续性 |
 
 ## 11. 设计决策溯源
 

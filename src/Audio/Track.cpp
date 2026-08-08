@@ -618,11 +618,11 @@ void Track::prepareToPlay(double sampleRate_, int samplesPerBlock)
 
 void Track::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
-    processBlock(buffer, midiMessages, 0);
+    processBlock(buffer, midiMessages, 0, true);
 }
 
 void Track::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages,
-                         juce::int64 transportPosition)
+                         juce::int64 transportPosition, bool transportRunning)
 {
     // Group tracks are transparent to solo: a soloed child must be heard even
     // though the group itself is not soloed (solo enforcement happens at the
@@ -654,7 +654,13 @@ void Track::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& mid
     // anymore - they live in TrackGainNode, the graph node that follows this
     // track's plugin chain. Sends tap the signal in between (post-plugins,
     // pre-fader), which is why the fader must stay out of this node.
-    renderClips(buffer, transportPosition);
+    //
+    // Clips only play while the transport is running: the engine keeps
+    // processing the graph while paused (so plugin self-noise and live input
+    // stay live on the meters), but the frozen playhead must not emit a
+    // constant tone from the paused position.
+    if (transportRunning)
+        renderClips(buffer, transportPosition);
 }
 
 void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportPosition)

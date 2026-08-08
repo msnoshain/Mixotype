@@ -305,10 +305,20 @@ void Engine::audioDeviceIOCallbackWithContext(
     if (!rendering.load())
         drainCommandQueue();
 
-    if (playing.load() && !rendering.load())
+    if (!rendering.load())
     {
-        // Apply automation curves before rendering this block
-        updateAutomation();
+        // The graph runs on every block, playing or paused: while paused the
+        // meters keep tracking each track's real-time level (plugin self-noise
+        // and live input stay visible - UiDesign.md §8.2), so a plugin that
+        // keeps injecting analog noise is still metered. The playhead-bound
+        // parts stay transport-gated: automation application, clip playback
+        // (TrackProcessor gates renderClips on the playing flag, so the frozen
+        // playhead cannot emit a constant tone), position advance, and the
+        // device output / monitor write (paused = silent speakers).
+        const bool transportRunning = playing.load(std::memory_order_relaxed);
+
+        if (transportRunning)
+            updateAutomation();
 
         const auto graphIns = graph.getTotalNumInputChannels();
         const auto graphOuts = graph.getTotalNumOutputChannels();
@@ -327,17 +337,21 @@ void Engine::audioDeviceIOCallbackWithContext(
                 buffer.copyFrom(ch, 0, inputChannelData[ch], samples);
 
         graph.processBlock(buffer, midiMessages);
-        position.fetch_add(samples);
 
-        // Loop wrap: when the playhead passes the loop end, jump back to the
-        // start. Only live playback loops; offline renders do not wrap.
-        if (loopEnabled.load(std::memory_order_relaxed))
+        if (transportRunning)
         {
-            const auto loopEndVal = loopEnd.load(std::memory_order_relaxed);
-            if (loopEndVal > loopStart.load(std::memory_order_relaxed)
-                && position.load(std::memory_order_relaxed) >= loopEndVal)
-                position.store(loopStart.load(std::memory_order_relaxed),
-                               std::memory_order_relaxed);
+            position.fetch_add(samples);
+
+            // Loop wrap: when the playhead passes the loop end, jump back to
+            // the start. Only live playback loops; offline renders do not wrap.
+            if (loopEnabled.load(std::memory_order_relaxed))
+            {
+                const auto loopEndVal = loopEnd.load(std::memory_order_relaxed);
+                if (loopEndVal > loopStart.load(std::memory_order_relaxed)
+                    && position.load(std::memory_order_relaxed) >= loopEndVal)
+                    position.store(loopStart.load(std::memory_order_relaxed),
+                                   std::memory_order_relaxed);
+            }
         }
 
         // Publish the solo mix state before the next block: any track in solo
@@ -345,6 +359,8 @@ void Engine::audioDeviceIOCallbackWithContext(
         // The master bus is skipped: it is a group-type summing destination
         // and its own solo flag is decorative (soloing it would silence every
         // input and produce silence; child tracks enforce solo themselves).
+        // Published every block (not only while playing) so the meters keep
+        // respecting solo changes made while paused.
         {
             bool anySolo = false;
             if (auto* array = audioTrackArray.load(std::memory_order_acquire))
@@ -357,21 +373,25 @@ void Engine::audioDeviceIOCallbackWithContext(
             anySoloActive.store(anySolo, std::memory_order_relaxed);
         }
 
-        // Master meter level.
-        float peak = 0.0f;
-        for (int ch = 0; ch < juce::jmin(graphOuts, buffer.getNumChannels()); ++ch)
-            peak = juce::jmax(peak, buffer.getMagnitude(ch, 0, samples));
-        masterPeak.store(peak, std::memory_order_relaxed);
+        // Master meter level: windowed RMS over the master bus (LevelDetector),
+        // the same measurement as the per-track fader nodes - the bar moves
+        // smoothly instead of jumping with every transient.
+        masterLevelDetector.processBlock(buffer);
+        masterPeak.store(masterLevelDetector.getLevel(), std::memory_order_relaxed);
 
-        for (int ch = 0; ch < juce::jmin(graphOuts, numOutputChannels); ++ch)
-            if (outputChannelData[ch] != nullptr)
-                juce::FloatVectorOperations::copy(outputChannelData[ch],
-                                                  buffer.getReadPointer(ch), samples);
+        if (transportRunning)
+        {
+            for (int ch = 0; ch < juce::jmin(graphOuts, numOutputChannels); ++ch)
+                if (outputChannelData[ch] != nullptr)
+                    juce::FloatVectorOperations::copy(outputChannelData[ch],
+                                                      buffer.getReadPointer(ch), samples);
 
-        // Feed the master-bus output into the shared-memory monitor if enabled.
-        if (auto* monitor = audioMonitor.load(std::memory_order_relaxed))
-            monitor->writeAudioBlock(buffer.getArrayOfReadPointers(),
-                                     juce::jmin(graphOuts, buffer.getNumChannels()), samples);
+            // Feed the master-bus output into the shared-memory monitor if
+            // enabled.
+            if (auto* monitor = audioMonitor.load(std::memory_order_relaxed))
+                monitor->writeAudioBlock(buffer.getArrayOfReadPointers(),
+                                         juce::jmin(graphOuts, buffer.getNumChannels()), samples);
+        }
     }
 }
 
@@ -390,6 +410,7 @@ void Engine::audioDeviceAboutToStart(juce::AudioIODevice* device)
     graph.prepareToPlay(sampleRate, blockSize);
 
     tempBuffer.setSize(juce::jmax(1, juce::jmax(numIns, numOuts)), blockSize);
+    masterLevelDetector.prepare(sampleRate, blockSize);
 
     for (auto& track : tracks)
         track->prepareToPlay(sampleRate, blockSize);

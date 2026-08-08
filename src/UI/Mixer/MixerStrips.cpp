@@ -15,10 +15,12 @@ namespace
     // meterRect is the full desired bar area (the strips pass the fader
     // column, which the fader slider overlays - UiDesign.md §6.6 fader-meter
     // fusion). The bar grows on a dB scale (peakToMeterLevel, GainConversions):
-    // 0 dBFS at the top, -60 dBFS at the bottom, with four segments getting
-    // progressively finer towards the top (6 dB spans the top 20%). Band
-    // thresholds are dBFS reference points: green < -12 dBFS, yellow
-    // -12..-6 dBFS, red ≥ -6 dBFS (UiDesign.md §8.2).
+    // 0 dBFS at the top, -60 dBFS at the bottom, the most-used range
+    // 0..-30 dBFS spans the top 75%, and the top 20% covers 0..-12 dBFS so
+    // windowed-RMS loud material still reaches into it (reference points
+    // -6/-12/-30 dBFS at 0.90/0.80/0.25). Band thresholds are dBFS reference
+    // points: green < -12 dBFS, yellow -12..-6 dBFS, red ≥ -6 dBFS
+    // (UiDesign.md §8.2).
     void drawPeakMeter(juce::Graphics& g, float level, juce::Rectangle<int> meterRect)
     {
         meterRect = meterRect.reduced(1, 4);
@@ -36,10 +38,10 @@ namespace
         const float fullH = (float) meterRect.getHeight();
         // Band boundaries positioned by dBFS reference points (inverse of the
         // level mapping, so a level at a boundary lights exactly up to it):
-        // red ≥ -6 dBFS (top 20%), yellow -12..-6 dBFS, green < -12 dBFS.
-        // Bands are non-overlapping slices of the full bar, each clipped to
-        // the fill [fTop, bottom] — a low level therefore shows green, a hot
-        // level shows red at the top.
+        // red ≥ -6 dBFS (top 10%), yellow -12..-6 dBFS (next 10%), green
+        // < -12 dBFS (bottom 80%). Bands are non-overlapping slices of the
+        // full bar, each clipped to the fill [fTop, bottom] — a low level
+        // therefore shows green, a hot level shows red at the top.
         const float errY  = fullTop + fullH * (1.0f - peakToMeterLevel(0.5f));  //  -6 dBFS
         const float warnY = fullTop + fullH * (1.0f - peakToMeterLevel(0.25f)); // -12 dBFS
 

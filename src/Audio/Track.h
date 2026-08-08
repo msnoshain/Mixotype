@@ -250,7 +250,7 @@ public:
     void prepareToPlay(double sampleRate, int samplesPerBlock);
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages);
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages,
-                      juce::int64 transportPosition);
+                      juce::int64 transportPosition, bool transportRunning);
 
     // Control thread: destroy retired clip lists / plugin instances once the
     // audio thread has rendered enough blocks since their removal.

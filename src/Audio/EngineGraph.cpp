@@ -168,7 +168,7 @@ void Engine::rebuildGraph()
     for (auto& track : tracks)
     {
         trackNodes[track->getId()] =
-            graph.addNode(std::make_unique<TrackProcessor>(*track, &position));
+            graph.addNode(std::make_unique<TrackProcessor>(*track, &position, &playing, &rendering));
         trackGainNodes[track->getId()] =
             graph.addNode(std::make_unique<TrackGainNode>(*track));
     }

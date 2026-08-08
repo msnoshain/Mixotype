@@ -86,7 +86,7 @@ src/
 │   ├── Track.h/cpp               # 轨道：参数/颜色/片段/插件链（推子前+推子后）/发送列表（控制线程持有）
 │   ├── AutomationSystem.h/cpp    # 自动化曲线存储与插值
 │   ├── TrackProcessor.h          # Track 的图包装节点（含播放位置指针，片段混音）
-│   ├── TrackGainNode.h           # 每轨推子节点：volume/pan + 输出电平表（推子后插件链在其后取信号）
+│   ├── TrackGainNode.h           # 每轨推子节点：volume/pan + 输出电平表（窗口 RMS 计量，推子后插件链在其后取信号）
 │   ├── PluginProcessorNode.h     # 插件实例的图包装节点（含旁路标志指针）
 │   └── SendLevelNode.h           # 每发送增益/静音节点（读 SendEntry 原子，平滑增益）
 ├── PluginHost/                   # 插件扫描与实例化
@@ -146,6 +146,7 @@ src/
     ├── AppLogger.h/cpp           # 文件日志（轮转）
     ├── NativeDialogs.h/cpp       # 跨平台原生弹窗封装（JUCE NativeMessageBox，消息线程调用）
     ├── GainConversions.h         # dB 对数刻度转换（推子/电平表/自动化共用，UiDesign.md §8.1/§8.2）
+    ├── LevelDetector.h           # 电平表窗口 RMS 检测（逐 block RMS + 20ms 单极点平滑，实时安全）
     └── CrashHandler.h/cpp        # 纯 Win32 崩溃捕获（minidump+符号栈）
 ```
 
@@ -174,8 +175,9 @@ AI agent ──JSON-RPC──► JsonRpcServer ──► CommandDispatcher
                                           ├─ 自动化写 → AudioCommandQueue（lock-free）
                                           └─ 工程操作 → ProjectManager
 音频设备 ◄──AudioDeviceManager──► Engine::audioDeviceIOCallbackWithContext
-              └─ 每 block：drain 命令队列 → updateAutomation → graph.processBlock
-                 → 输出到设备 + 写入 AudioMonitor 环形缓冲
+              └─ 每 block：drain 命令队列 → updateAutomation（仅播放）→ graph.processBlock
+                 → 电平表计量；播放时 → 输出到设备 + 写入 AudioMonitor 环形缓冲
+                 （停止时图仍处理以保持电平表实时——片段与设备输出静音，见 §4.5）
 ```
 
 ---
@@ -235,9 +237,9 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 - **发送**：从推子前插件链末端连接各 `sendTargets`（`-1`=master 或 group 轨道）——**在推子之前**取信号，因此发送不受该轨音量/声像影响。
 - **推子后插件链**（`Track::postFaderPlugins`）：位于 `TrackGainNode` 之后、输出目标之前，处理推子后的信号（自动化 paramId 前缀 `"postfader:<i>:<p>"`，与推子前链的 `"plugin:<i>:<p>"` 区分）。普通轨道引擎已支持；UI 目前仅在 Master Strip 暴露 POST-FADER 插槽区。
 - **输出**：`Track::outputTargetId` 原子（`-2`=`<None>` 不输出、`-1`=master、≥0=group 轨道）。
-- **推子节点**（`TrackGainNode.h`）：`volume`/`pan` 由原子读入 dsp::Gain/Panner（平滑），并写 `outputPeak` 电平表——自动化曲线仍写入轨道原子，经推子节点生效。
+- **推子节点**（`TrackGainNode.h`）：`volume`/`pan` 由原子读入 dsp::Gain/Panner（平滑），并写 `outputPeak` 电平表（窗口 RMS——`LevelDetector.h` 逐 block RMS + 20ms 单极点平滑，非瞬时峰值）——自动化曲线仍写入轨道原子，经推子节点生效。
 
-**Master 总线即一条轨道**：`Engine::masterTrackId`（固定 `-1`，`Type::Group` 型轨道，`initialise()` 时创建、`clearAllTracks()` 保留并复位、不可删除、不出现在 `getAllTracks()`/RPC `track.list`）。其链路与普通轨同构：**所有路由到 `-1` 的轨道输出/发送接入 master 的 `TrackProcessor`（图自动求和）→ master 推子前插件 → master `TrackGainNode`（volume/pan，替代旧 `GainProcessorWrapper` + `masterVolume` 原子）→ master 推子后插件 → `outputNode`**。master 的 M/S/Pan/推子/插件链全部复用 Track 基础设施（撤销/自动化/序列化免费获得）；master 独奏标志不参与全局 solo 计算（编组轨语义，见 §3 音频线程回调中 `anySoloActive` 的计算跳过 `masterTrackId`）；master 主电平表由音频回调在输出缓冲上测量（含推子后插件后的最终信号），非推子节点。
+**Master 总线即一条轨道**：`Engine::masterTrackId`（固定 `-1`，`Type::Group` 型轨道，`initialise()` 时创建、`clearAllTracks()` 保留并复位、不可删除、不出现在 `getAllTracks()`/RPC `track.list`）。其链路与普通轨同构：**所有路由到 `-1` 的轨道输出/发送接入 master 的 `TrackProcessor`（图自动求和）→ master 推子前插件 → master `TrackGainNode`（volume/pan，替代旧 `GainProcessorWrapper` + `masterVolume` 原子）→ master 推子后插件 → `outputNode`**。master 的 M/S/Pan/推子/插件链全部复用 Track 基础设施（撤销/自动化/序列化免费获得）；master 独奏标志不参与全局 solo 计算（编组轨语义，见 §3 音频线程回调中 `anySoloActive` 的计算跳过 `masterTrackId`）；master 主电平表由音频回调在输出缓冲上测量（含推子后插件后的最终信号，同为窗口 RMS 检测），非推子节点。
 
 环检测（`wouldCreateRoutingCycle`）沿**输出边 ∪ 发送边** BFS，拒绝成环目标；`setTrackOutput`/`addSendToTrack`/`setSendTargetOnTrack` 共用。删除编组轨道时指向它的输出回退 master、发送被移除。
 
@@ -289,6 +291,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 - 每条曲线 `(trackId, paramId) → AutomationCurve`（有序点列，线性插值 `AutomationCurve::interpolate`）。paramId 取值：`"volume"`/`"pan"`/`"mute"`（轨道基础参数）、`"plugin:<i>:<p>"`（推子前链第 i 个插件的第 p 个参数）、`"postfader:<i>:<p>"`（推子后链第 i 个插件的第 p 个参数）、`"send:<i>:volume"`/`"send:<i>:mute"`（第 i 个发送的音量/静音）。
 - **写路径**：RPC/UI 的 `automation.setPoint/removePoint/clear` → 入 `AudioCommandQueue` → 音频线程 block 起始 drain → `AutomationSystem::applyCommand`（SpinLock try-lock）修改 map。**音频线程是 map 唯一写者** → 控制线程读（`getCurvePoints` 持 SpinLock 拷贝）与音频线程读（免锁，因写者唯一）均安全。
 - **drain 在所有 block 执行（含传输停止时）**：UI 在停止状态下编辑曲线（双击加点/拖点/删点）必须立即可见，若只在播放分支 drain，点不会写入 map（`getCurvePoints` 读不到）。播放分支额外执行 `updateAutomation` 应用曲线。
+- **传输停止时图仍处理**（用户需求：暂停后电平表继续实时反映轨道电平——含持续发声效果器的自生噪声与实时输入）：`audioDeviceIOCallbackWithContext` 在非渲染状态下每 block 都执行 `graph.processBlock`；**片段渲染**（`Track::renderClips`）经 `TrackProcessor` 的 `(playing || rendering)` 门控在暂停时静音（冻结播放头不得原地重复渲染同一帧产生恒定音）、**设备输出与 AudioMonitor 写入**仅在播放分支（暂停时扬声器静音）、`updateAutomation`/播放头推进仅在播放分支。离线渲染（`rendering=true`，传输停止）自驱图处理，片段照常渲染。
 - try-lock 竞争失败 → 命令保留在 `Engine::pendingCommand` 单槽，下个 block 重试。
 - **应用**：`Engine::updateAutomation` 在每 block 渲染前把当前播放位置插值到目标参数——轨道原子（volume/pan/mute，`findCurve` 免锁；pan 曲线值 0..1 重映射为 -1..1，0.5=居中，与 ControlAPI 契约一致；**volume 曲线值 ×2 展开到 `setVolume` 的线性 0..2 范围**——曲线值 0.5=0 dB 单位增益、1.0=+6 dB，与编排视图包络线的 dB Y 轴语义一致，见 `Utils/GainConversions.h`）、插件参数（`AudioProcessorParameter::setValue`，JUCE 保证线程安全）、发送音量/静音原子。插件与发送目标不直接读 Track 的插件/发送向量（控制线程锁保护），而是经**图构建时发布的自动化目标快照**（`TrackArray::automationSnapshots`，见 §4.1/§4.2）：快照预先构建 paramId 字符串并持有参数/原子裸指针，音频线程零分配；快照随 `rebuildGraph` 与轨道数组一起原子发布，其指针生命周期由延迟回收保证。
 - **发送音量/静音**：`Track::SendEntry`（targetId + 堆分配 volume/muted 原子，graveyard 延迟销毁），图中 `SendLevelNode` 每 block 读原子经 dsp::Gain 平滑应用。

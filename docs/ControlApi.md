@@ -328,7 +328,7 @@ v1 曾用 `-32602` 表示"资源不存在"、`-32603` 表示"加载失败"，语
 | `track.setColor` | **`trackId`**, `color?` uint32 默认 `0xFF4FC3F7` | `true` | ✅ |
 | `track.getColors` | **`trackId`** | `{base, waveform, trackBackground, trackHeader, faderAccent, muted}`（各为 ARGB uint32） | ✅ |
 | `track.setOutput` | **`trackId`**, `outputTargetId?` int 默认 -1 | `true`（非法目标静默拒绝） | ✅ |
-| `track.getLevels` | **`trackId`** | `{outputPeak}` float（最近 block 的绝对值峰值） | ✅ |
+| `track.getLevels` | **`trackId`** | `{outputPeak}` float（窗口 RMS 电平——逐 block RMS + 20ms 检测窗口平滑，UiDesign.md §8.2/差异记录 #39） | ✅ |
 | `track.list` | — | `[{id, name, type}]` | ✅ 枚举优先——AI 第一步总是先列出工程中的轨道（**不含 master 总线**；master 经 `trackId:-1` 显式寻址，见下注） |
 | `track.addSend` | **`trackId`**, **`targetId`** int | 新发送索引 | ✅ |
 | `track.removeSend` | **`trackId`**, **`sendIndex`** | `true` | ✅ |
@@ -463,7 +463,7 @@ v1 曾用 `-32602` 表示"资源不存在"、`-32603` 表示"加载失败"，语
 | `audio.stopMonitor` | — | `true` | ✅ |
 | `audio.getBufferStats` | — | `{availableToRead, availableToWrite, overflowCount}` | ✅ |
 | `audio.getMonitorInfo` | — | `{channels, sampleRate, capacity}`（capacity 为每通道采样数，1 秒） | ✅ |
-| `audio.getLevels` | — | `{outputPeak}` float（master 输出） | ✅ |
+| `audio.getLevels` | — | `{outputPeak}` float（master 输出的窗口 RMS 电平，同 `track.getLevels` 语义） | ✅ |
 | `audio.readBuffer` | `numSamples?`, `offset?` | 交错 float32 PCM 数组 | △（共享内存实现后） |
 
 ```json

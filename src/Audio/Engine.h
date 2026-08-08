@@ -3,6 +3,7 @@
 #include "Track.h"
 #include "AutomationSystem.h"
 #include "../Utils/AudioCommandQueue.h"
+#include "../Utils/LevelDetector.h"
 #include <memory>
 #include <vector>
 
@@ -112,7 +113,8 @@ public:
     bool isMasterSoloed() const;
     void setMasterPan(float pan);
     float getMasterPan() const;
-    // Abs peak of the master bus for the most recent block (UI meter).
+    // Windowed level (RMS over a ~300 ms detection window) of the master bus,
+    // measured by the audio callback after the whole chain (UI meter / RPC).
     float getMasterPeak() const { return masterPeak.load(std::memory_order_relaxed); }
 
     // Transport
@@ -262,6 +264,7 @@ private:
     int nextTrackId = 0;
 
     std::atomic<float> masterPeak{0.0f};
+    LevelDetector masterLevelDetector;
     std::atomic<bool> playing{false};
     std::atomic<bool> rendering{false};
     std::atomic<juce::int64> position{0};
