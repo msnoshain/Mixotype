@@ -13,7 +13,6 @@ MixerPanel::InsertSlot::InsertSlot(int idx, int parentTrackId, MixerPanel& panel
     : trackId(parentTrackId), pluginIndex(idx), postFader(isPostFader), owner(panelOwner)
 {
     bypassBtn.setClickingTogglesState(true);
-    bypassBtn.setButtonText("B");
     bypassBtn.onClick = [this]
     {
         if (auto* track = owner.engine.getTrack(trackId))
@@ -38,8 +37,11 @@ MixerPanel::InsertSlot::InsertSlot(int idx, int parentTrackId, MixerPanel& panel
     // §5.10 slot text 12px (monospace, consistent with the whole UI).
     // No horizontal compression: oversized text is clipped rather than
     // squeezed (matches the global minimum scale of 1.0; belt and braces).
-    pluginNameLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    pluginNameLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs)); // 13px, UiDesign.md §5.9/#41
     pluginNameLabel.setMinimumHorizontalScale(1.0f);
+    // JUCE Labels default to a 5px internal border; zero it so the name
+    // starts right after the bypass LED (UiDesign.md §5.9, deviation log #42).
+    pluginNameLabel.setBorderSize({});
     pluginNameLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textColour);
     pluginNameLabel.addMouseListener(this, false);
     addAndMakeVisible(pluginNameLabel);
@@ -63,12 +65,12 @@ void MixerPanel::InsertSlot::paint(juce::Graphics& g)
 
 void MixerPanel::InsertSlot::resized()
 {
-    // Padding 2px 6px (§5.10); bypass button 20×20 (prototype .slot-bypass):
-    // a 13px Bold "B" no longer fits inside a 16×16 inset once the font scale
-    // grows, so the button is 20×20 - still fitting the 26px slot.
+    // Padding 2px 6px (§5.10); bypass LED: a 12px-wide, full-slot-height hit
+    // area with the tiny dot centred inside; the name starts right after it
+    // (the label's border is zeroed in the constructor) — UiDesign.md §5.9,
+    // deviation log #42.
     auto area = getLocalBounds().reduced(2, 2).withTrimmedRight(4);
-    bypassBtn.setBounds(area.removeFromLeft(20));
-    area.removeFromLeft(4);
+    bypassBtn.setBounds(area.removeFromLeft(12));
     pluginNameLabel.setBounds(area);
 }
 
@@ -174,6 +176,30 @@ void MixerPanel::InsertSlot::mouseDown(const juce::MouseEvent& event)
     }
 }
 
+MixerPanel::BypassDot::BypassDot()
+    : juce::Button("bypass")
+{
+}
+
+void MixerPanel::BypassDot::paintButton(juce::Graphics& g, bool isOver, bool isDown)
+{
+    // LED dot (UiDesign.md §5.9, deviation log #42): lit green when the
+    // plugin is enabled (toggle OFF = not bypassed), dimmed grey when
+    // bypassed. A thin ring on hover/press marks the click target.
+    const bool enabled = !getToggleState();
+    auto bounds = getLocalBounds().toFloat();
+    const float dotSize = 6.0f;
+    g.setColour(enabled ? MixotypeLookAndFeel::stateSuccess
+                        : MixotypeLookAndFeel::textTertiary.withAlpha(0.7f));
+    g.fillEllipse(bounds.withSizeKeepingCentre(dotSize, dotSize));
+    if (isOver || isDown)
+    {
+        g.setColour(isDown ? MixotypeLookAndFeel::accentColour
+                           : MixotypeLookAndFeel::borderColour);
+        g.drawEllipse(bounds.withSizeKeepingCentre(dotSize + 4.0f, dotSize + 4.0f), 1.0f);
+    }
+}
+
 MixerPanel::TrackStrip::SendSlot::SendSlot(int idx, int parentTrackId, MixerPanel& panelOwner)
     : trackId(parentTrackId), sendIndex(idx), owner(panelOwner)
 {
@@ -181,8 +207,11 @@ MixerPanel::TrackStrip::SendSlot::SendSlot(int idx, int parentTrackId, MixerPane
     // §5.10 slot text 12px (monospace, consistent with the whole UI).
     // No horizontal compression: oversized text is clipped rather than
     // squeezed (matches the global minimum scale of 1.0; belt and braces).
-    sendLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    sendLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs)); // 13px, UiDesign.md §5.9/#41
     sendLabel.setMinimumHorizontalScale(1.0f);
+    // Zero the JUCE default 5px label border: the 6px slot inset should be
+    // the only indent (same latent fix as the insert slots, deviation #42).
+    sendLabel.setBorderSize({});
     sendLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textColour);
     // The label covers the whole slot and swallows mouse events, so forward
     // them to this slot (left-click = retarget menu, right-click = remove).

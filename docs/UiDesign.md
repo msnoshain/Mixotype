@@ -175,7 +175,7 @@
 
 | 类型 | 粗细 | 颜色 | 用途 |
 |------|------|------|------|
-| 细分割线 | 1px | `--divider` | 区域内部分隔（菜单栏底、行间、面板边、标尺底） |
+| 细分割线 | 1px | `--divider` | 区域内部分隔（菜单栏底、行间、面板边、标尺底、混音台通道条间） |
 | 控件边框 | 1px | `--border-default` | 控件描边 |
 | 拖拽分割条 | 4px | `--bg-hover`（悬停 `--accent-muted`） | 混音台 insert/send 高度分割条 |
 
@@ -199,7 +199,7 @@
 
 | 属性 | 值 |
 |------|-----|
-| 尺寸 | M/S 按钮 32×24px（混音台与轨道头，§6.4 左对齐）、Bypass 20×20px（插槽，随 13px 字号放大，原 16×16）、Follow 24×24px 方形（图示按钮，§6.8） |
+| 尺寸 | M/S 按钮 32×24px（混音台与轨道头，§6.4 左对齐）、Follow 24×24px 方形（图示按钮，§6.8） |
 | 圆角 | 3px |
 | 关闭态 | `--bg-surface` 背景 + `--text-secondary` 文字 + `--border-default` 边框 |
 | 开启态 | **功能色**背景 + `--text-on-accent` 文字 + 功能色边框 |
@@ -210,7 +210,6 @@
 |------|-----------|-----------|
 | `M`（静音） | `--state-error` 红 | 白 |
 | `S`（独奏） | `--state-solo` 黄 | `#1A1A24` 深色 |
-| `B`（旁路） | `--state-bypass` 橙 | 白 |
 | 其他（`Follow` 等） | `--accent` 主题色 | 白 |
 
 文字字号 13px Bold 等宽；按钮文字放不下时回退 ON/OFF。
@@ -270,7 +269,7 @@
 | 类型 | 字号 | 字重 | 颜色 |
 |------|------|------|------|
 | 面板标题（TRACKS/MIXER） | 14px | SemiBold | `--text-secondary` |
-| 区域标签（INSERT/SENDS、BPM、Snap、Time Sig） | 14px | SemiBold | `--text-secondary` |
+| 区域标签（INSERT/SENDS 13px；BPM、Snap、Time Sig 14px） | 13/14px | SemiBold | `--text-secondary` |
 | 数值显示（播放位置） | 18px | Bold | `--text-primary` |
 | 轨道名 | 16px | Medium | `--text-primary` |
 | 插槽文字 | 14px | Regular | `--text-primary` |
@@ -294,8 +293,8 @@
 | 高度 | 26px（行距 28px = 26 + 2px 间距） |
 | 背景/边框 | `--bg-surface` + 1px `--border-default`、2px 圆角 |
 | 内边距 | 2px 6px |
-| 文字 | 14px 等宽、`--text-primary` |
-| Bypass 按钮 | 20×20px、toggle 样式、开启态 `--state-bypass` |
+| 文字 | 13px 等宽、`--text-primary`（14→13px，随通道条收窄，UiDesign.md §10 #41） |
+| Bypass 指示灯 | **6px LED 圆点**（`BypassDot`，§10 #42）：热区 12px 宽 × 插槽全高、与名称间距 0（Label 内边距归零——JUCE 默认 5px 内边距曾使文本远离圆点）；**高亮 `--state-success` 绿 = 插件启用**，熄灭 `--text-tertiary` 灰 = 旁路；悬停/按下 1px 圆环（`--border-default`/`--accent`） |
 
 ### 5.10 菜单栏（Menu Bar）
 
@@ -420,24 +419,25 @@ Lane 高度范围 40-320px；缩放范围 50-200000 采样/像素。
 
 | 元素 | 宽度 | 高度 | 缩放行为 |
 |------|------|------|----------|
-| Track Strip | 固定 **110px** | 拉伸填满 | 不拉伸，左侧排列，右侧留白 |
-| Master Strip | 固定 110px | 拉伸填满 | 右侧固定 |
+| Track Strip | 固定 **94px**（110→94 -15%，§10 #41） | 拉伸填满 | 不拉伸，左侧排列，右侧留白 |
+| Master Strip | 固定 94px | 拉伸填满 | 右侧固定 |
 | Insert 区域 | 拉伸填满 | 可拖拽分配 | 上分割条 |
 | Send 区域 | 拉伸填满 | 可拖拽分配 | 中分割条 |
 | Fader 区域 | 拉伸填满 | 剩余空间（最小 130px） | 下方 |
 | **电平表列** | 固定 **12px**（`--mixer-meter-w`） | 随推子区（"高度与推子相仿"） | **推子左侧**：距条左缘 10px（4px 区边距 + 6px `mixerMeterLeftGap`）后起 12px 列，与推子等高；不再有独立右侧电平表列，也不在推子背后 |
 | Master POST 区域 | 拉伸填满 | 可拖拽分配 | **与普通通道 Send 区同位**：位于 Insert 区之下、M/S 之上，前后各一条分割条（insert 分割条在 pre/post 间互分；post 分割条在 post 与推子间互分） |
+| **通道条间分隔线** | 1px | `--divider` | **相邻通道条之间**：条间 4px 空隙居中 1px 竖线（自条顶 24px 下至条底），空白区（轨道少、条未排满）不画 |
 
 **Track Strip 内自上而下布局**（固定值）：
 
 ```
 输出路由 ComboBox 24px（§5.3）
 2px
-"INSERT" 标签行 24px（标签 + 右侧 16px "+" 按钮）        ← insertLabelArea
+"INSERT" 标签行 20px（标签 13px + 右侧 16px "+" 按钮）    ← insertLabelArea
 2px
 Insert 插槽列表（可变高度，插槽 26px/行距 28px，滚动条 8px）
 分割条 4px
-"SENDS" 标签行 24px（同 INSERT）
+"SENDS" 标签行 20px（同 INSERT）
 2px
 Send 插槽列表（可变高度，默认最多显示 2 行）
 分割条 4px
@@ -451,11 +451,11 @@ Pan 滑杆 22px
 **Master Strip 内自上而下布局**（与普通通道条统一风格：同面板底色、同插槽/按钮/推子样式；仅名称区为主题色 accent 标识；无输出路由与 Send 区——master 是混音终端。POST-FADER 区与普通通道的 Send 区同位、同为可拖拽分配高度）：
 
 ```
-"INSERT" 标签行 24px（推子前效果链插槽，+ 按钮走同一插件浏览器）
+"INSERT" 标签行 20px（推子前效果链插槽，+ 按钮走同一插件浏览器）
 2px
 Insert 插槽列表（可变高度，滚动条 8px）
 分割条 4px（insert 分割条：pre/post 互分）
-"POST-FADER" 标签行 24px（推子后效果链插槽，+ 按钮）
+"POST-FADER" 标签行 20px（推子后效果链插槽，+ 按钮）
 2px
 POST-FADER 插槽列表（可变高度，默认最多显示 2 行）
 分割条 4px（post 分割条：post 与推子互分）
@@ -526,7 +526,7 @@ Pan 滑杆 22px
 | Chevron Down | 下拉箭头 ▾ | 6×4px，1.5px 描边，`--text-secondary`（ComboBox 右侧 10px 区；BpmSpinBox 上下箭头同构，见 §5.11） |
 | Follow | 播放头跟随 →\| | 右向箭头 + 竖线（画布 11×12 填充），关闭 `--text-secondary` / 开启 `--text-on-accent`（ToolBar 方形 toggle 按钮） |
 | Plus | 添加 + | 等宽 14px 文字，`--text-secondary`；悬停 `--bg-hover` 底 + `--text-primary`（混音台区域 "+" 16×16px） |
-| Bypass | 旁路开关 | 文字 "B"，11px Bold，16×16px（插槽内） |
+| Bypass | 旁路开关 | 6px LED 圆点（插槽内，§5.9）：绿 `--state-success` = 启用、灰 `--text-tertiary` = 旁路 |
 
 ### 7.3 文字型图标
 
@@ -552,7 +552,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 自动化编辑态 | 选中参数时 lane 黑 35% 压暗（音频块变暗，包络线成为视觉焦点） |
 | 片段 | 上下各缩进 8px、2px 圆角、填充 `colors.waveform` 90%（轨道色派生）、边框白色 8%；选中态 2px `--accent` 边框 |
 | 加载中片段（骨架） | 同片段样式（填充色块，**不绘波形**）；中心绘制**旋转弧形加载图标**（白色 85%、2px、250° 弧、18px 直径，随 30Hz 重绘旋转）。异步导入完成的瞬间换入真实数据与波形（差异记录 #37） |
-| 波形 | 逐列竖线、白色 55% |
+| 波形 | 逐列竖线、纯白（不透明度 55%→80%→100%，§10 #40/#41） |
 | 标尺 | 面板底；小节数字等宽 14px 次要色 + 底部 12px `--text-tertiary` 刻度线；拍线 6px `--border-subtle`；时间刻度（秒）同样式 |
 | 标尺循环区 | 顶部 4px `--accent` 60% 条 + 两端 1px `--accent` 边界线 |
 | Lane 循环区 | `--accent` 6% 填充 + 50% 边界线 |
@@ -744,6 +744,9 @@ add_custom_command(TARGET Mixotype POST_BUILD
 | 37 | **拖放导入异步化（骨架 + 加载图标）** | 拖放导入在消息线程同步执行拷贝 + SRC 转换，多文件时 UI 卡死 | **立即放置骨架 clip**（无波形、`Clip::loading`，长度按文件头估算），显示旋转弧形加载图标（§8.1）；拷贝 + 重采样移至**单后台线程逐个执行**（`ProjectManager` 导入队列），完成经消息线程换入真实数据（`Track::setClipData`），失败则移除骨架。菜单导入与 `clip.import` RPC 仍同步 | 用户需求：拖动导入许多音轨后程序外观无响应。骨架模型与音频线程兼容（`renderClips` 对空 samples 跳过）；轨道数/编辑/撤销均不受影响（`loading` 为瞬态字段不落盘） |
 | 38 | **拖放预览改为骨架指示** | 拖入时仅高亮鼠标所在 lane（`--accent` 25% + 描边），多文件/新轨道无指示，落点不可预知 | **每个文件一个半透明骨架**（§8.1 拖放预览行），进入视图立即显示、随鼠标实时移动；多文件按落点分轨预览，未创建轨道用 `--accent` 显示在将出现的位置；编组轨红色拒绝框。预览与 `filesDropped` 共用 `ArrangementView::dropTargetLanes` 解析，所见即所得 | 用户需求：进入编排视图即应看到骨架与导入位置指示，多个文件应有各自轨道上的多个骨架（即使轨道尚未创建）。文件长度在 `fileDragEnter` 读头估算一次并缓存，paint 不做 I/O |
 | 39 | **电平表行程重划与检测窗口**（用户反馈迭代） | #27 的刻度：参考点 -6/-12/-24 dBFS 位于 0.80/0.60/0.33；检测为逐 block 瞬时绝对值峰值（UI 30Hz 指数衰减），跳动过快 | **行程重划**：常用区段 **0~-30 dBFS 占顶部 75%**（参考点 -6/-12/-30 dBFS 位于 0.90/0.80/0.25，-60 dBFS 底端；**顶部 20% 覆盖 0~-12 dBFS**——经用户实听反馈迭代：初版参考点 0.85/0.70 下大响度歌曲的 RMS 进不了顶部 20%，上调后 RMS 电平（一般低于峰值 8~10 dB）可进入）；**检测改窗口 RMS**：新增 `src/Utils/LevelDetector.h`（逐 block RMS 跨通道取最大 + 单极点平滑，**20ms** 时间窗口——初版 300ms 经用户两轮反馈缩短至 100ms/20ms，实时安全无锁无分配），接入 `TrackGainNode`（每轨）与引擎回调（master 总线），RPC `outputPeak` 语义随之变为窗口 RMS 电平（ControlApi.md 已同步） | 用户反馈：电平大多数时候集中在顶部、且峰值跳动过快。行程重划把常用混音区段（0~-30 dB）铺满顶部 75% 行程、更精细；检测窗口让表头像 VU 表一样平缓移动。**顺带修复**：旧 `peakToMeterLevel` 中段两段插值方向写反（`lowerPos - upperPos` 而非 `upperPos - lowerPos`），-6~-24 dBFS 的电平被映射到 80~100%、黄带几乎不可见——正是"集中在顶部"的根因；重写后按 `upperPos - lowerPos`（与推子函数一致）并核对了分段连续性 |
+| 40 | **波形对比度 + 混音台通道条分隔线**（用户反馈迭代） | 波形白色 55%（近似原型 .waveform-bar 0.6）；通道条之间仅有 4px 面板色空隙（条各 reduced(2)），无任何分隔 | **波形白色 55%→80%**（`ArrangementViewRendering::drawWaveformInto`）；**通道条之间新增 1px `--divider` 竖直分隔线**——条间 4px 空隙居中（自条顶 24px 下至条底），仅相邻条之间绘制（轨道少、条未排满的空白区不画），`MixerPanel::paint` 实现 | 用户反馈：波形与深色片段背景对比度太低；通道条密集排布时难以分辨。分隔线沿用既有 `--divider` token（§2.5），未新增常量 |
+| 41 | **波形 100% + 混音台紧凑化**（用户反馈迭代） | #40 的波形白色 80%；通道条宽 110px（#2 定）、insert/send 插槽文字 14px、INSERT/SENDS 标签 14px、标签行 24px | **波形白色 80%→100%（纯白）**；**通道条宽 110→94px（-15%）**（`MixerPanel::resized` 的 `stripWidth`）；**insert/send 插槽文字 14→13px**（`MixerStripComponents` 插槽/发送标签）；**区域标签 14→13px**（Track/Master 条 paint 的 INSERT/SENDS/POST-FADER）；**标签行 24→20px**（Track/Master 条 resized + `computeStripHeightBudget` 的 `labelHeight`） | 用户反馈：波形对比度仍不足（80% 不够，直接提满）；通道条偏宽、insert/send 区域文字与标题行偏高——整体紧凑化后同宽度可容纳更多通道。13px 为字号阶梯最小档（`fontXs`）；"POST-FADER" 标签在 94px 条内空间较紧（右缘可能截断，后续如需再压缩可考虑缩短文案） |
+| 42 | **插槽旁路改为 LED 圆点**（用户反馈迭代） | 插槽 Bypass 为 20×20px 文字 "B" toggle 芯片（开启=旁路，`--state-bypass` 橙），占空间大 | **改为 `BypassDot` LED 圆点**：6px 圆点、热区 12×插槽全高（点击手感不变，仅视觉缩小）；**高亮 `--state-success` 绿 = 插件启用、熄灭 `--text-tertiary` 灰 = 旁路**（语义与旧 "B" 芯片相反——旧为"开启=旁路"）；悬停/按下 1px 圆环（`--border-default`/`--accent`）提示可点击。toggle 状态仍为"ON=bypassed"（引擎同步不变，仅绘制翻转）；LAF `drawToggleButton` 的 "B" 分派随之移除。**间距迭代**：初版热区 16+4px 间距 → 14+2px（用户反馈仍大）→ **12px 热区 + Label 内边距归零**（`setBorderSize({})`，插槽与发送标签同修）——根因是 JUCE Label 默认 5px 内边距使名称远离圆点（用户直觉"文本未左对齐"实际是内边距） | 用户反馈：bypass 按钮太占地方；圆点与名称间距偏大。LED 语义符合功能色系统（`--state-success`=正常/就绪，插件启用即"正常"）；旁路用熄灭表达更直观。`--state-bypass` 色值保留于色板（当前无使用者） |
 
 ## 11. 设计决策溯源
 

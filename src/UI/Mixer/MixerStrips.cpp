@@ -400,10 +400,10 @@ void MixerPanel::TrackStrip::paint(juce::Graphics& g)
     g.setColour(isMuted ? colors.muted : colors.base);
     g.fillRect(juce::Rectangle<int>(0, getHeight() - 20, getWidth(), 20));
 
-    // Section label (prototype .section-label): 12px monospace SemiBold,
-    // secondary colour.
+    // Section label (prototype .section-label): 13px monospace SemiBold,
+    // secondary colour (shrunk from 14px per user feedback, UiDesign.md §10 #41).
     g.setColour(MixotypeLookAndFeel::textSecondary);
-    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::labelFontSize, juce::Font::bold));
+    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs, juce::Font::bold));
     g.drawText("INSERT", insertLabelArea, juce::Justification::centredLeft);
     g.drawText("SENDS", sendsLabelArea, juce::Justification::centredLeft);
 
@@ -426,7 +426,7 @@ void MixerPanel::TrackStrip::drawMeter(juce::Graphics& g)
 void MixerPanel::TrackStrip::resized()
 {
     // Fixed-width strip (UiDesign.md §6.6), top to bottom:
-    // routing combo 24px → INSERT section (24px label row + slot list) →
+    // routing combo 24px → INSERT section (20px label row + slot list) →
     // splitter → SENDS section → splitter → M/S 28px → pan 22px → fader
     // (remaining height; the level meter is fused into the fader area) →
     // name area 20px at the bottom. The name area / label rows scale up with
@@ -441,7 +441,7 @@ void MixerPanel::TrackStrip::resized()
     outputRouting.setBounds(area.removeFromTop(24).reduced(4, 1)); // §5.7 routing combo 24px
     area.removeFromTop(2);
 
-    static constexpr int labelHeight = 24;  // section label row (prototype .section-header 24px)
+    static constexpr int labelHeight = 20;  // section label row (24 → 20, UiDesign.md §10 #41)
     static constexpr int panHeight = 22;
     static constexpr int mutesHeight = 28;
     static constexpr int rowPitch = 28; // 26px slot + 2px gap (§5.10: slots 26px tall)
@@ -664,10 +664,10 @@ void MixerPanel::MasterStrip::paint(juce::Graphics& g)
     g.setColour(MixotypeLookAndFeel::accentColour);
     g.fillRect(juce::Rectangle<int>(0, getHeight() - 20, getWidth(), 20));
 
-    // Section labels (prototype .section-label): 12px monospace SemiBold,
-    // secondary colour.
+    // Section labels (prototype .section-label): 13px monospace SemiBold,
+    // secondary colour (shrunk from 14px per user feedback, UiDesign.md §10 #41).
     g.setColour(MixotypeLookAndFeel::textSecondary);
-    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::labelFontSize, juce::Font::bold));
+    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs, juce::Font::bold));
     g.drawText("INSERT", preLabelArea, juce::Justification::centredLeft);
     g.drawText("POST-FADER", postLabelArea, juce::Justification::centredLeft);
 
@@ -688,8 +688,8 @@ void MixerPanel::MasterStrip::drawMeter(juce::Graphics& g)
 
 void MixerPanel::MasterStrip::resized()
 {
-    // Master strip (UiDesign.md §6.6), top to bottom: INSERT section (24px
-    // label row + pre-fader slot list) → splitter → POST-FADER section (24px
+    // Master strip (UiDesign.md §6.6), top to bottom: INSERT section (20px
+    // label row + pre-fader slot list) → splitter → POST-FADER section (20px
     // label row + post-fader slot list) → splitter → M/S 28px → pan 22px →
     // fader (remaining, min 130px) with the level meter column on its left →
     // accent name bar 20px at the bottom. The POST-FADER section sits where
@@ -703,7 +703,7 @@ void MixerPanel::MasterStrip::resized()
     nameLabel.setBounds(area.removeFromBottom(20));
     area.removeFromBottom(2);
 
-    static constexpr int labelHeight = 24;  // section label row
+    static constexpr int labelHeight = 20;  // section label row (24 → 20, UiDesign.md §10 #41)
     static constexpr int panHeight = 22;
     static constexpr int mutesHeight = 28;
     static constexpr int rowPitch = 28; // 26px slot + 2px gap

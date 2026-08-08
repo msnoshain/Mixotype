@@ -33,6 +33,23 @@ void MixerPanel::paint(juce::Graphics& g)
     g.setColour(MixotypeLookAndFeel::dividerColour);
     g.fillRect(0, 23, getWidth(), 1);
 
+    // Vertical 1px dividers between adjacent channel strips (UiDesign.md
+    // §6.6): each strip is laid out with a 2px margin, so a line centred in
+    // the 4px gap separates neighbouring channels; blank space (few tracks)
+    // gets no line.
+    g.setColour(MixotypeLookAndFeel::dividerColour);
+    const auto drawStripDivider = [&](const juce::Component& left, const juce::Component& right)
+    {
+        if (right.getX() - left.getRight() > 8)
+            return;
+        const int x = (left.getRight() + right.getX()) / 2;
+        g.fillRect(x, 24, 1, left.getHeight());
+    };
+    for (size_t i = 0; i + 1 < strips.size(); ++i)
+        drawStripDivider(*strips[i], *strips[i + 1]);
+    if (!strips.empty())
+        drawStripDivider(*strips.back(), *masterStrip);
+
     // Hover hint on the top drag handle (prototype
     // .mixer-resize-handle:hover accent-muted)
     if (isMouseOver())
@@ -49,7 +66,7 @@ void MixerPanel::resized()
     auto area = getLocalBounds();
     area.removeFromTop(24);
 
-    const int stripWidth = 110;
+    const int stripWidth = 94; // 110 → 94 (-15%) per user feedback (UiDesign.md §10 #41)
     masterStrip->setBounds(area.removeFromRight(stripWidth).reduced(2));
     for (auto& strip : strips)
         strip->setBounds(area.removeFromLeft(stripWidth).reduced(2));
@@ -188,7 +205,7 @@ MixerPanel::StripHeightBudget MixerPanel::computeStripHeightBudget(int available
     // and the insert + send/post lists split the remainder (the send/post
     // list defaults to at most 2 visible rows; the insert list takes the
     // rest). User-dragged splitter values override the automatic split.
-    static constexpr int labelHeight = 24;      // section label row
+    static constexpr int labelHeight = 20;      // section label row (24 → 20, UiDesign.md §10 #41)
     static constexpr int minFaderHeight = 130;
     static constexpr int panHeight = 22;
     static constexpr int mutesHeight = 28;

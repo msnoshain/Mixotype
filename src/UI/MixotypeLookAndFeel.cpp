@@ -43,8 +43,8 @@ namespace
 
     // Checkbox style (UiDesign.md §5.2b) for toggles opted in by naming
     // themselves "CheckBox" (see drawToggleButton): a 14×14 rounded box with
-    // a check mark and a left-aligned label, instead of the semantic M/S/B
-    // chip. Off: surface fill + default border; on: accent fill + white check.
+    // a check mark and a left-aligned label, instead of the semantic M/S chip.
+    // Off: surface fill + default border; on: accent fill + white check.
     void drawCheckBox(juce::Graphics& g, const juce::ToggleButton& button)
     {
         const auto bounds = button.getLocalBounds();
@@ -279,15 +279,15 @@ void MixotypeLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton
 
     // §5.2 toggle buttons: surface + secondary-colour text when off; functional-colour
     // background + on-accent text when on. The functional colour is dispatched by button
-    // semantics: M = mute red, S = solo yellow, B = bypass orange, anything else
-    // (Follow) = accent.
+    // semantics: M = mute red, S = solo yellow, anything else (Follow) = accent. (The
+    // plugin-slot bypass used to be a "B" chip here; it is a LED dot now — BypassDot,
+    // deviation log #42.)
     auto bounds = button.getLocalBounds().reduced(2);
     const auto text = button.getButtonText();
 
     juce::Colour onColour = accentColour;
     if (text == "M")      onColour = stateError;
     else if (text == "S") onColour = stateSolo;
-    else if (text == "B") onColour = stateBypass;
 
     auto base = button.getToggleState() ? onColour
                : down ? activeColour
