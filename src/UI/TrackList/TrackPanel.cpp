@@ -2,9 +2,10 @@
 #include "../Arrangement/ArrangementView.h"
 #include "../Arrangement/AutomationParamPicker.h"
 #include "ColorPicker.h"
+#include "../Windows/ChromeWindow.h"
+#include "../Windows/MessageDialog.h"
 #include "../MixotypeLookAndFeel.h"
 #include "../UiHelpers.h"
-#include "../../Utils/NativeDialogs.h"
 #include "../../Utils/TrackListSync.h"
 
 TrackPanel::TrackPanel(Engine& e, ProjectManager& pm) : engine(e), projectManager(pm)
@@ -62,32 +63,40 @@ namespace
         }
         return rows;
     }
+
+    // Content background of the delete window: elevated colour (UiDesign.md
+    // §2.1 --bg-elevated is the dialog/popup layer).
+    class DeleteWindowPanel : public juce::Component
+    {
+    public:
+        void paint(juce::Graphics& g) override
+        {
+            g.fillAll(MixotypeLookAndFeel::elevatedColour);
+        }
+    };
 }
 
-class AutomationDeleteWindow : public juce::DocumentWindow
+class AutomationDeleteWindow : public ChromeWindow
 {
 public:
     AutomationDeleteWindow(int trackId_, Engine& engine_, ProjectManager& pm,
                            const std::vector<juce::String>& paramIds,
                            std::function<void()> onClose)
-        : DocumentWindow("Delete Automation Curves", MixotypeLookAndFeel::panelColour,
-                         juce::DocumentWindow::closeButton),
+        : ChromeWindow("Delete Automation Curves", false),
           trackId(trackId_), engine(engine_), projectManager(pm),
           onCloseCb(std::move(onClose)),
           model(buildAutomationParamRows(trackId_, engine_, paramIds))
     {
-        setUsingNativeTitleBar(true);
-        setResizable(false, false);
         // Tall-and-narrow: the content is a list, so it wants vertical room.
         // NOTE: setContentOwned(..., true) resizes the window to the content
         // component's CURRENT size, so the panel must be sized BEFORE it is
         // set (a 0x0 panel would collapse the window); the setSize after
         // setContentOwned is a belt-and-braces override.
-        auto* panel = new juce::Component();
+        auto* panel = new DeleteWindowPanel();
         panel->setSize(320, 520);
 
         auto* hint = new juce::Label({}, "Select the automation curves to delete:");
-        hint->setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+        hint->setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
         hint->setJustificationType(juce::Justification::centredLeft);
         hint->setBounds(8, 8, 304, 20);
         panel->addAndMakeVisible(hint);
@@ -134,7 +143,7 @@ private:
                 g.fillRect(0, 0, width, height);
             }
             g.setColour(MixotypeLookAndFeel::textColour);
-            g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+            g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
             g.drawText(rows[row].displayName, 6, 0, width - 12, height,
                        juce::Justification::centredLeft);
         }
@@ -205,7 +214,7 @@ void TrackPanel::showAutomationDeleteWindow(int trackId)
     const auto params = track->getEnabledAutomationParams();
     if (params.empty())
     {
-        NativeDialogs::showInfo("Delete Automation Curves",
+        MessageDialog::showInfo("Delete Automation Curves",
                                 "This track has no enabled automation parameters.");
         return;
     }
@@ -313,6 +322,11 @@ void TrackPanel::layoutRows()
 
 void TrackPanel::timerCallback()
 {
+    // Skip the per-tick sync while a window drag runs in the message loop:
+    // this tick work is what made OS-driven window drags stutter.
+    if (ChromeWindow::isAnyWindowBeingDragged())
+        return;
+
     // Rebuild when the set of track ids changes (not just the count)
     const auto tracks = engine.getAllTracks();
     if (trackListChanged(tracks, rows,

@@ -1,6 +1,6 @@
 #include "ExportDialog.h"
+#include "MessageDialog.h"
 #include "../MixotypeLookAndFeel.h"
-#include "../../Utils/NativeDialogs.h"
 
 namespace
 {
@@ -16,12 +16,12 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
 {
     // --- Output file row ---
     fileLabel.setText("Output File", juce::dontSendNotification);
-    fileLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    fileLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
     fileLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     fileLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(fileLabel);
 
-    fileEditor.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    fileEditor.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
     fileEditor.setText(owner.defaultPath.getFullPathName());
     addAndMakeVisible(fileEditor);
 
@@ -31,7 +31,7 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
 
     // --- Range row ---
     rangeLabel.setText("Range", juce::dontSendNotification);
-    rangeLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    rangeLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
     rangeLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     rangeLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(rangeLabel);
@@ -45,7 +45,7 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
 
     // --- Bit depth row ---
     bitDepthLabel.setText("Bit Depth", juce::dontSendNotification);
-    bitDepthLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    bitDepthLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
     bitDepthLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     bitDepthLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(bitDepthLabel);
@@ -60,7 +60,7 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
 
     // --- Sample rate row ---
     sampleRateLabel.setText("Sample Rate", juce::dontSendNotification);
-    sampleRateLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    sampleRateLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
     sampleRateLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     sampleRateLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(sampleRateLabel);
@@ -175,7 +175,7 @@ void ExportDialog::confirmOrCancel(bool confirm)
     auto path = form.fileEditor.getText().trim();
     if (path.isEmpty())
     {
-        NativeDialogs::showWarning("Export / Bounce", "Choose an output file first.");
+        MessageDialog::showWarning("Export / Bounce", "Choose an output file first.");
         return;
     }
     if (!path.endsWithIgnoreCase(".wav"))

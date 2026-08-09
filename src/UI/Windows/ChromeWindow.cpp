@@ -9,6 +9,10 @@ ChromeWindow::ChromeWindow(const juce::String& title, bool resizable,
 {
     setUsingNativeTitleBar(false);   // custom title bar (drawn in MixotypeLookAndFeel)
     setTitleBarHeight(titleBarHeight);
+    // Explicitly opaque: a non-opaque borderless window becomes a per-pixel
+    // layered window on Windows (UpdateLayeredWindow), which drags and resizes
+    // at a fraction of the frame rate of a plain window.
+    setOpaque(true);
     // Product icon at the far left of the title bar (drawn by
     // MixotypeLookAndFeel::drawDocumentWindowTitleBar before the brand text)
     setIcon(MixotypeLookAndFeel::getAppIcon());
@@ -41,6 +45,18 @@ void ChromeWindow::paint(juce::Graphics& g)
     g.drawRect(getLocalBounds(), 1);
 }
 
+void ChromeWindow::mouseDown(const juce::MouseEvent& e)
+{
+    windowBeingDragged = this; // panels pause their 30 Hz sync while it is set
+    ResizableWindow::mouseDown(e);
+}
+
+void ChromeWindow::mouseUp(const juce::MouseEvent& e)
+{
+    windowBeingDragged = nullptr;
+    ResizableWindow::mouseUp(e);
+}
+
 void ChromeWindow::activeWindowStatusChanged()
 {
     DocumentWindow::activeWindowStatusChanged();
@@ -49,3 +65,16 @@ void ChromeWindow::activeWindowStatusChanged()
     if (auto* closeButton = getCloseButton())
         closeButton->setEnabled(true);
 }
+
+juce::Component::WindowControlKind ChromeWindow::findControlAtPoint(juce::Point<float> point) const
+{
+    // Everything DocumentWindow reports, except the title-bar caption zone:
+    // the resize zones, the close button and the top resizer stay OS-driven,
+    // but dragging runs through JUCE (see the header comment).
+    const auto kind = DocumentWindow::findControlAtPoint(point);
+    return kind == juce::Component::WindowControlKind::caption
+               ? juce::Component::WindowControlKind::client
+               : kind;
+}
+
+juce::Component::SafePointer<ChromeWindow> ChromeWindow::windowBeingDragged;

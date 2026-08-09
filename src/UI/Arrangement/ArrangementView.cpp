@@ -9,6 +9,7 @@
 //   - ArrangementViewEditing.cpp        — mouse/keyboard interaction, clip editing, file import
 //   - ArrangementViewAutomationEditing.cpp — envelope point editing
 #include "ArrangementView.h"
+#include "../Windows/ChromeWindow.h"
 #include "../MixotypeLookAndFeel.h"
 #include <algorithm>
 
@@ -166,6 +167,11 @@ void ArrangementView::resized()
 
 void ArrangementView::timerCallback()
 {
+    // Skip the per-tick sync while a window drag runs in the message loop:
+    // this tick work is what made OS-driven window drags stutter.
+    if (ChromeWindow::isAnyWindowBeingDragged())
+        return;
+
     // Drop stale clip selection when the clip was deleted or the track gone.
     if (selectedClip.trackId >= 0)
     {

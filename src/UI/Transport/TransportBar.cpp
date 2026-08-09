@@ -1,4 +1,5 @@
 #include "TransportBar.h"
+#include "../Windows/ChromeWindow.h"
 #include "../MixotypeLookAndFeel.h"
 
 //==============================================================================
@@ -167,6 +168,11 @@ void TransportBar::resized()
 
 void TransportBar::timerCallback()
 {
+    // Skip the per-tick sync while a window drag runs in the message loop:
+    // this tick work is what made OS-driven window drags stutter.
+    if (ChromeWindow::isAnyWindowBeingDragged())
+        return;
+
     const auto pos = engine.getPosition();
     const double sampleRate = engine.getEffectiveSampleRate();
     const double seconds = pos / sampleRate;

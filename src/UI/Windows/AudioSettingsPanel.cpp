@@ -22,9 +22,9 @@ AudioSettingsPanel::AudioSettingsPanel(juce::AudioDeviceManager& dm)
     viewport->setScrollBarsShown(true, false);
     addAndMakeVisible(viewport.get());
 
-    // Status bar (prototype .status-bar): 12px monospace numeric readout
+    // Status bar (prototype .status-bar): monospace numeric readout
     latencyLabel.setJustificationType(juce::Justification::centredLeft);
-    latencyLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm, juce::Font::bold));
+    latencyLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase, juce::Font::bold));
     latencyLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textColour);
     addAndMakeVisible(latencyLabel);
 

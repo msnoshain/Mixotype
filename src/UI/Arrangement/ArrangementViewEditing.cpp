@@ -5,7 +5,7 @@
 #include "ArrangementView.h"
 #include "../MixotypeLookAndFeel.h"
 #include "../UiHelpers.h"
-#include "../../Utils/NativeDialogs.h"
+#include "../Windows/MessageDialog.h"
 #include "../../Utils/AppLogger.h"
 #include "../../Utils/AudioFileUtils.h"
 #include <algorithm>
@@ -584,7 +584,7 @@ void ArrangementView::filesDropped(const juce::StringArray& files, int x, int y)
     const auto lanes = dropTargetLanes(tracks, files, y);
     if (lanes.empty())
     {
-        NativeDialogs::showWarning("Import failed",
+        MessageDialog::showWarning("Import failed",
                                    "Group tracks cannot hold audio clips.");
         return;
     }

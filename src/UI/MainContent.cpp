@@ -1,7 +1,7 @@
 #include "MainContent.h"
 #include "Windows/AudioSettingsPanel.h"
 #include "Windows/ChromeWindow.h"
-#include "../Utils/NativeDialogs.h"
+#include "Windows/MessageDialog.h"
 #include "MixotypeLookAndFeel.h"
 #include "../Utils/AppLogger.h"
 
@@ -319,14 +319,14 @@ void MainContent::withUnsavedCheck(const std::function<void()>& action)
         return;
     }
 
-    // Native (OS) confirmation; the choice arrives asynchronously via the
-    // callback on the message thread (JUCE 9 has no modal loops).
-    NativeDialogs::showYesNoCancel(
+    // Custom confirmation dialog (ChromeWindow); the choice arrives
+    // asynchronously via the callback on the message thread.
+    MessageDialog::showYesNoCancel(
         "Unsaved Changes",
         "The project has unsaved changes. Save them before continuing?",
-        [this, action](NativeDialogs::Choice choice)
+        [this, action](MessageDialog::Result choice)
         {
-            if (choice == NativeDialogs::Choice::yes)
+            if (choice == MessageDialog::Result::yes)
             {
                 const auto current = projectManager.getCurrentFile();
                 if (current.existsAsFile())
@@ -351,7 +351,7 @@ void MainContent::withUnsavedCheck(const std::function<void()>& action)
                         action();
                 });
             }
-            else if (choice == NativeDialogs::Choice::no)
+            else if (choice == MessageDialog::Result::no)
             {
                 action();
             }
@@ -599,7 +599,7 @@ void MainContent::importFileIntoSelectedTrack(const juce::File& file)
         const auto tracks = engine.getAllTracks();
         if (tracks.empty())
         {
-            NativeDialogs::showWarning("Import failed",
+            MessageDialog::showWarning("Import failed",
                                        "Create a track first, then import audio.");
             return;
         }
@@ -610,7 +610,7 @@ void MainContent::importFileIntoSelectedTrack(const juce::File& file)
     // Group tracks carry only routed audio, never clips.
     if (track->getType() == Track::Type::Group)
     {
-        NativeDialogs::showWarning("Import failed",
+        MessageDialog::showWarning("Import failed",
                                    "Group tracks cannot hold audio clips.");
         return;
     }
@@ -622,12 +622,12 @@ void MainContent::importFileIntoSelectedTrack(const juce::File& file)
 
     if (clipIndex < 0)
     {
-        NativeDialogs::showWarning("Import failed",
+        MessageDialog::showWarning("Import failed",
                                    "Cannot load audio file:\n" + file.getFullPathName());
     }
 }
 
 void MainContent::showError(const juce::Result& error)
 {
-    NativeDialogs::showWarning("Mixotype", error.getErrorMessage());
+    MessageDialog::showWarning("Mixotype", error.getErrorMessage());
 }

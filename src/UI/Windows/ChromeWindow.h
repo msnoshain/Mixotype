@@ -41,7 +41,31 @@ public:
     // active state and stay enabled at all times.
     void activeWindowStatusChanged() override;
 
+    // Routes title-bar hit-testing: DocumentWindow reports the title bar as
+    // caption, which makes Windows drag the window in its own nested modal loop
+    // (WM_NCHITTEST -> HTCAPTION). That loop keeps dispatching the app's 30 Hz
+    // panel sync timers, so every tick stalls the drag (windows stutter whenever
+    // a project is open). Treating the title bar as client area instead routes
+    // the drag through JUCE (ResizableWindow's ComponentDragger) in the message
+    // loop, where the panels can skip their per-tick sync while it runs.
+    juce::Component::WindowControlKind findControlAtPoint(juce::Point<float> point) const override;
+
+    // Set while a window's title bar is being dragged (mouse down on the window
+    // component); the 30 Hz panel timers poll this and skip their sync work so
+    // the drag stays smooth. A SafePointer so a window destroyed mid-drag (e.g.
+    // a plugin window closed while its title bar is held) clears the flag
+    // instead of leaving the panels paused forever.
+    static bool isAnyWindowBeingDragged() noexcept { return windowBeingDragged != nullptr; }
+
+    // Title-bar drag coordination: the drag runs through JUCE (see
+    // findControlAtPoint), so the mouse-down/up on the window component marks
+    // the drag in progress for the 30 Hz panel timers (isAnyWindowBeingDragged).
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+
 private:
+    static juce::Component::SafePointer<ChromeWindow> windowBeingDragged;
+
     std::function<void()> onCloseCallback;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ChromeWindow)

@@ -1,4 +1,5 @@
 #include "TimeAxisModule.h"
+#include "../Windows/ChromeWindow.h"
 #include "../MixotypeLookAndFeel.h"
 
 namespace
@@ -172,6 +173,11 @@ void TimeAxisModule::contentAreaChanged(const juce::Rectangle<int>&)
 
 void TimeAxisModule::timerCallback()
 {
+    // Skip the per-tick sync while a window drag runs in the message loop:
+    // this tick work is what made OS-driven window drags stutter.
+    if (ChromeWindow::isAnyWindowBeingDragged())
+        return;
+
     sigNumCombo.setSelectedId(engine.getTimeSignatureNum(), juce::dontSendNotification);
     sigDenCombo.setSelectedId(engine.getTimeSignatureDen(), juce::dontSendNotification);
 

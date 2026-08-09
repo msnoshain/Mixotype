@@ -1,6 +1,6 @@
 #include "NewProjectDialog.h"
+#include "MessageDialog.h"
 #include "../MixotypeLookAndFeel.h"
-#include "../../Utils/NativeDialogs.h"
 
 namespace
 {
@@ -18,26 +18,26 @@ NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
 {
     // --- Name row ---
     nameLabel.setText("Project Name", juce::dontSendNotification);
-    nameLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    nameLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
     nameLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     nameLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(nameLabel);
 
-    nameEditor.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    nameEditor.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
     nameEditor.setText("Untitled Project");
     nameEditor.setSelectAllWhenFocused(true);
     addAndMakeVisible(nameEditor);
 
     // --- Location row ---
     locationLabel.setText("Location", juce::dontSendNotification);
-    locationLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    locationLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
     locationLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     locationLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(locationLabel);
 
     locationDir = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
     locationDisplay.setText(locationDir.getFullPathName(), juce::dontSendNotification);
-    locationDisplay.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs));
+    locationDisplay.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
     locationDisplay.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textColour);
     locationDisplay.setColour(juce::Label::backgroundColourId, MixotypeLookAndFeel::surfaceColour);
     locationDisplay.setJustificationType(juce::Justification::centredLeft);
@@ -50,7 +50,7 @@ NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
 
     // --- Sample rate row ---
     sampleRateLabel.setText("Sample Rate", juce::dontSendNotification);
-    sampleRateLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    sampleRateLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
     sampleRateLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     sampleRateLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(sampleRateLabel);
@@ -68,7 +68,7 @@ NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
 
     // --- Bit depth row ---
     bitDepthLabel.setText("Bit Depth", juce::dontSendNotification);
-    bitDepthLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+    bitDepthLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
     bitDepthLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     bitDepthLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(bitDepthLabel);
@@ -201,14 +201,14 @@ void NewProjectDialog::confirmOrCancel(bool create)
     const auto target = form.locationDir.getChildFile(name);
     if (target.exists())
     {
-        NativeDialogs::showWarning("Create Project",
+        MessageDialog::showWarning("Create Project",
                                    "A file or folder named \"" + name
                                        + "\" already exists at that location.");
         return;
     }
     if (!form.locationDir.isDirectory() && !form.locationDir.createDirectory().wasOk())
     {
-        NativeDialogs::showWarning("Create Project",
+        MessageDialog::showWarning("Create Project",
                                    "Cannot create the project folder:\n"
                                        + form.locationDir.getFullPathName());
         return;

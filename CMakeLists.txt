@@ -68,7 +68,6 @@ target_sources(Mixotype PRIVATE
     src/Utils/AudioFileUtils.cpp
     src/Utils/AppLogger.cpp
     src/Utils/CrashHandler.cpp
-    src/Utils/NativeDialogs.cpp
     src/UI/MainContent.cpp
     src/UI/MixotypeLookAndFeel.cpp
     src/UI/RenameOverlay.cpp
@@ -76,6 +75,7 @@ target_sources(Mixotype PRIVATE
     src/UI/Common/TimeAxisModule.cpp
     src/UI/Windows/StartupWindow.cpp
     src/UI/Windows/ChromeWindow.cpp
+    src/UI/Windows/MessageDialog.cpp
     src/UI/Windows/PluginWindow.cpp
     src/UI/Windows/AudioSettingsPanel.cpp
     src/UI/Windows/NewProjectDialog.cpp

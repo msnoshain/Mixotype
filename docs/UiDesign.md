@@ -219,7 +219,7 @@
 |------|-----|
 | 结构 | 左侧 14×14 方框 + 右侧标签文字（间距 8px），行内垂直居中 |
 | 方框 | 3px 圆角（`--radius-md`）；未勾选 `--bg-surface` 填充 + `--border-default` 边框；勾选 `--accent` 填充 + 白色对勾（两段折线，1.8px 描边） |
-| 文字 | 等宽 13px 左对齐；未勾选 `--text-secondary`，勾选 `--text-primary` |
+| 文字 | 等宽 15px 左对齐；未勾选 `--text-secondary`，勾选 `--text-primary` |
 | 交互 | 同 ToggleButton（点击切换勾选态） |
 | 使用处 | 新建工程对话框的拷贝策略（§8.5）；自动化参数选择器的行内复选沿用 §8.5 同规格绘制 |
 
@@ -324,7 +324,7 @@
 
 ### 5.13 自定义风格窗体（ChromeWindow）
 
-独立窗体的统一样式（取代原生标题栏）：**插件浮动窗口、音频设置弹窗**使用；后续新增独立窗体一律用本控件。
+独立窗体的统一样式（取代原生标题栏）：**插件浮动窗口、音频设置弹窗、新建工程对话框、导出对话框、消息对话框、删除自动化曲线窗口**使用；后续新增独立窗体一律用本控件。
 
 | 属性 | 值 |
 |------|-----|
@@ -337,6 +337,8 @@
 | 交互 | **拖动标题栏移动窗口**（JUCE `ComponentDragger` 内建）；可缩放窗口带右下角缩放手柄；双击标题栏无操作（无最大化按钮） |
 
 实现分工：窗口行为在 `src/UI/Windows/ChromeWindow.h/cpp`（`DocumentWindow` 子类，非原生标题栏，纯 JUCE 无平台代码）；样式绘制在 `MixotypeLookAndFeel::drawDocumentWindowTitleBar` / `createDocumentWindowButton`（§9.2）。关闭回调经 `callAsync` 延迟执行——宿主可在回调中安全销毁窗口（插件窗口宿主正是这样清理的）。
+
+**拖动协调**：标题栏命中测试返回 client（`findControlAtPoint` 覆盖）使拖动走 JUCE `ComponentDragger`（消息循环内）而非 Windows 系统标题栏拖动（系统拖动跑在嵌套模态循环里，会持续派发 30Hz 面板同步定时器导致拖动卡顿）；拖动期间（`ChromeWindow::isAnyWindowBeingDragged()`，SafePointer 防拖动中窗口被销毁泄漏）主界面各 30Hz 面板同步定时器跳过当次 tick，保证消息循环全部让给拖动。
 
 ---
 
@@ -591,7 +593,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 |------|------|
 | 窗口 | **自定义风格窗体 ChromeWindow**（§5.13）标题 "Audio Settings"、640×520、可调整大小（无右下角缩放手柄） |
 | 面板内边距 | 20px（`--space-5`） |
-| 状态栏 | `--bg-surface` 底、3px 圆角（标签外扩 8×4px）、等宽 14px Bold；内容：采样率/缓冲/输出延迟/输入延迟 |
+| 状态栏 | `--bg-surface` 底、3px 圆角（标签外扩 8×4px）、等宽 15px Bold；内容：采样率/缓冲/输出延迟/输入延迟 |
 | 设备选择 | JUCE `AudioDeviceSelectorComponent`（内嵌，样式随全局 LAF） |
 
 > 未 1:1 复刻原型的表单行（该组件自带完整设备管理逻辑，保持原生组件避免破坏功能）。
@@ -601,12 +603,13 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 元素 | 规范 |
 |------|------|
 | 自动化参数选择器 | TreeView 面板底；复选框 14×14 3px 圆角（启用 `--accent`/未启用 `--bg-surface` + `--border-default` 边框）；参数名等宽 13px；分组标题等宽 12px SemiBold 次要色 |
-| 删除自动化曲线窗口 | 320×520、等宽 14px 列表（行高 24px）、选中行 `--accent` 30% |
+| 删除自动化曲线窗口 | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 320×520；提示文字与列表等宽 15px（行高 24px）、选中行 `--accent` 30%；内容底 `--bg-elevated` |
+| 消息对话框（MessageDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放；宽度 400（OK 型）/ 440（Yes-No-Cancel 型），高度随消息自动（消息区上限 12 行）；消息正文等宽 15px `--text-primary` 自动换行（保留 `\n` 硬换行）；按钮右下角右对齐：OK / Yes 为 accent 常驻选中态（同欢迎页主按钮手法），No / Cancel 为常态按钮；Esc / X = Cancel，Enter = 确认；模态（打开期间其他窗口不可交互，同原生弹窗行为） |
 | 工具提示 | `--bg-elevated` 底 + `--border-default` 描边 |
 | 插件浮动窗口（PluginWindow） | **自定义风格窗体 ChromeWindow**（§5.13）：标题栏品牌字后显示插件名，可缩放（右下角手柄）；内容 = 插件 editor（resizeToFit，尺寸跟随插件 UI） |
 | 启动开屏页（StartupWindow） | 560×340、原生标题栏；控制台文本区等宽 15px、独立深底 `#101018`、无边框；逐行输出启动序列日志 |
-| 新建工程对话框（NewProjectDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 480×330；表单行 = 标签 110px（等宽 14px 次要色）+ 控件；工程名 TextEditor（§5.8）；位置 Label（surface 底）+ "Browse..." 按钮（目录 FileChooser）；采样率 ComboBox（44.1/48/88.2/96 kHz，预选当前设备率）；位深 ComboBox（16/24/32，默认 24）；拷贝策略 CheckBox（§5.2b "Copy imported audio into the project folder"，默认勾选）；底部 "Cancel" / "Create Project"（accent 选中态） |
-| 导出对话框（ExportDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 500×320；输出文件 TextEditor + "Browse..."（*.wav 保存）；范围 ComboBox（Whole Project / Loop Region，无循环时禁用）；位深 ComboBox（默认工程位深）；采样率 ComboBox（首项 "Project (N Hz)" + 44.1/48/88.2/96 kHz，默认跟随工程）；底部 "Cancel" / "Export"。默认路径 `<工程目录>/Export/<工程名>.wav`（未保存工程 = 用户主目录） |
+| 新建工程对话框（NewProjectDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 480×330；表单行 = 标签 110px（等宽 15px 次要色）+ 控件（TextEditor/ComboBox 15px）；工程名 TextEditor（§5.8）；位置 Label（surface 底、15px 文字）+ "Browse..." 按钮（目录 FileChooser）；采样率 ComboBox（44.1/48/88.2/96 kHz，预选当前设备率）；位深 ComboBox（16/24/32，默认 24）；拷贝策略 CheckBox（§5.2b "Copy imported audio into the project folder"，默认勾选）；底部 "Cancel" / "Create Project"（accent 选中态） |
+| 导出对话框（ExportDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 500×320；表单行 = 标签 110px（等宽 15px 次要色）+ 控件（TextEditor 15px）；输出文件 TextEditor + "Browse..."（*.wav 保存）；范围 ComboBox（Whole Project / Loop Region，无循环时禁用）；位深 ComboBox（默认工程位深）；采样率 ComboBox（首项 "Project (N Hz)" + 44.1/48/88.2/96 kHz，默认跟随工程）；底部 "Cancel" / "Export"。默认路径 `<工程目录>/Export/<工程名>.wav`（未保存工程 = 用户主目录） |
 
 ### 8.6 轨道色派生（TrackColor）
 

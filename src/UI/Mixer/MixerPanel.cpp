@@ -8,7 +8,8 @@
 #include "../Browser/PluginBrowser.h"
 #include "../Windows/PluginWindow.h"
 #include "../MixotypeLookAndFeel.h"
-#include "../../Utils/NativeDialogs.h"
+#include "../Windows/ChromeWindow.h"
+#include "../Windows/MessageDialog.h"
 #include "../../Utils/TrackListSync.h"
 
 MixerPanel::MixerPanel(Engine& e, PluginFactory& pf, ProjectManager& pm)
@@ -125,6 +126,11 @@ int MixerPanel::getMixerHeight() const
 
 void MixerPanel::timerCallback()
 {
+    // Skip the per-tick sync while a window drag runs in the message loop:
+    // this tick work is what made OS-driven window drags stutter.
+    if (ChromeWindow::isAnyWindowBeingDragged())
+        return;
+
     const auto tracks = engine.getAllTracks();
     if (trackListChanged(tracks, strips,
                          [](const Track* t) { return t->getId(); },
@@ -321,7 +327,7 @@ void MixerPanel::showPluginBrowserFor(int trackId, const juce::Rectangle<int>& a
         auto plugin = panel.pluginFactory.createPlugin(id);
         if (plugin == nullptr)
         {
-            NativeDialogs::showWarning("Plugin load failed",
+            MessageDialog::showWarning("Plugin load failed",
                                        "Could not load plugin:\n" + id);
             return;
         }
