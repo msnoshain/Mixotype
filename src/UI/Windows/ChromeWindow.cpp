@@ -47,13 +47,13 @@ void ChromeWindow::paint(juce::Graphics& g)
 
 void ChromeWindow::mouseDown(const juce::MouseEvent& e)
 {
-    windowBeingDragged = this; // panels pause their 30 Hz sync while it is set
+    setWindowBeingDragged(this); // panels pause their 30 Hz sync while it is set
     ResizableWindow::mouseDown(e);
 }
 
 void ChromeWindow::mouseUp(const juce::MouseEvent& e)
 {
-    windowBeingDragged = nullptr;
+    setWindowBeingDragged(nullptr);
     ResizableWindow::mouseUp(e);
 }
 
@@ -77,4 +77,4 @@ juce::Component::WindowControlKind ChromeWindow::findControlAtPoint(juce::Point<
                : kind;
 }
 
-juce::Component::SafePointer<ChromeWindow> ChromeWindow::windowBeingDragged;
+juce::Component::SafePointer<juce::Component> ChromeWindow::windowBeingDragged;

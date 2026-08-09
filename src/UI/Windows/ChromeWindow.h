@@ -57,6 +57,14 @@ public:
     // instead of leaving the panels paused forever.
     static bool isAnyWindowBeingDragged() noexcept { return windowBeingDragged != nullptr; }
 
+    // Marks the drag in progress — used by ChromeWindow's own title-bar drags
+    // and by FloatingPanel (its title-bar drag runs through the same JUCE
+    // message loop and benefits from the same 30 Hz pause).
+    static void setWindowBeingDragged(juce::Component* componentBeingDragged)
+    {
+        windowBeingDragged = componentBeingDragged;
+    }
+
     // Title-bar drag coordination: the drag runs through JUCE (see
     // findControlAtPoint), so the mouse-down/up on the window component marks
     // the drag in progress for the 30 Hz panel timers (isAnyWindowBeingDragged).
@@ -64,7 +72,7 @@ public:
     void mouseUp(const juce::MouseEvent&) override;
 
 private:
-    static juce::Component::SafePointer<ChromeWindow> windowBeingDragged;
+    static juce::Component::SafePointer<juce::Component> windowBeingDragged;
 
     std::function<void()> onCloseCallback;
 

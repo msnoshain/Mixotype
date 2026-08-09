@@ -324,7 +324,7 @@
 
 ### 5.13 自定义风格窗体（ChromeWindow）
 
-独立窗体的统一样式（取代原生标题栏）：**插件浮动窗口、音频设置弹窗、新建工程对话框、导出对话框、消息对话框、删除自动化曲线窗口**使用；后续新增独立窗体一律用本控件。
+独立窗体的统一样式（取代原生标题栏）：**音频设置弹窗、新建工程对话框、导出对话框、消息对话框、删除自动化曲线窗口**使用；后续新增独立窗体一律用本控件。**插件编辑器不使用本控件**——它是主窗体内的浮动面板（见 §5.13b），因为插件编辑器需要"置顶于程序内、非模态、不进任务栏、打开不抢焦点"，独立 OS 窗口（ChromeWindow）无法满足。
 
 | 属性 | 值 |
 |------|-----|
@@ -332,13 +332,30 @@
 | 标题栏背景 | `--bg-panel` + 底部 1px `--divider`（与菜单栏 §5.10 同构） |
 | 产品图标 | **最左侧**，18px 方（标题栏高 − 2×4px 边距，垂直居中），`stretchToFit` 绘制（方图）；来源 = `DocumentWindow::setIcon(MixotypeLookAndFeel::getAppIcon())`（运行目录 `logo.png` 惰性加载，缺失不绘制） |
 | 品牌字 | 图标右侧 8px（`--space-2`）起 **`Mixotype`**，等宽 14px **Bold**、**`--accent`** 主题色；其后 8px（`--space-2`）为窗口名（等宽 14px、`--text-secondary`，超宽截断） |
-| 关闭按钮 | 最右侧，宽 = 标题栏高 × 1.2、占满标题栏高；常态透明 + X 图标 `--text-secondary`；悬停/按下 **`--state-error` 红底**（按下略深）+ X 白色；X 为按钮中心正方形框内 45° 对角线、1.5px 描边；**不随窗口激活态禁用**——插件 host 的编辑器是原生子窗口，持焦时 JUCE 会误判窗口失活，禁用按钮会吞掉 hover/点击（`ChromeWindow::activeWindowStatusChanged` 强制恢复） |
+| 关闭按钮 | 最右侧，宽 = 标题栏高 × 1.2、占满标题栏高；常态透明 + X 图标 `--text-secondary`；悬停/按下 **`--state-error` 红底**（按下略深）+ X 白色；X 为按钮中心正方形框内 45° 对角线、1.5px 描边；**不随窗口激活态禁用**——窗口持有原生子窗口（如插件 host 编辑器）时 JUCE 会误判窗口失活，禁用按钮会吞掉 hover/点击（`ChromeWindow::activeWindowStatusChanged` 强制恢复） |
 | 窗口边框 | 四周 1px `--border-default`（无原生标题栏时窗口无系统边框，自绘区分桌面） |
 | 交互 | **拖动标题栏移动窗口**（JUCE `ComponentDragger` 内建）；可缩放窗口带右下角缩放手柄；双击标题栏无操作（无最大化按钮） |
 
-实现分工：窗口行为在 `src/UI/Windows/ChromeWindow.h/cpp`（`DocumentWindow` 子类，非原生标题栏，纯 JUCE 无平台代码）；样式绘制在 `MixotypeLookAndFeel::drawDocumentWindowTitleBar` / `createDocumentWindowButton`（§9.2）。关闭回调经 `callAsync` 延迟执行——宿主可在回调中安全销毁窗口（插件窗口宿主正是这样清理的）。
+实现分工：窗口行为在 `src/UI/Windows/ChromeWindow.h/cpp`（`DocumentWindow` 子类，非原生标题栏，纯 JUCE 无平台代码）；样式绘制在 `MixotypeLookAndFeel::drawDocumentWindowTitleBar` / `createDocumentWindowButton`（§9.2）。关闭回调经 `callAsync` 延迟执行——宿主可在回调中安全销毁窗口（浮动面板的插件宿主同样如此，见 §5.13b）。
 
 **拖动协调**：标题栏命中测试返回 client（`findControlAtPoint` 覆盖）使拖动走 JUCE `ComponentDragger`（消息循环内）而非 Windows 系统标题栏拖动（系统拖动跑在嵌套模态循环里，会持续派发 30Hz 面板同步定时器导致拖动卡顿）；拖动期间（`ChromeWindow::isAnyWindowBeingDragged()`，SafePointer 防拖动中窗口被销毁泄漏）主界面各 30Hz 面板同步定时器跳过当次 tick，保证消息循环全部让给拖动。
+
+### 5.13b 浮动面板（FloatingPanel——插件编辑器）
+
+插件编辑器宿主为**带独立 OS 表面的浮动面板**（`src/UI/Windows/FloatingPanel.h/cpp`，`juce::Component` 子类，纯 JUCE 无平台代码）——面板以 `Component::addToDesktop(0, 主窗口句柄)` 挂为主窗口的**子 OS 窗口**（Windows WS_CHILD），既非独立顶层窗口，也非画在主窗口表面上的普通子组件。子窗口天然满足插件编辑器需要的全部窗口行为且无独立窗口的副作用：**永远在主窗口内容之上**（子窗口渲染于父窗口表面之上，整个窗口——标题栏与编辑器——作为一个整体遮挡或露出）、**不进任务栏/Alt+Tab**（子窗口无任务栏条目）、**打开与点击都不使主窗体失活**（子窗口不可被激活，激活始终属于主窗口）、**非模态**（主界面随时可操作）、**拖动/缩放为整窗原子移动**（编辑器原生 HWND 随窗口一体移动，无拖影——若画在主窗口表面上，原生编辑器 HWND 与 JUCE 绘画面分离拖动会产生拖影、z 序错乱导致标题栏被其他插件界面覆盖）。
+
+| 属性 | 值 |
+|------|-----|
+| 标题栏高度 | **24px** 固定（`FloatingPanel::titleBarHeight`，比 ChromeWindow 26px 更窄——无图标与品牌字，只需标题文字） |
+| 标题栏内容 | **无产品图标、无 "Mixotype" 品牌字**；仅面板标题（插件名，等宽 14px、`--text-secondary`、左对齐 8px 边距，超宽截断） |
+| 标题栏背景 | `--bg-panel` + 底部 1px `--divider`（与 ChromeWindow 标题栏同构；绘制在 `MixotypeLookAndFeel::drawFloatingPanelTitleBar`） |
+| 关闭按钮 | 最右侧，宽 = 标题栏高 × 7/8（与 DocumentWindow 按钮同尺寸规则）、占满标题栏高；复用 `ChromeCloseButton`（常态透明 + X `--text-secondary`；悬停/按下 `--state-error` 红底 + 白 X） |
+| 最大化按钮 | 关闭按钮左侧（同尺寸）；**可控制是否显示**（`setMaximizable(false)` 隐藏）；常态透明 + 方形轮廓 `--text-secondary`，悬停 `--bg-hover` + `--text-primary`；最大化态切换为还原双方形字形（`ChromeMaximiseButton`，toggle）；**最大化 = 填满主窗体内容区**，点击按钮或双击标题栏切换，拖动最大化面板的标题栏先还原再拖（Windows 惯例） |
+| 窗口边框 | 四周 1px `--border-default`（面板浮于主窗口内容之上，自绘边框区分背后的面板） |
+| 交互 | **拖动标题栏移动**（手动拖拽、抓取点跟随光标）；**四边/四角拖拽缩放**（`ResizableBorderComponent`，4px 命中区、最小 160×120）；主窗口移动/缩放时面板位置自动约束在窗口内（子窗口随主窗口移动，超界部分被裁剪故必须完全在窗口内）；**点击标题栏置顶**（子窗口不被系统点击置顶，由面板 mouseDown 调 `toFront(false)`）；拖动期间复用 ChromeWindow 的 30Hz 暂停协调（`ChromeWindow::setWindowBeingDragged`） |
+| 内容 | `setContentOwned(content, fitToContent)`：fit 时面板包裹内容并**跟随内容尺寸变化**（插件 editor 异步上报 UI 尺寸，`childBoundsChanged` 跟随），非 fit 时内容填满标题栏以下区域 |
+
+实现分工：面板行为在 `src/UI/Windows/FloatingPanel.h/cpp`；标题栏绘制在 `MixotypeLookAndFeel::drawFloatingPanelTitleBar`（静态方法）、按钮为 `MixotypeLookAndFeel::ChromeCloseButton` / `ChromeMaximiseButton`（§9.2）。宿主：`MixerPanel::showPluginWindow` 把面板挂到主窗体内容组件（MainContent，即混音台面板的父组件）上——`FloatingPanel::showPanel` 取主窗口句柄创建子窗口表面并在主窗口内居中；重复打开 `toFront(false)` 置顶且不抢焦点。关闭回调经 `callAsync` 延迟执行——宿主可在回调中安全销毁面板。
 
 ---
 
@@ -502,6 +519,7 @@ Pan 滑杆 22px
 - Play/Pause/Stop/Loop：**纯图形方形按钮 32×32px**（无文字；图标画布 10×12，按按钮高度 50% 等比缩放居中，Loop 环形箭头描边随缩放），Loop 为 toggle（激活 `--accent`）；悬停提示功能名
 - BPM 组：标签 40px + BpmSpinBox 78px（§5.11，28px 高垂直居中）
 - 位置显示：右侧 160px、等宽 18px Bold、右对齐、可双击编辑
+- **面板开关**（右缘固定，距右边 8px、两钮间距 8px；与居中播放组互不重叠）：混音台（下边栏）与插件浏览器（右边栏）各一个 **32×32px 方形 toggle**（与播放按钮同尺寸同状态样式）；图标为**矩形 + 按停靠边填充条**的矢量形（§7.1：混音台 = 矩形框 + 底部填充条，浏览器 = 矩形框 + 右侧填充条）；**面板打开 = 按钮激活高亮（`--accent`），关闭 = 常态**（图标色随状态：常态 `--text-primary`、激活 `--text-on-accent`）；悬停提示 "Show Mixer" / "Show Plugin Browser"。可见性为 UI 偏好（非工程状态）：面板隐藏时其区域归编排视图、宽度/高度记忆，重新打开恢复；跨工程开/关保留
 
 走带栏视觉区分：底色 `transportBarColour`（`panelColour` 微亮 8%）+ 上下 1px `--border-default` 边框
 
@@ -519,8 +537,10 @@ Pan 滑杆 22px
 | Pause | 双竖线 ⏸ | `addRectangle(0,0,3,12)` + `addRectangle(7,0,3,12)`（填充） |
 | Stop | 方块 ■ | `addRectangle(0,0,10,10)`（填充） |
 | Loop | 环形箭头 ↻ | `addArc(1,1,10,10, -π/2, π)`（1.5px 描边）+ `addTriangle(1,4, 1,8, 4,6)`（填充，指向缺口） |
+| Mixer（面板开关） | 矩形 + 底部填充条（下边栏停靠） | 12×12 画布：矩形框 `addRectangle(1,1,10,10)`（1.5px 描边）+ 底部条 `addRectangle(1,7,10,4)`（填充） |
+| Browser（面板开关） | 矩形 + 右侧填充条（右边栏停靠） | 12×12 画布：矩形框 `addRectangle(1,1,10,10)`（1.5px 描边）+ 右条 `addRectangle(8,1,4,10)`（填充） |
 
-按钮为**纯图形方形按钮**（无文字，32×32px）；图标颜色跟随按钮状态（常态 `--text-primary`、激活 `--text-on-accent`）。
+按钮为**纯图形方形按钮**（无文字，32×32px）；图标颜色跟随按钮状态（常态 `--text-primary`、激活 `--text-on-accent`）。Mixer/Browser 图标为面板开关按钮（§6.9）专用：矩形框描边宽度随缩放（1.5 基准），填充条按停靠边定位——混音台停靠底部、浏览器停靠右侧。
 
 ### 7.2 控件图标
 
@@ -608,7 +628,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 删除自动化曲线窗口 | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 320×520；提示文字与列表等宽 15px（行高 24px）、选中行 `--accent` 30%；内容底 `--bg-elevated` |
 | 消息对话框（MessageDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放；宽度 400（OK 型）/ 440（Yes-No-Cancel 型），高度随消息自动（消息区上限 12 行）；消息正文等宽 15px `--text-primary` 自动换行（保留 `\n` 硬换行）；按钮右下角右对齐：OK / Yes 为 accent 常驻选中态（同欢迎页主按钮手法），No / Cancel 为常态按钮；Esc / X = Cancel，Enter = 确认；模态（打开期间其他窗口不可交互，同原生弹窗行为） |
 | 工具提示 | `--bg-elevated` 底 + `--border-default` 描边 |
-| 插件浮动窗口（PluginWindow） | **自定义风格窗体 ChromeWindow**（§5.13）：标题栏品牌字后显示插件名，可缩放（右下角手柄）；内容 = 插件 editor（resizeToFit，尺寸跟随插件 UI） |
+| 插件浮动面板（PluginWindow） | **浮动面板 FloatingPanel**（§5.13b）：24px 标题栏仅显示插件名（无产品图标/品牌字）、关闭 + 最大化按钮、标题栏拖动 + 边框缩放；内容 = 插件 editor（fitToContent，尺寸跟随插件 UI）；主窗口的子 OS 窗口——置顶于程序内、非模态、不进任务栏、打开/点击不使主窗体失活 |
 | 启动开屏页（StartupWindow） | 560×340、原生标题栏；控制台文本区等宽 15px、独立深底 `#101018`、无边框；逐行输出启动序列日志 |
 | 新建工程对话框（NewProjectDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 480×330；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px/ComboBox 15px，§8.8）；工程名 TextEditor（§5.8）；位置 Label（surface 底、16px 文字）+ "Browse..." 按钮（目录 FileChooser）；采样率 ComboBox（44.1/48/88.2/96 kHz，预选当前设备率）；位深 ComboBox（16/24/32，默认 24）；拷贝策略 CheckBox（§5.2b "Copy imported audio into the project"，默认勾选）；底部 "Cancel" / "Create"（accent 选中态） |
 | 导出对话框（ExportDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 500×320；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px，§8.8）；输出文件 TextEditor + "Browse..."（*.wav 保存）；范围 ComboBox（Whole Project / Loop Region，无循环时禁用）；位深 ComboBox（默认工程位深）；采样率 ComboBox（首项 "Project (N Hz)" + 44.1/48/88.2/96 kHz，默认跟随工程）；底部 "Cancel" / "Export"。默认路径 `<工程目录>/Export/<工程名>.wav`（未保存工程 = 用户主目录） |
@@ -691,6 +711,10 @@ void drawButtonText(...)                // 按钮文字：最小缩放 1.0 单�
 // 自定义窗体标题栏（§5.13）
 void drawDocumentWindowTitleBar(...)    // 面板底 + 底部 1px 分割线 + 产品图标（setIcon 传入）+ 主题色 "Mixotype" + 窗口名
 juce::Button* createDocumentWindowButton(...) // 关闭按钮（ChromeCloseButton：方形悬停高亮 + X 图标）
+
+// 浮动面板标题栏（§5.13b）
+static void drawFloatingPanelTitleBar(...) // 面板底 + 底部 1px 分割线 + 面板标题（无产品图标/品牌字）
+class ChromeMaximiseButton                 // 最大化/还原按钮（与 ChromeCloseButton 同款方形 chrome，toggle 切换两种字形）
 ```
 
 ### 9.3 字体资源与编译

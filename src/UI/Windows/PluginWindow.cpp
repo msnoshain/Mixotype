@@ -1,14 +1,15 @@
 #include "PluginWindow.h"
 
-PluginWindow::PluginWindow(juce::AudioProcessor& proc, std::function<void()> onClose)
-    : ChromeWindow(proc.getName(), true, std::move(onClose)),
+PluginWindow::PluginWindow(juce::AudioProcessor& proc, juce::Component& host,
+                           std::function<void()> onClose)
+    : FloatingPanel(host, proc.getName(), std::move(onClose)),
       processor(proc)
 {
-    // resizeToFit=true makes the window keep its size around the editor:
-    // it snaps to the editor's size at creation and follows later size
-    // changes - many VST3 plugins only announce their UI size
-    // asynchronously after creation, so without this the window would stay
-    // at its default size instead of matching the plugin UI.
+    // fitToContent=true makes the panel keep its size around the editor: it
+    // snaps to the editor's size at creation and follows later size changes -
+    // many VST3 plugins only announce their UI size asynchronously after
+    // creation, so without this the panel would stay at its default size
+    // instead of matching the plugin UI.
     if (auto* editor = processor.getActiveEditor())
         setContentOwned(editor, true);
     else if (auto* editor = processor.createEditorAndMakeActive())
@@ -23,18 +24,15 @@ PluginWindow::PluginWindow(juce::AudioProcessor& proc, std::function<void()> onC
     }
 
     // Editors that have not reported a size yet (0x0) would shrink the
-    // window to nothing; give it a usable fallback until the plugin
+    // panel to nothing; give it a usable fallback until the plugin
     // announces its real size.
     if (auto* content = getContentComponent())
         if (content->getWidth() < 50 || content->getHeight() < 50)
             setSize(400, 300);
 
-    if (auto* focused = juce::Component::getCurrentlyFocusedComponent())
-        centreAroundComponent(focused, getWidth(), getHeight());
-    else
-        centreWithSize(getWidth(), getHeight());
-
-    setVisible(true);
+    // Create the OS surface (child of the host window) and show the panel
+    // centred over the host.
+    showPanel();
 }
 
 PluginWindow::~PluginWindow()

@@ -75,6 +75,7 @@ target_sources(Mixotype PRIVATE
     src/UI/Common/TimeAxisModule.cpp
     src/UI/Windows/StartupWindow.cpp
     src/UI/Windows/ChromeWindow.cpp
+    src/UI/Windows/FloatingPanel.cpp
     src/UI/Windows/MessageDialog.cpp
     src/UI/Windows/PluginWindow.cpp
     src/UI/Windows/AudioSettingsPanel.cpp

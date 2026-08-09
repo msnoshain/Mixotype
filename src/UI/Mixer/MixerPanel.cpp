@@ -295,11 +295,22 @@ void MixerPanel::showPluginWindow(juce::AudioProcessor* plugin)
     auto it = pluginWindows.find(plugin);
     if (it != pluginWindows.end())
     {
-        it->second->toFront(true);
+        // Bring the panel to the front without grabbing focus: it is a child
+        // window of the main window, so the main window stays active
+        // (UiDesign.md §5.13b).
+        it->second->toFront(false);
         return;
     }
 
-    auto window = std::make_unique<PluginWindow>(*plugin, [this, plugin]
+    // The panel floats above the whole main window: the host is the main
+    // window's content component (this mixer panel's parent), which the
+    // panel attaches its own OS surface to (see FloatingPanel::showPanel).
+    // (The fallback only matters if the mixer were not attached yet, which
+    // never happens while the main window is up.)
+    auto* host = getParentComponent();
+    if (host == nullptr)
+        host = this;
+    auto window = std::make_unique<PluginWindow>(*plugin, *host, [this, plugin]
     {
         pluginWindows.erase(plugin);
     });

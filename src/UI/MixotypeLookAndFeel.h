@@ -228,4 +228,22 @@ public:
         ChromeCloseButton();
         void paintButton(juce::Graphics&, bool isMouseOverButton, bool isButtonDown) override;
     };
+
+    // Floating-panel title-bar maximise button (UiDesign.md §5.13b): same square-chrome
+    // treatment as the close button (transparent at rest, `--bg-hover` on hover), with a
+    // toggle state drawing the maximise glyph (single square) when off and the restore
+    // glyph (two overlapping squares) when on.
+    class ChromeMaximiseButton : public juce::Button
+    {
+    public:
+        ChromeMaximiseButton();
+        void paintButton(juce::Graphics&, bool isMouseOverButton, bool isButtonDown) override;
+    };
+
+    // Floating-panel title bar (FloatingPanel, §5.13b): panel colour + 1px bottom divider
+    // (same structure as the ChromeWindow title bar), then the panel title in the secondary
+    // colour, left-aligned. No product icon and no "Mixotype" brand wordmark — the floating
+    // panel carries no branding. The buttons (close/maximise) are laid out by the panel.
+    static void drawFloatingPanelTitleBar(juce::Graphics& g, int width, int height,
+                                          const juce::String& title);
 };

@@ -1,15 +1,18 @@
 #pragma once
 #include <JuceHeader.h>
-#include "ChromeWindow.h"
+#include "FloatingPanel.h"
 
-// A floating window hosting a plugin's editor UI. Only one window per plugin
+// A floating panel hosting a plugin's editor UI. Only one panel per plugin
 // instance is kept open (the JUCE editor is a singleton per processor).
-// The window uses the custom chrome (ChromeWindow): slim title bar + "Mixotype"
-// brand wordmark + close button.
-class PluginWindow : public ChromeWindow
+// The panel is an OS child window of the main window (FloatingPanel::showPanel
+// attaches it to the host's native handle), so it floats above the docked
+// panels without ever leaving the app: no taskbar entry, no focus steal,
+// non-modal, atomic drags (UiDesign.md §5.13b).
+class PluginWindow : public FloatingPanel
 {
 public:
-    PluginWindow(juce::AudioProcessor& processor, std::function<void()> onClose);
+    PluginWindow(juce::AudioProcessor& processor, juce::Component& host,
+                 std::function<void()> onClose);
     ~PluginWindow() override;
 
 private:

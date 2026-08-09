@@ -635,6 +635,65 @@ void MixotypeLookAndFeel::ChromeCloseButton::paintButton(juce::Graphics& g,
     g.drawLine(cx - half, cy + half, cx + half, cy - half, 1.5f);
 }
 
+MixotypeLookAndFeel::ChromeMaximiseButton::ChromeMaximiseButton()
+    : juce::Button("maximise")
+{
+}
+
+void MixotypeLookAndFeel::ChromeMaximiseButton::paintButton(juce::Graphics& g,
+                                                            bool isMouseOverButton,
+                                                            bool isButtonDown)
+{
+    // Square background: transparent at rest, hover/active colours on
+    // hover/press (maximising is not destructive, so no red like the close
+    // button) — same chrome shape as ChromeCloseButton
+    if (isButtonDown)
+        g.setColour(activeColour);
+    else if (isMouseOverButton)
+        g.setColour(hoverColour);
+    else
+        g.setColour(juce::Colours::transparentBlack);
+    g.fillRect(getLocalBounds());
+
+    // Glyph: centred 9px square outline for "maximise"; the restore state
+    // (toggle on) adds a second square shifted up-left, Windows-style
+    const float cx = getWidth() * 0.5f, cy = getHeight() * 0.5f;
+    const float size = 9.0f, offset = 2.0f;
+    g.setColour((isMouseOverButton || isButtonDown) ? textColour : textSecondary);
+    if (getToggleState())
+    {
+        g.drawRect(juce::Rectangle<float>(cx - size * 0.5f - offset,
+                                          cy - size * 0.5f - offset, size, size), 1.5f);
+        g.drawRect(juce::Rectangle<float>(cx - size * 0.5f + offset,
+                                          cy - size * 0.5f + offset, size, size), 1.5f);
+    }
+    else
+    {
+        g.drawRect(juce::Rectangle<float>(cx - size * 0.5f, cy - size * 0.5f, size, size), 1.5f);
+    }
+}
+
+void MixotypeLookAndFeel::drawFloatingPanelTitleBar(juce::Graphics& g, int w, int h,
+                                                    const juce::String& title)
+{
+    // Title bar base: panel colour + 1px bottom divider (same structure as the
+    // ChromeWindow title bar, UiDesign.md §5.13b). No product icon and no
+    // "Mixotype" brand wordmark — the floating panel carries no branding.
+    g.setColour(panelColour);
+    g.fillRect(0, 0, w, h);
+    g.setColour(dividerColour);
+    g.drawHorizontalLine(h - 1, 0.0f, (float)w);
+
+    // Panel title (secondary colour, e.g. a plugin name), left-aligned; leave
+    // room for the two window buttons on the right (21px each + the close
+    // button's right margin, see FloatingPanel::resized).
+    const int buttonW = h - h / 8;
+    g.setFont(monoFont(fontSm));
+    g.setColour(textSecondary);
+    g.drawText(title, space2, 0, jmax(0, w - (2 * buttonW + buttonW / 4) - space2), h,
+               juce::Justification::centredLeft, false);
+}
+
 juce::Button* MixotypeLookAndFeel::createDocumentWindowButton(int buttonType)
 {
     if (buttonType == juce::DocumentWindow::closeButton)
