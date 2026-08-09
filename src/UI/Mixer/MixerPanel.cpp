@@ -10,6 +10,7 @@
 #include "../MixotypeLookAndFeel.h"
 #include "../Windows/ChromeWindow.h"
 #include "../Windows/MessageDialog.h"
+#include "../MainContent.h"
 #include "../../Utils/TrackListSync.h"
 
 MixerPanel::MixerPanel(Engine& e, PluginFactory& pf, ProjectManager& pm)
@@ -295,25 +296,24 @@ void MixerPanel::showPluginWindow(juce::AudioProcessor* plugin)
     auto it = pluginWindows.find(plugin);
     if (it != pluginWindows.end())
     {
-        // Bring the panel to the front without grabbing focus: it is a child
-        // window of the main window, so the main window stays active
-        // (UiDesign.md §5.13b).
-        it->second->toFront(false);
+        // Bring the editor window to the front and give it focus (a real
+        // top-level window; re-opening an editor focuses it, as in any DAW).
+        it->second->toFront(true);
         return;
     }
 
-    // The panel floats above the whole main window: the host is the main
-    // window's content component (this mixer panel's parent), which the
-    // panel attaches its own OS surface to (see FloatingPanel::showPanel).
-    // (The fallback only matters if the mixer were not attached yet, which
-    // never happens while the main window is up.)
-    auto* host = getParentComponent();
-    if (host == nullptr)
-        host = this;
-    auto window = std::make_unique<PluginWindow>(*plugin, *host, [this, plugin]
-    {
-        pluginWindows.erase(plugin);
-    });
+    // The editor is a real top-level window (UiDesign.md §5.13b); keys it does
+    // not accept are forwarded to the main window's content (this mixer
+    // panel's parent) so the global shortcuts keep working.
+    auto* mainContent = getParentComponent();
+    if (mainContent == nullptr)
+        mainContent = this; // never happens while the main window is up
+    auto window = std::make_unique<PluginWindow>(
+        *plugin, static_cast<MainContent&>(*mainContent),
+        [this, plugin]
+        {
+            pluginWindows.erase(plugin);
+        });
     pluginWindows[plugin] = std::move(window);
 }
 

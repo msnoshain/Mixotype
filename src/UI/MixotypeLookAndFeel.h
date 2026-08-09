@@ -203,13 +203,16 @@ public:
                         bool shouldDrawButtonAsHighlighted,
                         bool shouldDrawButtonAsDown) override;
 
-    // ---- custom window title bar (ChromeWindow, §5.13) ----
-    // Every DocumentWindow with a non-native title bar goes through these two entry points:
-    // the former paints the title bar (panel colour + 1px bottom divider + the product icon
-    // (passed in via DocumentWindow::setIcon) + bold accent-coloured "Mixotype" brand text on
-    // the left + the window name), the latter provides the styled close button (square hover
-    // highlight + X icon). All other windows in the app (main window / splash / dialogs) use
-    // the native title bar and never hit these two paints.
+    // ---- custom window title bar (ChromeWindowBase family, §5.13) ----
+    // The custom-chrome windows (ChromeWindow with the product icon via
+    // DocumentWindow::setIcon; PluginWindow without — no setIcon, so the icon
+    // is skipped and the brand wordmark + window name remain) go through these
+    // two entry points: the former paints the title bar (panel colour + 1px
+    // bottom divider + the product icon + bold accent-coloured "Mixotype"
+    // brand text on the left + the window name), the latter provides the
+    // styled close button (square hover highlight + X icon). All other windows
+    // in the app (main window / splash / dialogs) use the native title bar and
+    // never hit these two paints.
     void drawDocumentWindowTitleBar(juce::DocumentWindow&, juce::Graphics&, int w, int h,
                                     int titleSpaceX, int titleSpaceW,
                                     const juce::Image* icon,
@@ -221,7 +224,7 @@ public:
     // §5.13). Flush against the title bar's right and bottom edges, no rounded corners.
     // The button is not disabled with the window's active state (JUCE misjudges the window as
     // inactive while a plugin host's native child window holds focus, see
-    // ChromeWindow::activeWindowStatusChanged).
+    // ChromeWindowBase::activeWindowStatusChanged).
     class ChromeCloseButton : public juce::Button
     {
     public:
@@ -229,21 +232,4 @@ public:
         void paintButton(juce::Graphics&, bool isMouseOverButton, bool isButtonDown) override;
     };
 
-    // Floating-panel title-bar maximise button (UiDesign.md §5.13b): same square-chrome
-    // treatment as the close button (transparent at rest, `--bg-hover` on hover), with a
-    // toggle state drawing the maximise glyph (single square) when off and the restore
-    // glyph (two overlapping squares) when on.
-    class ChromeMaximiseButton : public juce::Button
-    {
-    public:
-        ChromeMaximiseButton();
-        void paintButton(juce::Graphics&, bool isMouseOverButton, bool isButtonDown) override;
-    };
-
-    // Floating-panel title bar (FloatingPanel, §5.13b): panel colour + 1px bottom divider
-    // (same structure as the ChromeWindow title bar), then the panel title in the secondary
-    // colour, left-aligned. No product icon and no "Mixotype" brand wordmark — the floating
-    // panel carries no branding. The buttons (close/maximise) are laid out by the panel.
-    static void drawFloatingPanelTitleBar(juce::Graphics& g, int width, int height,
-                                          const juce::String& title);
 };

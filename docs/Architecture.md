@@ -25,11 +25,11 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 ### 1.1 核心能力
 
 - **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益）；音量/声像/静音/独奏（全局 solo 生效）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/静音）；循环播放（loop 回绕）；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道与音频路由**：`Track::Type::Group` 不承载片段、仅作路由目标；每轨输出可路由到任一编组轨道/master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendLevelNode` 应用**每发送独立音量/静音**；图自动求和与拓扑排序
-- **插件宿主**：VST3 扫描（子进程 + 缓存 + 黑名单）、加载、参数读写、旁路、链内排序（上移/下移）、浮动编辑器面板
+- **插件宿主**：VST3 扫描（子进程 + 缓存 + 黑名单）、加载、参数读写、旁路、链内排序（上移/下移）、浮动编辑器窗口
 - **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 77 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/静音经 `Track::setSendVolume/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
 - **音频监听**：lock-free 环形缓冲，AI 进程可实时读取主输出
 - **工程管理**：**工程目录模式**（`Name/Name.mxp` + `Audio/` 原始素材副本 + `Cache/` SRC 缓存）保存/加载（含 loop/拍号/片段淡化）、**基于快照的 Undo/Redo**、未保存提示、音频导入（**自动 SRC 到播放采样率**；拖放导入为**骨架 clip + 后台线程逐个加载**，见 §4.3）/导出（范围/位深/采样率可选）、**新建工程对话框**（采样率/位深/拷贝策略）与**自动设备采样率切换**
-- **UI**（结构概览；视觉/控件规格以 [UiDesign.md](UiDesign.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（`accentHover`/`accentMuted` 等辅助色计算派生）；控件绘制含常态/悬停/按下/选中状态，M/S/Bypass 按钮功能色分派；渲染层禁止文本水平压缩。**全 UI 使用字体 MiSans**（免费商用，见 `src/ThirdParty/Fonts/MiSans-LICENSE.txt`）——运行目录资源文件、不嵌入 exe，`getUiTypeface` 从 exe 目录惰性读取并缓存，缺失回退系统字体并记日志；数字等宽，数值列对齐不受影响。**产品图标**（`src/Assets/logo.png`，1024×1024 深底方图）双通道分发：exe 平台图标由 CMake `ICON_BIG` 在配置期生成（Windows `icon.ico` 嵌入 exe——任务栏/原生标题栏/资源管理器自动显示；macOS `.icns`/iOS xcassets），UI 绘制用副本与字体同模式拷贝到运行目录、经 `getAppIcon` 惰性读取（缺失跳过绘制并记日志）；**绘制走预缩放缓存变体 `getAppIcon(size)`**——渐进式减半缩放（每步面积平均）后 bicubic 收尾、按尺寸缓存，绘制为 1:1 blit（渲染器单次大幅缩小 1024px 原图会锯齿明显，见 UiDesign.md §7.4）。**独立窗体**（音频设置弹窗）为**自定义风格窗体 `ChromeWindow`**（非原生标题栏 DocumentWindow）：26px 细标题栏——最左侧产品图标（18px 方，`DocumentWindow::setIcon` + LAF 绘制）、其后主题色加粗 "Mixotype" 品牌字 + 窗口名、最右侧方形关闭按钮，拖动标题栏移动窗口、四周 1px 边框；纯 JUCE 实现（`ComponentDragger` 拖动 + LAF 绘制 `drawDocumentWindowTitleBar`/`createDocumentWindowButton`），无平台代码（规格 UiDesign.md §5.13）。**插件编辑器为浮动面板 `FloatingPanel`**——主窗口的**子 OS 窗口**（`Component::addToDesktop(0, 主窗口句柄)` 创建 WS_CHILD 表面，非独立顶层窗口也非画在主窗口表面上的子组件）：24px 窄标题栏无产品图标/品牌字（仅插件名）、关闭 + 可选最大化按钮、标题栏拖动 + 边框缩放；子窗口天然置顶于程序内、非模态、不进任务栏、打开/点击不使主窗体失活、拖动为整窗原子移动无拖影；内容 fitToContent 跟随插件 UI 尺寸（规格 UiDesign.md §5.13b）。主界面分区（§6.2）：菜单栏 28px / **工具栏 36px（JUCE `juce::Toolbar` 标准体系——`ToolBarFactory` 注册模块，时间轴设置独立为 `TimeAxisModule` 模块，右键工具栏打开定制对话框：模块拖拽重排/单独显示隐藏/恢复默认）** / 轨道列表 220px 默认可拖 160–400 / 编排视图拉伸 / 插件浏览器 300px 默认可拖 180–500 / 混音台 360px 默认可拖 300–800 / 走带栏 52px（单行居中：纯图形方形播放按钮 + BPM 合并控件 + 位置显示，右缘两个面板开关按钮——混音台/插件浏览器显示切换，面板打开按钮 accent 高亮；底色 `transportBarColour` 微亮 + 上下边框区分）；窗口最小 960×600、默认 1280×800。核心交互：**启动开屏页**（`StartupSequence` 状态机：音频设备→引擎→插件扫描，完成或超时后才建主窗口）、轨道列表（行与 lane 对齐、自动化曲线下拉框、右键菜单）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入——骨架 clip 异步加载、无音轨区域自动新建音轨（以文件名命名）、多文件按轨道顺序顺延分轨）、混音台（固定 94px 轨道条、insert/send 分割条、效果器右键菜单、双击改名）、插件浏览器（三模式 + 搜索）、全局快捷键、插件浮动面板尺寸跟随插件 UI
+- **UI**（结构概览；视觉/控件规格以 [UiDesign.md](UiDesign.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（`accentHover`/`accentMuted` 等辅助色计算派生）；控件绘制含常态/悬停/按下/选中状态，M/S/Bypass 按钮功能色分派；渲染层禁止文本水平压缩。**全 UI 使用字体 MiSans**（免费商用，见 `src/ThirdParty/Fonts/MiSans-LICENSE.txt`）——运行目录资源文件、不嵌入 exe，`getUiTypeface` 从 exe 目录惰性读取并缓存，缺失回退系统字体并记日志；数字等宽，数值列对齐不受影响。**产品图标**（`src/Assets/logo.png`，1024×1024 深底方图）双通道分发：exe 平台图标由 CMake `ICON_BIG` 在配置期生成（Windows `icon.ico` 嵌入 exe——任务栏/原生标题栏/资源管理器自动显示；macOS `.icns`/iOS xcassets），UI 绘制用副本与字体同模式拷贝到运行目录、经 `getAppIcon` 惰性读取（缺失跳过绘制并记日志）；**绘制走预缩放缓存变体 `getAppIcon(size)`**——渐进式减半缩放（每步面积平均）后 bicubic 收尾、按尺寸缓存，绘制为 1:1 blit（渲染器单次大幅缩小 1024px 原图会锯齿明显，见 UiDesign.md §7.4）。**独立窗体**（音频设置弹窗）为**自定义风格窗体 `ChromeWindow`**（非原生标题栏 DocumentWindow）：26px 细标题栏——最左侧产品图标（18px 方，`DocumentWindow::setIcon` + LAF 绘制）、其后主题色加粗 "Mixotype" 品牌字 + 窗口名、最右侧方形关闭按钮，拖动标题栏移动窗口、四周 1px 边框；纯 JUCE 实现（`ComponentDragger` 拖动 + LAF 绘制 `drawDocumentWindowTitleBar`/`createDocumentWindowButton`），无平台代码（规格 UiDesign.md §5.13）。**插件编辑器为真实顶层窗口 `PluginWindow`**（`ChromeWindowBase` 家族 `DocumentWindow` 子类）：24px 窄标题栏——主题色 "Mixotype" 品牌字 + `Insert - 插件名`（无产品图标）+ 关闭按钮、标题栏拖动 + 边框缩放；**始终置顶**（`setAlwaysOnTop`）；**不进任务栏**（peer 不带 `windowAppearsOnTaskbar` 样式标志——Windows 工具窗口 WS_EX_TOOLWINDOW / X11 `_NET_WM_STATE_SKIP_TASKBAR`）；**未处理按键转发主窗体**——插件界面聚焦时全局快捷键（Space、Ctrl+S/O/N/Z/Y、Home/End）照常生效（主流 DAW 交互惯例）；内容 resizeToFit 跟随插件 UI 尺寸（规格 UiDesign.md §5.13b）。主界面分区（§6.2）：菜单栏 28px / **工具栏 36px（JUCE `juce::Toolbar` 标准体系——`ToolBarFactory` 注册模块，时间轴设置独立为 `TimeAxisModule` 模块，右键工具栏打开定制对话框：模块拖拽重排/单独显示隐藏/恢复默认）** / 轨道列表 220px 默认可拖 160–400 / 编排视图拉伸 / 插件浏览器 300px 默认可拖 180–500 / 混音台 360px 默认可拖 300–800 / 走带栏 52px（单行居中：纯图形方形播放按钮 + BPM 合并控件 + 位置显示，右缘两个面板开关按钮——混音台/插件浏览器显示切换，面板打开按钮 accent 高亮；底色 `transportBarColour` 微亮 + 上下边框区分）；窗口最小 960×600、默认 1280×800。核心交互：**启动开屏页**（`StartupSequence` 状态机：音频设备→引擎→插件扫描，完成或超时后才建主窗口）、轨道列表（行与 lane 对齐、自动化曲线下拉框、右键菜单）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入——骨架 clip 异步加载、无音轨区域自动新建音轨（以文件名命名）、多文件按轨道顺序顺延分轨）、混音台（固定 94px 轨道条、insert/send 分割条、效果器右键菜单、双击改名）、插件浏览器（三模式 + 搜索）、全局快捷键、插件编辑器窗口尺寸跟随插件 UI
 
 ### 1.2 构建
 
@@ -118,8 +118,9 @@ src/
 │   │   └── TimeAxisModule.h/cpp  # 时间轴设置模块（juce::ToolbarItemComponent 子类：拍号/Snap/Follow，30Hz 轮询引擎）
 │   ├── Windows/                  # 独立窗体
 │   │   ├── ChromeWindow.h/cpp    # 自定义风格窗体基类：非原生标题栏 DocumentWindow（26px 细标题栏 + 最左侧产品图标 + 主题色 "Mixotype" 品牌字 + 关闭按钮，拖动标题栏移动；纯 JUCE 无平台代码，绘制在 LAF）
-│   │   ├── FloatingPanel.h/cpp   # 浮动面板：主窗口的子 OS 窗口（addToDesktop 挂主窗口句柄；24px 窄标题栏无图标/品牌字 + 关闭/可选最大化按钮 + 标题栏拖动 + 边框缩放；置顶于程序内、非模态、不进任务栏、不抢焦点、拖动无拖影，规格 UiDesign.md §5.13b）
-│   │   ├── PluginWindow.h/cpp    # 插件编辑器浮动面板（FloatingPanel 子类，editor host）
+│   │   ├── ChromeWindowBase.h/cpp # 自定义风格窗体共享行为基类：非原生标题栏 DocumentWindow（标题栏拖动协调 + 关闭按钮常驻可用 + 自绘 1px 边框；纯 JUCE，规格 UiDesign.md §5.13）
+│   │   ├── ChromeWindow.h/cpp    # 自定义风格窗体：26px 细标题栏 + 产品图标 + 品牌字 + 关闭按钮（ChromeWindowBase 子类，规格 UiDesign.md §5.13）
+│   │   ├── PluginWindow.h/cpp    # 插件编辑器窗口（ChromeWindowBase 子类：24px 标题栏——Mixotype 品牌字 + "Insert - 插件名"（无产品图标）+ 关闭按钮；始终置顶、不进任务栏；未处理按键转发主窗体，规格 UiDesign.md §5.13b）
 │   │   ├── StartupWindow.h/cpp   # 启动开屏页（控制台文本显示，启动序列逐行输出）
 │   │   └── AudioSettingsPanel.h/cpp # 音频设备设置（菜单打开，宿主为 ChromeWindow）
 │   ├── Arrangement/              # 编排视图
@@ -129,7 +130,7 @@ src/
 │   │   ├── ArrangementViewAutomationEditing.cpp # 自动化曲线编辑（加点/拖点/删点）
 │   │   └── AutomationParamPicker.h/cpp # 自动化参数选择树（基础/插入/发送 三类，CallOutBox 弹出）
 │   ├── Mixer/                    # 混音台
-│   │   ├── MixerPanel.h/cpp      # 面板级：布局、timer 同步、插件浮动面板、发送菜单、插件拖放
+│   │   ├── MixerPanel.h/cpp      # 面板级：布局、timer 同步、插件编辑器窗口、发送菜单、插件拖放
 │   │   ├── MixerStrips.cpp       # TrackStrip/MasterStrip：构建、布局、引擎状态同步、FX 菜单
 │   │   └── MixerStripComponents.cpp # 槽位组件：insert/send 槽、加号按钮、分割条与拖拽
 │   ├── TrackList/                # 左侧轨道列表
