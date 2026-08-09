@@ -134,6 +134,10 @@ public:
     // Zero when no project is open. Backs project.getLoadStatus: the AI waits
     // for fullyLoaded before starting to mix. Control threads only.
     int getPendingClipCount() const;
+    // Number of not-yet-instantiated plugin skeletons across all tracks
+    // including the master bus (project open / undo restore; the message
+    // thread instantiates them one per UI tick). Zero when no project is open.
+    int getPendingPluginCount() const;
     // Closes the current project: clears the engine (tracks/automation/
     // transport) and all project metadata, entering the no-project state.
     // Unlike newProject() it creates nothing and never switches the audio
@@ -224,6 +228,26 @@ private:
     std::deque<PendingImport> importQueue;
     juce::CriticalSection importQueueLock;
     std::vector<std::unique_ptr<ImportLoader>> importLoaders;
+
+    // ---- Deferred plugin instantiation (project open) ----
+    // One entry per restored plugin skeleton, consumed by the 30 Hz scan
+    // timer one at a time: VST3 creation must run on the message thread, and
+    // doing it inside project open would freeze the UI for the creation time
+    // of the slowest plugin. The saved params/state live in the Track's
+    // skeleton entry (so undo snapshots and saves stay complete); this queue
+    // only tracks what to instantiate next. Message thread only - no lock.
+    struct PendingPlugin
+    {
+        int trackId = -1;
+        bool postFader = false;
+        // Locates the skeleton by id, not by chain index: the chain may be
+        // reordered (movePlugin) while the plugin is still loading.
+        juce::String pluginId;
+    };
+    std::deque<PendingPlugin> pendingPlugins;
+    // Instantiates the next pending plugin skeleton (createPlugin + fill +
+    // graph rebuild) on the message thread; called from the 30 Hz scan.
+    void processNextPendingPlugin();
 
     // Builds the ValueTree from the live engine state (message thread).
     juce::ValueTree buildProjectTree() const;

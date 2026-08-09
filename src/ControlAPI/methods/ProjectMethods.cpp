@@ -137,9 +137,11 @@ namespace
             // the clip audio keeps loading in the background. Poll this until
             // fullyLoaded before starting to mix.
             juce::DynamicObject::Ptr status(new juce::DynamicObject());
-            const int pending = ctx.projectManager.getPendingClipCount();
-            status->setProperty("fullyLoaded", pending == 0);
-            status->setProperty("pendingClips", pending);
+            const int pendingClips = ctx.projectManager.getPendingClipCount();
+            const int pendingPlugins = ctx.projectManager.getPendingPluginCount();
+            status->setProperty("fullyLoaded", pendingClips == 0 && pendingPlugins == 0);
+            status->setProperty("pendingClips", pendingClips);
+            status->setProperty("pendingPlugins", pendingPlugins);
             return status.get();
         }
         const std::vector<ParamSchema>& schema() const override { return emptySchema(); }

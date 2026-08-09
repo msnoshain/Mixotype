@@ -209,13 +209,19 @@ public:
         PluginEntry(PluginEntry&& other) noexcept
             : pluginId(std::move(other.pluginId)),
               instance(std::move(other.instance)),
-              bypassed(std::move(other.bypassed))
+              bypassed(std::move(other.bypassed)),
+              loading(other.loading),
+              savedParams(std::move(other.savedParams)),
+              savedState(std::move(other.savedState))
         {}
         PluginEntry& operator= (PluginEntry&& other) noexcept
         {
             pluginId = std::move(other.pluginId);
             instance = std::move(other.instance);
             bypassed = std::move(other.bypassed);
+            loading = other.loading;
+            savedParams = std::move(other.savedParams);
+            savedState = std::move(other.savedState);
             return *this;
         }
 
@@ -224,6 +230,15 @@ public:
         // Heap-allocated so it outlives the entry: graph nodes reference it
         // until the old render sequence is retired.
         std::unique_ptr<std::atomic<bool>> bypassed;
+        // ---- deferred instantiation (project open, transient) ----
+        // Skeleton state: the entry carries the saved plugin parameters and
+        // state (so undo snapshots and saves stay complete) but no instance
+        // yet; the message thread instantiates it in the background and calls
+        // fillPluginSkeleton once ready. Never persisted as a flag - the
+        // serialiser writes the entry (id/bypass/params/state) either way.
+        bool loading = false;
+        std::vector<std::pair<int, float>> savedParams; // (paramIndex, value)
+        juce::MemoryBlock savedState;                   // Base64-decoded plugin state
     };
 
     int addPlugin(std::unique_ptr<juce::AudioProcessor> plugin, const juce::String& pluginId);
@@ -235,6 +250,33 @@ public:
     int getNumPlugins() const;
     juce::AudioProcessor* getPlugin(int index);
     juce::String getPluginId(int index) const;
+    // Deferred instantiation (project open): places a skeleton entry (no
+    // instance, saved params/state attached) so project open never blocks on
+    // VST3 creation; fillPluginSkeleton swaps the instance in once the
+    // message thread has created it (see Engine::addPluginSkeletonToTrack).
+    int addPluginSkeleton(const juce::String& pluginId,
+                          const std::vector<std::pair<int, float>>& savedParams,
+                          const juce::MemoryBlock& savedState);
+    // Fills the first unfilled skeleton entry for pluginId (loading == true,
+    // no instance yet) with its instance and restores the saved params/state.
+    // The loading flag stays set until the graph rebuild has published the
+    // instance (the engine clears it via setPluginReady), so loading only
+    // reports "ready" once the plugin is actually in the graph. Entries are
+    // located by pluginId, NOT by index - the chain can be reordered
+    // (movePlugin) while a plugin is still loading. No-ops (and destroys the
+    // plugin) when no such skeleton exists.
+    bool fillPluginSkeleton(const juce::String& pluginId,
+                            std::unique_ptr<juce::AudioProcessor> plugin);
+    // Clears the loading flag (and the saved params/state) of the first
+    // filled-but-not-ready entry for pluginId, after the rebuilt graph
+    // published it; called by the engine's fill path.
+    void setPluginReady(const juce::String& pluginId);
+    // Removes the first unfilled skeleton for pluginId (deferred instantiation
+    // failed); graveyard-retires the bypass flag like removePlugin.
+    bool removePluginSkeleton(const juce::String& pluginId, juce::int64 currentBlockCount);
+    // Number of not-yet-instantiated skeleton entries across both chains.
+    int getPendingPluginCount() const;
+    bool isPluginLoading(int index) const;
 
     // Must be called while holding the engine lock (the Engine's rebuildGraph
     // path) - the vector is not locked here.
@@ -255,6 +297,17 @@ public:
     int getNumPostFaderPlugins() const;
     juce::AudioProcessor* getPostFaderPlugin(int index);
     juce::String getPostFaderPluginId(int index) const;
+    // Deferred instantiation, post-fader chain (same contract as
+    // addPluginSkeleton / fillPluginSkeleton above).
+    int addPostFaderPluginSkeleton(const juce::String& pluginId,
+                                   const std::vector<std::pair<int, float>>& savedParams,
+                                   const juce::MemoryBlock& savedState);
+    bool fillPostFaderPluginSkeleton(const juce::String& pluginId,
+                                     std::unique_ptr<juce::AudioProcessor> plugin);
+    // Same deferred-ready contract as setPluginReady (post-fader chain).
+    void setPostFaderPluginReady(const juce::String& pluginId);
+    bool removePostFaderPluginSkeleton(const juce::String& pluginId, juce::int64 currentBlockCount);
+    bool isPostFaderPluginLoading(int index) const;
     const std::vector<PluginEntry>& getPostFaderPluginEntries() const { return postFaderPlugins; }
 
     // ---- Audio processing ----

@@ -366,6 +366,112 @@ int Track::addPlugin(std::unique_ptr<juce::AudioProcessor> plugin, const juce::S
     return static_cast<int>(plugins.size()) - 1;
 }
 
+int Track::addPluginSkeleton(const juce::String& pluginId,
+                             const std::vector<std::pair<int, float>>& savedParams,
+                             const juce::MemoryBlock& savedState)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    PluginEntry entry;
+    entry.pluginId = pluginId;
+    // The bypass flag exists from the start (the serialiser/UI read it), the
+    // instance only after fillPluginSkeleton.
+    entry.bypassed = std::make_unique<std::atomic<bool>>(false);
+    entry.loading = true;
+    entry.savedParams = savedParams;
+    entry.savedState = savedState;
+    plugins.push_back(std::move(entry));
+    return static_cast<int>(plugins.size()) - 1;
+}
+
+bool Track::fillPluginSkeleton(const juce::String& pluginId,
+                               std::unique_ptr<juce::AudioProcessor> plugin)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    // Fill the first UNFILLED skeleton for pluginId (loading + no instance):
+    // the chain may have been reordered while the plugin was loading, so
+    // position is located by id, not by index. An undo/redo or an edit may
+    // have removed the skeleton - the plugin is then destroyed here (it was
+    // never published to the audio thread).
+    for (auto& entry : plugins)
+    {
+        if (!entry.loading || entry.instance != nullptr || entry.pluginId != pluginId)
+            continue;
+
+        entry.instance = std::move(plugin);
+        // Restore the saved params/state before the first prepareToPlay (the
+        // graph rebuild that follows will prepare the instance). The loading
+        // flag stays set until the engine clears it after the rebuild.
+        if (entry.savedState.getSize() > 0)
+            entry.instance->setStateInformation(entry.savedState.getData(),
+                                                static_cast<int>(entry.savedState.getSize()));
+        const auto& parameters = entry.instance->getParameters();
+        for (const auto& pv : entry.savedParams)
+            if (pv.first >= 0 && pv.first < parameters.size())
+                parameters[pv.first]->setValue(pv.second);
+        return true;
+    }
+    return false;
+}
+
+void Track::setPluginReady(const juce::String& pluginId)
+{
+    const juce::ScopedLock lock(controlLock);
+    // The first FILLED-but-not-ready entry (loading + instance present).
+    for (auto& entry : plugins)
+    {
+        if (entry.loading && entry.instance != nullptr && entry.pluginId == pluginId)
+        {
+            entry.loading = false;
+            entry.savedParams.clear();
+            entry.savedState.reset();
+            return;
+        }
+    }
+}
+
+bool Track::removePluginSkeleton(const juce::String& pluginId, juce::int64 currentBlockCount)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    for (int i = 0; i < (int) plugins.size(); ++i)
+    {
+        auto& entry = plugins[i];
+        if (!entry.loading || entry.instance != nullptr || entry.pluginId != pluginId)
+            continue;
+
+        // Deferred instantiation failed: retire the entry like removePlugin
+        // (the graph never referenced it, but the bypass flag follows the
+        // same graveyard discipline).
+        pluginGraveyard.push_back(std::move(plugins[i].instance));
+        bypassGraveyard.push_back(std::move(plugins[i].bypassed));
+        pluginGraveyardClearAfterBlock = currentBlockCount + 2;
+        plugins.erase(plugins.begin() + i);
+        return true;
+    }
+    return false;
+}
+
+int Track::getPendingPluginCount() const
+{
+    const juce::ScopedLock lock(controlLock);
+    int pending = 0;
+    for (const auto& e : plugins)
+        if (e.loading)
+            ++pending;
+    for (const auto& e : postFaderPlugins)
+        if (e.loading)
+            ++pending;
+    return pending;
+}
+
+bool Track::isPluginLoading(int index) const
+{
+    const juce::ScopedLock lock(controlLock);
+    return isValidIndex(index, plugins.size()) && plugins[index].loading;
+}
+
 void Track::removePlugin(int index, juce::int64 currentBlockCount)
 {
     const juce::ScopedLock lock(controlLock);
@@ -447,6 +553,85 @@ int Track::addPostFaderPlugin(std::unique_ptr<juce::AudioProcessor> plugin, cons
     entry.bypassed = std::make_unique<std::atomic<bool>>(false);
     postFaderPlugins.push_back(std::move(entry));
     return static_cast<int>(postFaderPlugins.size()) - 1;
+}
+
+int Track::addPostFaderPluginSkeleton(const juce::String& pluginId,
+                                      const std::vector<std::pair<int, float>>& savedParams,
+                                      const juce::MemoryBlock& savedState)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    PluginEntry entry;
+    entry.pluginId = pluginId;
+    entry.bypassed = std::make_unique<std::atomic<bool>>(false);
+    entry.loading = true;
+    entry.savedParams = savedParams;
+    entry.savedState = savedState;
+    postFaderPlugins.push_back(std::move(entry));
+    return static_cast<int>(postFaderPlugins.size()) - 1;
+}
+
+bool Track::fillPostFaderPluginSkeleton(const juce::String& pluginId,
+                                        std::unique_ptr<juce::AudioProcessor> plugin)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    for (auto& entry : postFaderPlugins)
+    {
+        if (!entry.loading || entry.instance != nullptr || entry.pluginId != pluginId)
+            continue;
+
+        entry.instance = std::move(plugin);
+        if (entry.savedState.getSize() > 0)
+            entry.instance->setStateInformation(entry.savedState.getData(),
+                                                static_cast<int>(entry.savedState.getSize()));
+        const auto& parameters = entry.instance->getParameters();
+        for (const auto& pv : entry.savedParams)
+            if (pv.first >= 0 && pv.first < parameters.size())
+                parameters[pv.first]->setValue(pv.second);
+        return true;
+    }
+    return false;
+}
+
+void Track::setPostFaderPluginReady(const juce::String& pluginId)
+{
+    const juce::ScopedLock lock(controlLock);
+    for (auto& entry : postFaderPlugins)
+    {
+        if (entry.loading && entry.instance != nullptr && entry.pluginId == pluginId)
+        {
+            entry.loading = false;
+            entry.savedParams.clear();
+            entry.savedState.reset();
+            return;
+        }
+    }
+}
+
+bool Track::removePostFaderPluginSkeleton(const juce::String& pluginId, juce::int64 currentBlockCount)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    for (int i = 0; i < (int) postFaderPlugins.size(); ++i)
+    {
+        auto& entry = postFaderPlugins[i];
+        if (!entry.loading || entry.instance != nullptr || entry.pluginId != pluginId)
+            continue;
+
+        postFaderPluginGraveyard.push_back(std::move(postFaderPlugins[i].instance));
+        postFaderBypassGraveyard.push_back(std::move(postFaderPlugins[i].bypassed));
+        postFaderPluginGraveyardClearAfterBlock = currentBlockCount + 2;
+        postFaderPlugins.erase(postFaderPlugins.begin() + i);
+        return true;
+    }
+    return false;
+}
+
+bool Track::isPostFaderPluginLoading(int index) const
+{
+    const juce::ScopedLock lock(controlLock);
+    return isValidIndex(index, postFaderPlugins.size()) && postFaderPlugins[index].loading;
 }
 
 void Track::removePostFaderPlugin(int index, juce::int64 currentBlockCount)

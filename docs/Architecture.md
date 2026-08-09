@@ -281,6 +281,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 ### 4.4 插件链（包装节点模式，推子前/推子后双链）
 
 - 插件**实例**由 Track 持有（控制线程管理，controlLock）。**双链结构**：`plugins`（推子前，图内位于 `TrackProcessor` 之后、发送抽头/推子之前）+ `postFaderPlugins`（推子后，图内位于 `TrackGainNode` 之后、输出目标之前）。两条链各自独立的 graveyard（`pluginGraveyard`/`postFaderPluginGraveyard` + 旁路标志回收），操作 API 全部成对镜像（`addPlugin`/`addPostFaderPlugin`、`movePlugin`/`movePostFaderPlugin`、…）。
+- **延迟实例化（工程打开）**：VST3 创建必须发生在消息线程，重型插件单次实例化可达数秒——工程打开若同步创建全部插件会把整个打开过程卡住（欢迎页冻结）。因此工程/撤销恢复把插件以**骨架 entry** 放置（`loading=true`、`instance==nullptr`、暂存保存时的参数与状态，瞬态不落盘）：打开立即返回，消息线程的 30Hz 扫描每次实例化一个骨架（`ProjectManager::processNextPendingPlugin` → `createPlugin` → `Track::fillPluginSkeleton` 恢复状态/参数 → `Engine::fillPluginSkeletonOnTrack` 触发一次图重建 → `setPluginReady` 清除 loading）。**loading 标志在图重建发布实例之后才清除**——`project.getLoadStatus` 的 `fullyLoaded` 语义 = 插件已实际入图，不存在"报告就绪但听不到"的窗口。**骨架按 pluginId 定位而非链 index**：加载期间链可被 `movePlugin` 重排，按 index 会把实例填进错误的骨架或永久丢失（clip 无此问题——clip 无链内重排 API）。未就绪骨架不出现在图里（`rebuildGraph` 跳过 `instance==nullptr` 条目，信号直通），UI 显示空名插槽、插件就绪后轮询刷新；`plugin.list` 带 `loading` 字段；骨架期调用 `plugin.*` 参数类方法返回 `-32002 PluginNotFound`（插件未就绪 = 不存在）。骨架放置不触发图重建（图不引用它）；每次就绪一次重建（16 轨工程约 36ms，可接受）。撤销快照与保存把骨架连同暂存参数/状态序列化（`buildProjectTree` 对 `loading` 条目写暂存数据），骨架期保存/撤销不丢插件。单个插件实例化期间 UI 仍短暂无响应（消息线程硬约束，见 §6 已知限制）。
 - 图内放置 `PluginProcessorNode`（包装实例）：`prepareToPlay`/`processBlock` 委托给实例，`getLatencySamples` 上报实例延迟（图自动补偿），`getTailLengthSeconds` 透传。
 - **旁路**：JUCE 9 移除了 `AudioProcessor::setBypassed`；包装节点读取 Track 记录的 `std::atomic<bool>` 旁路标志；标志**堆分配**（`unique_ptr<atomic>`），随实例一起延迟回收（包装节点在旧序列中仍引用它）。
 - 参数访问：RPC/UI 直接读写实例参数（`AudioProcessor::getParameters()` 参数树，非废弃的索引 API）；插件参数内部为原子锁存，宿主标准行为。
@@ -347,7 +348,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 
 ### 4.11 工程文件
 
-格式规范见 [ProjectFileFormat.md](ProjectFileFormat.md)。要点：ValueTree→XML；轨道按原 id 重建；插件按扫描 ID 重建并恢复参数/状态（Base64）/旁路；加载要求传输停止（自动化直接写 map 的前提）；**片段以骨架 clip 放置、音频与波形峰值由后台导入 worker 并行加载**（与拖放导入同一机制，消息线程不被音频 I/O 阻塞；撤销/重做恢复经同一路径）。
+格式规范见 [ProjectFileFormat.md](ProjectFileFormat.md)。要点：ValueTree→XML；轨道按原 id 重建；插件按扫描 ID 以**骨架恢复、消息线程逐个实例化**（见 §4.4，避免重型插件把打开卡在消息线程）并恢复参数/状态（Base64）/旁路；加载要求传输停止（自动化直接写 map 的前提）；**片段以骨架 clip 放置、音频与波形峰值由后台导入 worker 并行加载**（与拖放导入同一机制，消息线程不被音频 I/O 阻塞；撤销/重做恢复经同一路径）。
 
 **工程目录模式**：`.mxp` 位于工程目录根，`Audio/` 存**原始素材副本**（导入时按工程设置 `copyAudioOnImport` 决定是否拷贝，拷贝时 clip 保存**相对路径** `Audio/xxx.wav`，否则绝对路径），`Cache/` 存 SRC 重采样缓存（文件名 = 源路径+大小+mtime 的 FNV-1a 哈希 + `@目标采样率.wav`；命中直接读、损坏/缺失自动重转；源文件变更自动失效——哈希含 mtime），`Peak/` 存**波形峰值缓存**（`ClipPeaks` 三级 min/max 金字塔，块 256/4096/65536 采样，`<hash>@<率>.pk`，键与 SRC 缓存相同；编排视图按当前缩放选最粗且块 ≤ 1 像素的层级，每像素列读 1–16 个 min/max 块；加载/导入时读缓存或从已载缓冲计算并写盘，撤销恢复同路径复用）。
 
@@ -392,6 +393,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 | 撤销粒度 | 整工程快照（插件需重新实例化，大工程较慢） | 命令式增量撤销 |
 | 命令 drain 稀有分配 | 自动化 map 插入在音频线程 | 预分配曲线槽位或控制线程预构建节点 |
 | 工程全量音频就绪耗时 | 打开即响应（骨架 clip），但全部 clip 音频在后台 4 worker 并行加载，多轨大工程全就绪需数秒至数十秒（Debug 构建更慢）；未就绪片段播放为静音 | AI 工作流经 `project.getLoadStatus` 轮询等待 `fullyLoaded` 后再开始；如需内存有界可演进为淘汰策略 |
+| 插件实例化阻塞消息线程 | VST3 创建必须在消息线程（JUCE 硬性约束），工程打开采用延迟实例化（§4.4）后单个重型插件创建期间（数秒级）UI 仍短暂无响应 | 进程外插件托管（子进程隔离 + 加载不卡主进程）为远期方向 |
 | 扫描子进程耗时 | 实测约 220s（~470 插件，含 WaveShell 等大包）；开屏页等待期间有超时防御（5 分钟） | 进度回调到 UI；跳过可忽略插件 |
 | SRC 质量 | 导入/导出用 4 点 Lagrange（速度快、控制线程不卡 UI） | 可升级 WindowedSinc（慢 20-50 倍，需后台线程转换）或引入 libsamplerate |
 | MIDI 轨道 | 类型存在但无 MIDI 录制/合成 | 接入 Synthesiser + MIDI 文件 |

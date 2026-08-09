@@ -105,6 +105,7 @@ juce::Result ProjectManager::newProject(double sampleRate, int bitDepth)
     undoStack.clear();
     redoStack.clear();
     pending.active = false;
+    pendingPlugins.clear(); // any deferred plugin skeletons from a previous load
     dirty = false;
     projectOpen = true;
     return juce::Result::ok();
@@ -133,6 +134,7 @@ void ProjectManager::closeProject()
     undoStack.clear();
     redoStack.clear();
     pending.active = false;
+    pendingPlugins.clear(); // deferred plugin skeletons die with the project
     dirty = false;
     projectOpen = false;
 }
@@ -154,9 +156,15 @@ juce::Result ProjectManager::load(const juce::File& file)
     if (engine.isPlaying())
         return juce::Result::fail("Stop transport before loading a project");
 
+    // Stage timings: load() runs synchronously on the message thread, so the
+    // total is exactly the UI freeze the user sees after picking a project
+    // (the welcome page cannot switch to the DAW panels until this returns).
+    const auto loadStart = juce::Time::getMillisecondCounter();
+
     const auto xml = juce::XmlDocument::parse(file);
     if (xml == nullptr)
         return juce::Result::fail("Cannot parse project file: " + file.getFullPathName());
+    const auto parseEnd = juce::Time::getMillisecondCounter();
 
     const auto tree = juce::ValueTree::fromXml(*xml);
     if (!tree.hasType(projectTag))
@@ -175,13 +183,23 @@ juce::Result ProjectManager::load(const juce::File& file)
         if (deviceResult.failed())
             MIXO_LOG("project: " << deviceResult.getErrorMessage());
     }
+    const auto deviceEnd = juce::Time::getMillisecondCounter();
 
     const auto result = applyProjectTree(tree);
+    const auto applyEnd = juce::Time::getMillisecondCounter();
     if (result.wasOk())
     {
         currentFile = file;
         dirty = false;
         projectOpen = true;
+        // Cast the deltas to int: juce::uint32 aliases juce_wchar, so String's
+        // operator<< picks the character overload and prints the number as a
+        // Unicode code point.
+        MIXO_LOG("project: loaded " << file.getFullPathName() << " in "
+                 << (int) (applyEnd - loadStart) << " ms (parse "
+                 << (int) (parseEnd - loadStart) << ", device switch "
+                 << (int) (deviceEnd - parseEnd) << ", apply "
+                 << (int) (applyEnd - deviceEnd) << ")");
     }
     return result;
 }
@@ -427,6 +445,51 @@ void ProjectManager::scanAndEnqueueLoadingClips()
                 loader->notify();
         });
     }
+
+    // One plugin skeleton per tick: VST3 creation must run on the message
+    // thread, and instantiating every restored plugin at once would freeze
+    // the UI for the sum of all creation times (see processNextPendingPlugin).
+    processNextPendingPlugin();
+}
+
+int ProjectManager::getPendingPluginCount() const
+{
+    if (!projectOpen)
+        return 0;
+    int pending = 0;
+    for (auto* track : engine.getAllTracksIncludingMaster())
+        pending += track->getPendingPluginCount();
+    return pending;
+}
+
+void ProjectManager::processNextPendingPlugin()
+{
+    // Message thread (called from the 30 Hz scan). Creates the next restored
+    // plugin skeleton: createPlugin (which may take seconds for heavy VST3s)
+    // runs here, fillPluginSkeleton restores the saved state/params and the
+    // graph rebuild publishes the new node. A failed creation removes the
+    // skeleton entry (like a failed clip import).
+    if (pendingPlugins.empty())
+        return;
+
+    auto job = std::move(pendingPlugins.front());
+    pendingPlugins.pop_front();
+
+    auto plugin = pluginFactory.createPlugin(job.pluginId);
+    if (plugin == nullptr)
+    {
+        // The skeleton is located by pluginId: it may have been reordered or
+        // the chain edited while the plugin was loading.
+        engine.removePluginSkeletonFromTrack(job.trackId, job.postFader, job.pluginId);
+        MIXO_LOG("project: plugin load failed, skeleton removed: " << job.pluginId);
+        return;
+    }
+
+    const auto start = juce::Time::getMillisecondCounter();
+    engine.fillPluginSkeletonOnTrack(job.trackId, job.postFader, job.pluginId, std::move(plugin));
+    MIXO_LOG("project: plugin ready " << job.pluginId << " in "
+             << (int) (juce::Time::getMillisecondCounter() - start) << " ms ("
+             << (int) pendingPlugins.size() << " pending)");
 }
 
 ProjectManager::PendingImport ProjectManager::makePendingImport(int trackId, int clipIndex,
@@ -755,7 +818,9 @@ juce::ValueTree ProjectManager::buildProjectTree() const
         // backward compatibility) and post-fader ("post") chains.
         const auto appendPlugin = [&trackNode](const Track::PluginEntry& entry, const juce::String& chain)
         {
-            if (entry.instance == nullptr)
+            // Only skeleton entries (loading) may lack an instance; a fully
+            // empty entry should not exist.
+            if (entry.instance == nullptr && !entry.loading)
                 return;
 
             juce::ValueTree pluginNode(pluginTag);
@@ -763,22 +828,50 @@ juce::ValueTree ProjectManager::buildProjectTree() const
             pluginNode.setProperty("bypassed", entry.bypassed->load() ? 1 : 0, nullptr);
             pluginNode.setProperty("chain", chain, nullptr);
 
-            const auto& parameters = entry.instance->getParameters();
-            for (int i = 0; i < parameters.size(); ++i)
+            if (entry.instance != nullptr)
             {
-                juce::ValueTree paramNode(parameterTag);
-                paramNode.setProperty("index", i, nullptr);
-                paramNode.setProperty("value", parameters[i]->getValue(), nullptr);
-                pluginNode.appendChild(paramNode, nullptr);
-            }
+                // Live instance: serialise its current parameters and state.
+                const auto& parameters = entry.instance->getParameters();
+                for (int i = 0; i < parameters.size(); ++i)
+                {
+                    juce::ValueTree paramNode(parameterTag);
+                    paramNode.setProperty("index", i, nullptr);
+                    paramNode.setProperty("value", parameters[i]->getValue(), nullptr);
+                    pluginNode.appendChild(paramNode, nullptr);
+                }
 
-            juce::MemoryBlock state;
-            entry.instance->getStateInformation(state);
-            juce::MemoryOutputStream encoded;
-            juce::Base64::convertToBase64(encoded, state.getData(), state.getSize());
-            juce::ValueTree stateNode(stateTag);
-            stateNode.setProperty("data", encoded.toString(), nullptr);
-            pluginNode.appendChild(stateNode, nullptr);
+                juce::MemoryBlock state;
+                entry.instance->getStateInformation(state);
+                juce::MemoryOutputStream encoded;
+                juce::Base64::convertToBase64(encoded, state.getData(), state.getSize());
+                juce::ValueTree stateNode(stateTag);
+                stateNode.setProperty("data", encoded.toString(), nullptr);
+                pluginNode.appendChild(stateNode, nullptr);
+            }
+            else
+            {
+                // Loading skeleton: serialise its saved params/state, so an
+                // undo snapshot or a save taken while the plugin is still
+                // loading restores exactly what the skeleton carries. Saved
+                // params are (index, value) pairs - the index is explicit.
+                for (const auto& pv : entry.savedParams)
+                {
+                    juce::ValueTree paramNode(parameterTag);
+                    paramNode.setProperty("index", pv.first, nullptr);
+                    paramNode.setProperty("value", pv.second, nullptr);
+                    pluginNode.appendChild(paramNode, nullptr);
+                }
+
+                if (entry.savedState.getSize() > 0)
+                {
+                    juce::MemoryOutputStream encoded;
+                    juce::Base64::convertToBase64(encoded, entry.savedState.getData(),
+                                                  entry.savedState.getSize());
+                    juce::ValueTree stateNode(stateTag);
+                    stateNode.setProperty("data", encoded.toString(), nullptr);
+                    pluginNode.appendChild(stateNode, nullptr);
+                }
+            }
 
             trackNode.appendChild(pluginNode, nullptr);
         };
@@ -841,8 +934,10 @@ juce::ValueTree ProjectManager::buildProjectTree() const
 
 juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
 {
+    const auto t0 = juce::Time::getMillisecondCounter();
     engine.clearAllTracks();
     engine.getAutomation().clearAll();
+    pendingPlugins.clear(); // skeletons from a previous tree (undo/redo) are gone
 
     projectName = tree.getProperty("name", projectName).toString();
 
@@ -879,6 +974,7 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
         }
         engine.addTracksWithIds(specs);
     }
+    const auto tracksEnd = juce::Time::getMillisecondCounter();
 
     for (const auto& trackNode : tree)
     {
@@ -947,7 +1043,12 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
             engine.addClipToTrack(id, clip);
         }
 
-        // Plugins
+        // Plugins: restored as skeletons - the VST3 instances are created by
+        // the message thread one at a time after the load returns (see
+        // processNextPendingPlugin), so opening a project whose plugins take
+        // seconds to instantiate never freezes the UI. The saved parameters
+        // and state travel with the skeleton entry; fillPluginSkeleton
+        // restores them onto the instance.
         for (const auto& pluginNode : trackNode)
         {
             if (!pluginNode.hasType(pluginTag))
@@ -959,41 +1060,33 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
 
             const bool isPost = pluginNode.getProperty("chain", "pre").toString() == "post";
 
-            auto plugin = pluginFactory.createPlugin(pluginId);
-            if (plugin == nullptr)
-            {
-                MIXO_LOG("project: plugin not found on load, skipped: " << pluginId);
-                continue;
-            }
-
-            const int index = isPost
-                ? engine.addPostFaderPluginToTrack(id, std::move(plugin), pluginId)
-                : engine.addPluginInstanceToTrack(id, std::move(plugin), pluginId);
-            auto* instance = isPost ? track->getPostFaderPlugin(index)
-                                    : track->getPlugin(index);
-            if (instance == nullptr)
-                continue;
-
-            // Parameters
-            const auto& parameters = instance->getParameters();
+            std::vector<std::pair<int, float>> savedParams;
             for (const auto& paramNode : pluginNode)
             {
                 if (!paramNode.hasType(parameterTag))
                     continue;
-                const int paramIndex = static_cast<int>(paramNode.getProperty("index", 0));
-                if (paramIndex >= 0 && paramIndex < parameters.size())
-                    parameters[paramIndex]->setValue(
-                        static_cast<float>(paramNode.getProperty("value", 0.0)));
+                savedParams.emplace_back(
+                    static_cast<int>(paramNode.getProperty("index", 0)),
+                    static_cast<float>(paramNode.getProperty("value", 0.0)));
             }
 
-            // Plugin state (must be applied before the first prepareToPlay)
+            juce::MemoryBlock savedState;
             const auto stateNode = pluginNode.getChildWithName(stateTag);
             if (stateNode.isValid())
             {
                 juce::MemoryOutputStream decoded;
                 if (juce::Base64::convertFromBase64(decoded,
                         stateNode.getProperty("data", "").toString()))
-                    instance->setStateInformation(decoded.getData(), (int) decoded.getDataSize());
+                    savedState = decoded.getMemoryBlock();
+            }
+
+            const int index = isPost
+                ? engine.addPostFaderPluginSkeletonToTrack(id, pluginId, savedParams, savedState)
+                : engine.addPluginSkeletonToTrack(id, pluginId, savedParams, savedState);
+            if (index < 0)
+            {
+                MIXO_LOG("project: plugin skeleton failed on load, skipped: " << pluginId);
+                continue;
             }
 
             const bool bypassed = static_cast<int>(pluginNode.getProperty("bypassed", 0)) != 0;
@@ -1001,6 +1094,8 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
                 engine.setPostFaderPluginBypass(id, index, bypassed);
             else
                 engine.setPluginBypass(id, index, bypassed);
+
+            pendingPlugins.push_back({id, isPost, pluginId});
         }
 
         // Automation
@@ -1043,6 +1138,10 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
 
     // Final graph rebuild so the restored output routing takes effect.
     engine.requestGraphRebuild();
+    const auto t1 = juce::Time::getMillisecondCounter();
 
+    MIXO_LOG("project: applyProjectTree " << (int) (t1 - t0)
+             << " ms (reset+tracks " << (int) (tracksEnd - t0)
+             << ", configure+clips+skeletons " << (int) (t1 - tracksEnd) << ")");
     return juce::Result::ok();
 }

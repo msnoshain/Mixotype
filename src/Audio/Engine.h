@@ -94,6 +94,31 @@ public:
     void setPostFaderPluginBypass(int trackId, int index, bool bypass);
     bool movePostFaderPluginOnTrack(int trackId, int index, int delta);
 
+    // ---- Deferred plugin instantiation (project open) ----
+    // Project open must not block the message thread on slow VST3 creation,
+    // so the project tree is restored as plugin skeletons (no instance, saved
+    // params/state attached) and the message thread instantiates them one at
+    // a time afterwards. Placing a skeleton does NOT trigger a graph rebuild
+    // (the graph skips instance-less entries and nothing references it yet);
+    // fillPluginSkeletonOnTrack rebuilds once the instance is in place. The
+    // message thread only - VST3 creation must run there.
+    int addPluginSkeletonToTrack(int trackId, const juce::String& pluginId,
+                                 const std::vector<std::pair<int, float>>& savedParams,
+                                 const juce::MemoryBlock& savedState);
+    int addPostFaderPluginSkeletonToTrack(int trackId, const juce::String& pluginId,
+                                          const std::vector<std::pair<int, float>>& savedParams,
+                                          const juce::MemoryBlock& savedState);
+    // Fills the skeleton for pluginId (restoring its saved params/state) and
+    // rebuilds the graph so the plugin node appears. Located by pluginId, not
+    // index - the chain may be reordered while the plugin is loading. Returns
+    // false (and the instance is destroyed) when the skeleton is gone - e.g.
+    // an undo/redo or a removal replaced it.
+    bool fillPluginSkeletonOnTrack(int trackId, bool postFader, const juce::String& pluginId,
+                                   std::unique_ptr<juce::AudioProcessor> plugin);
+    // Removes the first unfilled skeleton for pluginId after a failed
+    // instantiation; no graph rebuild (the skeleton was never in the graph).
+    void removePluginSkeletonFromTrack(int trackId, bool postFader, const juce::String& pluginId);
+
     // Clips (control threads; the caller loads the audio data)
     bool addClipToTrack(int trackId, const Clip& clip);
     bool removeClipFromTrack(int trackId, int index);

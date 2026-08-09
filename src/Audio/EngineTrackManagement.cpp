@@ -165,12 +165,14 @@ void Engine::clearAllTracks()
         // deferred until the audio thread has switched to the (now empty)
         // graph. The master bus survives, reset to its defaults (a new
         // project / loaded project starts from a clean master: no plugins,
-        // neutral volume/pan, unmuted, unsoloed).
-        if (tracks.size() <= 1)
-            return;
-
+        // neutral volume/pan, unmuted, unsoloed). The master chains must be
+        // cleared even when there are no user tracks to remove - a
+        // master-only engine would otherwise keep the previous project's
+        // master plugins and a subsequent load would stack the restored
+        // ones on top of them.
         const auto blockCount = audioBlockCount.load(std::memory_order_relaxed);
         Track* master = nullptr;
+        bool removedAny = false;
         for (auto it = tracks.begin(); it != tracks.end();)
         {
             if ((*it)->getId() == masterTrackId)
@@ -181,8 +183,10 @@ void Engine::clearAllTracks()
             }
             graveyard.emplace_back(std::move(*it));
             it = tracks.erase(it);
+            removedAny = true;
         }
-        graveyardClearAfterBlock.store(blockCount + 2, std::memory_order_relaxed);
+        if (removedAny)
+            graveyardClearAfterBlock.store(blockCount + 2, std::memory_order_relaxed);
 
         if (master != nullptr)
         {
@@ -421,6 +425,72 @@ int Engine::addPluginInstanceToTrack(int trackId, std::unique_ptr<juce::AudioPro
     return index;
 }
 
+int Engine::addPluginSkeletonToTrack(int trackId, const juce::String& pluginId,
+                                     const std::vector<std::pair<int, float>>& savedParams,
+                                     const juce::MemoryBlock& savedState)
+{
+    // No graph rebuild: the rebuild graph skips instance-less entries, so the
+    // skeleton is simply not rendered until fillPluginSkeletonOnTrack swaps
+    // the instance in (which rebuilds). The deferred load path drives that.
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return -1;
+    return track->addPluginSkeleton(pluginId, savedParams, savedState);
+}
+
+bool Engine::fillPluginSkeletonOnTrack(int trackId, bool postFader, const juce::String& pluginId,
+                                       std::unique_ptr<juce::AudioProcessor> plugin)
+{
+    bool filled = false;
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto* track = getTrack(trackId);
+        if (track == nullptr)
+            return false;
+
+        filled = postFader ? track->fillPostFaderPluginSkeleton(pluginId, std::move(plugin))
+                           : track->fillPluginSkeleton(pluginId, std::move(plugin));
+    }
+    if (!filled)
+        return false; // the skeleton was replaced/removed; plugin destroyed above
+
+    runTopologyUpdate([this] { rebuildGraph(); });
+
+    // The graph now publishes the plugin node; only then clear the loading
+    // flag, so getLoadStatus reports the plugin ready only once it is
+    // actually in the graph (see Track::fillPluginSkeleton).
+    {
+        const juce::ScopedLock lock(engineLock);
+        if (auto* track = getTrack(trackId))
+        {
+            if (postFader)
+                track->setPostFaderPluginReady(pluginId);
+            else
+                track->setPluginReady(pluginId);
+        }
+    }
+    MIXO_LOG("engine: plugin ready on track " << trackId << " (" << pluginId << ")");
+    return true;
+}
+
+void Engine::removePluginSkeletonFromTrack(int trackId, bool postFader, const juce::String& pluginId)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return;
+    if (postFader)
+        track->removePostFaderPluginSkeleton(pluginId,
+            audioBlockCount.load(std::memory_order_relaxed));
+    else
+        track->removePluginSkeleton(pluginId,
+            audioBlockCount.load(std::memory_order_relaxed));
+}
+
 void Engine::removePluginFromTrack(int trackId, int index)
 {
     {
@@ -513,6 +583,19 @@ int Engine::addPostFaderPluginToTrack(int trackId, std::unique_ptr<juce::AudioPr
 
     runTopologyUpdate([this] { rebuildGraph(); });
     return index;
+}
+
+int Engine::addPostFaderPluginSkeletonToTrack(int trackId, const juce::String& pluginId,
+                                              const std::vector<std::pair<int, float>>& savedParams,
+                                              const juce::MemoryBlock& savedState)
+{
+    // No graph rebuild - see addPluginSkeletonToTrack.
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return -1;
+    return track->addPostFaderPluginSkeleton(pluginId, savedParams, savedState);
 }
 
 void Engine::removePostFaderPluginFromTrack(int trackId, int index)

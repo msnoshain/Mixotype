@@ -171,8 +171,13 @@ namespace
                 plugin->setProperty("chain", chain);
                 auto* instance = chain == "post" ? t.getPostFaderPlugin(i) : t.getPlugin(i);
                 const auto pluginId = chain == "post" ? t.getPostFaderPluginId(i) : t.getPluginId(i);
+                // Project-open skeletons have no instance until the deferred
+                // instantiation finishes (name/params empty, loading true).
                 plugin->setProperty("name", instance != nullptr ? instance->getName() : juce::String());
                 plugin->setProperty("id", pluginId);
+                plugin->setProperty("loading", chain == "post"
+                                                    ? t.isPostFaderPluginLoading(i)
+                                                    : t.isPluginLoading(i));
                 plugin->setProperty("bypassed", chain == "post"
                                                     ? t.isPostFaderPluginBypassed(i)
                                                     : t.isPluginBypassed(i));

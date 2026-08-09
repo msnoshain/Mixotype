@@ -258,7 +258,7 @@ def call(s, method, params=None, next_id=[0]):
 | `project.export` | **`path`** string, `duration?` int64（默认 = 工程长度 + 2s 尾音）, `range?` string `"project"`/`"loop"`（默认 `"project"`；`"loop"` 要求已启用循环区）, `bitDepth?` int 16/24/32（默认 = 工程位深）, `sampleRate?` double（默认 = 工程采样率；与工程不同时导出后重采样） | `true`（要求停止；离线渲染时自动化生效） | ✅ |
 | `project.getInfo` | — | `{name, path, length, sampleRate, bitDepth, trackCount, dirty}`（`name` 为工程显示名，可经 `project.rename` 修改；`path` 未保存过为空串；`length` 为 `max(clip.start+length)` + 2s 尾音；`sampleRate`/`bitDepth` 为工程元数据，新建时设置、加载时恢复） | ✅ |
 | `project.rename` | **`name`** string | `true`（随 `project.save` 持久化到 `.mxp` 根元素，加载时恢复） | ✅ |
-| `project.getLoadStatus` | — | `{fullyLoaded, pendingClips}`（`pendingClips` = 音频尚未后台加载完成的片段数，`fullyLoaded` = `pendingClips == 0`；无工程打开时 `{fullyLoaded:true, pendingClips:0}`） | ✅ `project.load` 返回时界面即可操作，片段音频在后台并行加载（Architecture.md §4.3）；AI 工作流轮询此方法，待 `fullyLoaded` 后再开始混音 |
+| `project.getLoadStatus` | — | `{fullyLoaded, pendingClips, pendingPlugins}`（`pendingClips` = 音频尚未后台加载完成的片段数；`pendingPlugins` = 尚未实例化的插件数（打开时骨架恢复，消息线程逐个实例化，见 Architecture.md §4.4）；`fullyLoaded` = 两者均为 0；无工程打开时 `{fullyLoaded:true, pendingClips:0, pendingPlugins:0}`） | ✅ `project.load` 返回时界面即可操作，片段音频在后台并行加载、插件延迟实例化；AI 工作流轮询此方法，待 `fullyLoaded` 后再开始混音 |
 
 ```json
 → {"jsonrpc":"2.0","id":1,"method":"project.save","params":{"path":"C:\\projects\\mix1\\mix1.mxp"}}
@@ -268,7 +268,7 @@ def call(s, method, params=None, next_id=[0]):
 ← {"jsonrpc":"2.0","id":2,"result":true}
 
 → {"jsonrpc":"2.0","id":3,"method":"project.getLoadStatus","params":{}}
-← {"jsonrpc":"2.0","id":3,"result":{"fullyLoaded":false,"pendingClips":5}}
+← {"jsonrpc":"2.0","id":3,"result":{"fullyLoaded":false,"pendingClips":5,"pendingPlugins":2}}
 ```
 
 ### 6.2 `history.*` — 撤销/重做
@@ -401,7 +401,7 @@ def call(s, method, params=None, next_id=[0]):
 | `plugin.setParameter` | **`trackId`**, **`pluginIndex`**, **`paramIndex`**, **`value`** double 0–1, `chain?` | `true` | ✅ |
 | `plugin.bypass` | **`trackId`**, **`pluginIndex`**, `bypass?` bool 默认 true, `chain?` | `true` | ✅ |
 | `plugin.unbypass` | **`trackId`**, **`pluginIndex`**, `chain?` | `true` | ✅（等价 `plugin.bypass {bypass:false}`，保留兼容） |
-| `plugin.list` | **`trackId`** | `[{index, chain, name, id, manufacturer, bypassed, numInputChannels, numOutputChannels}]`——**两条链合并返回**（先全部 `"pre"` 再全部 `"post"`）；`index` 为链内序号；manufacturer/channels 来自扫描描述，文件缺失时为空/0 | ✅ 枚举——`plugin.setIndex` 的前置：AI 必须先知道链上插件与各自 (chain, index) |
+| `plugin.list` | **`trackId`** | `[{index, chain, name, id, manufacturer, bypassed, loading, numInputChannels, numOutputChannels}]`——**两条链合并返回**（先全部 `"pre"` 再全部 `"post"`）；`index` 为链内序号；manufacturer/channels 来自扫描描述，文件缺失时为空/0；`loading` = 工程打开后尚未实例化的骨架（`name` 为空，就绪后变为 false，见 Architecture.md §4.4） | ✅ 枚举——`plugin.setIndex` 的前置：AI 必须先知道链上插件与各自 (chain, index) |
 | `plugin.setIndex` | **`trackId`**, **`pluginIndex`**, **`newIndex`**, `chain?` | `true` | ✅ 声明式目标位置（链内，引擎按相对步长换算） |
 
 ```json
