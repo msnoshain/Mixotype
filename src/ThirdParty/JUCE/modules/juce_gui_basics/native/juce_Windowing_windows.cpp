@@ -3645,6 +3645,19 @@ private:
     {
         handleLeftClickInNCArea (wParam);
 
+        // Local patch (Mixotype, 2026-08): clicking the non-client area (custom
+        // title bar, chrome buttons or resize edges) activates the window via
+        // WM_MOUSEACTIVATE + WM_SETFOCUS, which defers the focus update to the
+        // next client-area mouse event (see the WM_SETFOCUS handling). No such
+        // event ever arrives for a non-client click, so no component would keep
+        // keyboard focus and key presses would be dropped until the next client
+        // click. Flush the deferred focus update here instead.
+        if (mouseActivateFlags == (gotMouseActivate | gotSetFocus))
+        {
+            handleSetFocus();
+            mouseActivateFlags = 0;
+        }
+
         switch (wParam)
         {
             case HTCLOSE:

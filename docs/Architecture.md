@@ -449,7 +449,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 
 ### 8.4 JUCE 模块
 
-JUCE 作为源码**vendor 进主仓库 git 跟踪**（`src/ThirdParty/JUCE/`，固定于某 master 提交，含三处修补——CMake 兼容、`StoredMemoryFonts` 退出崩溃与 SIMD int64 特化，见 §8.6；非 git submodule），通过 `add_subdirectory(src/ThirdParty/JUCE)` 集成。使用的模块：
+JUCE 作为源码**vendor 进主仓库 git 跟踪**（`src/ThirdParty/JUCE/`，固定于某 master 提交，含四处修补——CMake 兼容、`StoredMemoryFonts` 退出崩溃、SIMD int64 特化与 Win32 非客户区点击键盘焦点，见 §8.6；非 git submodule），通过 `add_subdirectory(src/ThirdParty/JUCE)` 集成。使用的模块：
 
 | 模块 | 用途 |
 |------|------|
@@ -490,6 +490,8 @@ JUCE 作为源码**vendor 进主仓库 git 跟踪**（`src/ThirdParty/JUCE/`，�
 **CMake 4.x 与 JUCE 版本文件不兼容**：CMake 4.3 移除了 `write_basic_package_version_file` 的 `COMPATIBILITY ExactVersion` 值，而 vendored JUCE 的 `CMakeLists.txt`（`src/ThirdParty/JUCE/CMakeLists.txt:143`）原样使用会在首次配置或 CMakeLists 变更后重新配置时报错 `Bad COMPATIBILITY value`。**修补方式：该文件改用 `SameMajorVersion`**（版本门控语义不变）。升级 JUCE 后需重新应用此修补。
 
 **JUCE 内存字体注册表单例退出时崩溃（`StoredMemoryFonts`）**：`src/ThirdParty/JUCE/modules/juce_graphics/fonts/juce_Typeface.cpp` 的 `StoredMemoryFonts::get()` 采用**有意泄漏**（`new StoredMemoryFonts()` 堆分配、不销毁），保证单例存活期覆盖所有 token 擦除；运行时行为不变（进程级单例，泄漏一个空 list 无影响）。原因：函数内静态对象（内部 `std::list` 保存内存字体的注册 token）与应用侧命名空间级静态缓存（`UI/MixotypeLookAndFeel.cpp` 的 `misansRegular`/`misansBold`，静态初始化期构造，退出时晚于运行期构造的单例析构）存在析构顺序冲突——静态析构阶段释放最后一引用 → `CachedTypefaces::~CachedTypefaces` → 对已销毁的 list 执行 `erase` → MSVC Debug 断言 **"list erase iterator outside range"**（实测崩溃栈：`initterm_e` → `misansBold` 析构 → `StoredMemoryFonts::remove`）。**升级 JUCE 后需重新应用此修补**；同模式隐患（函数内静态 `std::list` + 析构期 erase）在 `juce_GraphicsContext.cpp` 的 `GlyphCacheRegistry` 同样存在，若升级后出现同类退出断言，按同一方式修补。
+
+**Win32 非客户区点击后键盘焦点丢失**：`src/ThirdParty/JUCE/modules/juce_gui_basics/native/juce_Windowing_windows.cpp` 的 `Win32ComponentPeerImpl::onNcLButtonDown` 新增焦点恢复。原因：点击自定义标题栏/窗体按钮/缩放边缘（非客户区）激活窗体时，`WM_MOUSEACTIVATE`+`WM_SETFOCUS` 会把焦点更新**推迟到下一个客户区鼠标事件**（`handleSetFocus`，见 `WM_SETFOCUS` 分支的 `gotMouseActivate` 判定），而非客户区点击永远不会产生客户区事件——于是焦点恢复永不执行，窗体无任何组件持有键盘焦点，JUCE 的按键路由（经 `Component::currentlyFocusedComponent`）全部失效，快捷键需再点击任意控件才恢复。**修补方式**：`onNcLButtonDown` 开头在 `mouseActivateFlags == (gotMouseActivate | gotSetFocus)`（本次点击确实激活了窗体）时立即 `handleSetFocus()` 并清零标志——与客户区点击路径行为一致（恢复失焦前最后聚焦的组件）。仅 Windows 平台受影响（Linux/macOS 无此推迟机制）。**升级 JUCE 后需重新应用此修补**。
 
 **JUCE SIMD int64 特化缺失（Linux LP64 编译失败）**：`src/ThirdParty/JUCE/modules/juce_dsp/native/juce_SIMDNativeOps_sse.h` 与 `juce_SIMDNativeOps_avx.h` 的 `SIMDNativeOps<int64_t>`/`SIMDNativeOps<uint64_t>` 特化以 C `int64_t` 为键，而 JUCE 的 `juce::int64` 在非 MSVC 平台定义为 `long long`（`juce_core/maths/juce_MathsFunctions.h`）。MSVC（LLP64）下 `int64_t == long long` 恰好匹配；Linux LP64 下 `int64_t == long` ≠ `long long`，任何 `SIMDRegister<juce::int64>` 实例化（`Track`/`Engine`/`ProjectManager` 的 `juce::int64` 用法）报 `invalid use of incomplete type 'SIMDNativeOps<long long>'`。**修补方式**：两文件 `namespace juce::dsp` 结束前新增 `SIMDNativeOps<long long>`/`<unsigned long long>` 继承别名特化（`#if ! defined (_MSC_VER)` 守卫，LLP64 无需）。**升级 JUCE 后需重新应用此修补**。
 
