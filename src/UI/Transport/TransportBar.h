@@ -10,7 +10,7 @@
 // Two panel toggles sit on the right edge: show/hide the mixer (bottom dock)
 // and the plugin browser (right dock); each is a square toggle button whose
 // accent highlight mirrors the actual panel visibility (wired by MainContent).
-// Time signature / snap / follow moved to TimelineSettingsBar (2026-08).
+// Time signature / snap / follow settings live in the toolbar's TimeAxisModule.
 class TransportBar : public juce::Component,
                      public juce::Timer
 {

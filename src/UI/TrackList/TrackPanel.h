@@ -100,8 +100,7 @@ private:
         RenameOverlay renameOverlay;
 
         // Width of the "+" add-automation button in the bottom strip: a 15px
-        // "+" glyph + padding fits in 24px (the former "Add Automation"
-        // button, 140px, was replaced by the compact "+" per UiDesign.md
+        // "+" glyph + padding fits in 24px (compact "+" design, UiDesign.md
         // §6.4).
         static constexpr int addBtnWidth = 24;
 

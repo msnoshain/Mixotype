@@ -302,4 +302,6 @@ private:
     };
     PendingAction pending;
     static constexpr int maxUndoEntries = 60;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ProjectManager)
 };

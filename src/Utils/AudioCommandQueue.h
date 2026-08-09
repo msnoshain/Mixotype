@@ -81,4 +81,6 @@ private:
     juce::CriticalSection producerLock; // serialises producers; never touched by the consumer
     std::atomic<size_t> writePos;
     std::atomic<size_t> readPos;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AudioCommandQueue)
 };

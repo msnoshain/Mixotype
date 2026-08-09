@@ -78,6 +78,9 @@ struct ParamSchema
 class RpcMethod
 {
 public:
+    // Subclasses are created via make_unique; the non-copyable macro below
+    // would suppress this implicit default constructor otherwise.
+    RpcMethod() = default;
     virtual ~RpcMethod() = default;
 
     virtual juce::var execute(ExecutionContext& ctx, const Params& params) = 0;
@@ -85,6 +88,8 @@ public:
     // The parameter contract (see ParamSchema above); nullptr-terminated via
     // the returned array's size - return {} for no parameters.
     virtual const std::vector<ParamSchema>& schema() const = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RpcMethod)
 };
 
 // Shared empty contract for parameterless methods.
