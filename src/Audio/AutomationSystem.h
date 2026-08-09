@@ -12,7 +12,18 @@ struct AutomationPoint
     float value;    // 0.0 - 1.0
 };
 
-// A parameter curve: time-stamped points with linear interpolation.
+// True for the volume-like automation params ("volume" and "send:<i>:volume"):
+// their curves are drawn on the dB-tapered fader y-axis in the arrangement
+// view (UiDesign.md §8.1, curve value 0.5 = 0 dB) and interpolate in that
+// dB-position space when applied (Engine::updateAutomation). Every other
+// param (pan/mute/plugin/send-mute) maps its value linearly end to end.
+inline bool isVolumeAutomationParam(const juce::String& paramId)
+{
+    return paramId == "volume" || (paramId.startsWith("send:") && paramId.endsWith(":volume"));
+}
+
+// A parameter curve: time-stamped points; linear interpolation by default,
+// dB-position-space interpolation for volume (see interpolateGain).
 class AutomationCurve
 {
 public:
@@ -21,8 +32,17 @@ public:
     void clear();
 
     float getValueAtTime(double time) const;
-    // Linear interpolation over an arbitrary point list (used by the UI editor)
+    // Linear interpolation over an arbitrary point list (pan/mute/plugin/send
+    // params; volume uses interpolateGain instead).
     static float interpolate(const std::vector<AutomationPoint>& points, double time);
+    // Nonlinear interpolation for volume automation: the envelope editor
+    // draws volume curves on the dB y-axis (GainConversions.h) with straight
+    // segments, so a segment is linear in the normalized dB-position space.
+    // Interpolating there keeps the applied gain exactly on the drawn line
+    // (a plain linear-gain interpolation would bow it audibly). Returns the
+    // linear gain in the 0..2 range of Track::setVolume / SendEntry volume.
+    float getGainValueAtTime(double time) const;
+    static float interpolateGain(const std::vector<AutomationPoint>& points, double time);
     const std::vector<AutomationPoint>& getPoints() const { return points; }
 
     int getNumPoints() const { return static_cast<int>(points.size()); }

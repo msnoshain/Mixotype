@@ -23,7 +23,7 @@ void ArrangementView::mouseDoubleClick(const juce::MouseEvent& e)
     // value maps from THIS lane's y range (laneTopY..laneTopY+laneHeight);
     // a view-top-anchored formula would be wrong for every lane but the first.
     const double time = (double) juce::jmax<juce::int64>(0, snapTime(xToSample((float) e.position.x)));
-    const float value = valueForY(laneForY((float) e.position.y), (float) e.position.y);
+    const float value = valueForY(laneForY((float) e.position.y), (float) e.position.y, paramId);
 
     ProjectManager::UndoScope scope(projectManager);
     enqueueAutomationSetPoint(track->getId(), paramId, time, value);
@@ -48,7 +48,7 @@ void ArrangementView::findHoverPoint(juce::Point<float> pos)
     {
         const auto& pt = points[i];
         const float x = sampleToX((juce::int64) pt.time);
-        const float y = yForValue(lane, pt.value);
+        const float y = yForValue(lane, pt.value, paramId);
         if (std::abs(x - pos.x) < pointHitTolerance && std::abs(y - pos.y) < pointHitTolerance)
         {
             hover = std::make_unique<HoverPoint>(
@@ -81,7 +81,7 @@ void ArrangementView::updateAutomationDrag(const juce::MouseEvent& e)
 
     const double time = (double) juce::jmax<juce::int64>(0, snapTime(xToSample((float) e.position.x)));
     const int lane = laneForY((float) e.position.y);
-    const float value = valueForY(lane, (float) e.position.y);
+    const float value = valueForY(lane, (float) e.position.y, automationDrag->paramId);
 
     automationDrag->time = time;
     automationDrag->value = value;

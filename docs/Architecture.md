@@ -287,12 +287,12 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 
 ### 4.5 自动化系统
 
-- 每条曲线 `(trackId, paramId) → AutomationCurve`（有序点列，线性插值 `AutomationCurve::interpolate`）。paramId 取值：`"volume"`/`"pan"`/`"mute"`（轨道基础参数）、`"plugin:<i>:<p>"`（推子前链第 i 个插件的第 p 个参数）、`"postfader:<i>:<p>"`（推子后链第 i 个插件的第 p 个参数）、`"send:<i>:volume"`/`"send:<i>:mute"`（第 i 个发送的音量/静音）。
+- 每条曲线 `(trackId, paramId) → AutomationCurve`（有序点列，插值：**音量类曲线**（`"volume"`、`"send:<i>:volume"`）在 dB 位置空间插值 `AutomationCurve::interpolateGain`——与编排视图包络线的 dB Y 轴一致，屏幕上的一条直线段即 dB 位置空间线性，播放增益精确落在所画折线上；**其余参数**（pan/mute/插件参数/发送静音）线性插值 `AutomationCurve::interpolate`）。paramId 取值：`"volume"`/`"pan"`/`"mute"`（轨道基础参数）、`"plugin:<i>:<p>"`（推子前链第 i 个插件的第 p 个参数）、`"postfader:<i>:<p>"`（推子后链第 i 个插件的第 p 个参数）、`"send:<i>:volume"`/`"send:<i>:mute"`（第 i 个发送的音量/静音）。
 - **写路径**：RPC/UI 的 `automation.setPoint/removePoint/clear` → 入 `AudioCommandQueue` → 音频线程 block 起始 drain → `AutomationSystem::applyCommand`（SpinLock try-lock）修改 map。**音频线程是 map 唯一写者** → 控制线程读（`getCurvePoints` 持 SpinLock 拷贝）与音频线程读（免锁，因写者唯一）均安全。
 - **drain 在所有 block 执行（含传输停止时）**：UI 在停止状态下编辑曲线（双击加点/拖点/删点）必须立即可见，若只在播放分支 drain，点不会写入 map（`getCurvePoints` 读不到）。播放分支额外执行 `updateAutomation` 应用曲线。
 - **传输停止时图仍处理**（用户需求：暂停后电平表继续实时反映轨道电平——含持续发声效果器的自生噪声与实时输入）：`audioDeviceIOCallbackWithContext` 在非渲染状态下每 block 都执行 `graph.processBlock`；**片段渲染**（`Track::renderClips`）经 `TrackProcessor` 的 `(playing || rendering)` 门控在暂停时静音（冻结播放头不得原地重复渲染同一帧产生恒定音）、**设备输出与 AudioMonitor 写入**仅在播放分支（暂停时扬声器静音）、`updateAutomation`/播放头推进仅在播放分支。离线渲染（`rendering=true`，传输停止）自驱图处理，片段照常渲染。
 - try-lock 竞争失败 → 命令保留在 `Engine::pendingCommand` 单槽，下个 block 重试。
-- **应用**：`Engine::updateAutomation` 在每 block 渲染前把当前播放位置插值到目标参数——轨道原子（volume/pan/mute，`findCurve` 免锁；pan 曲线值 0..1 重映射为 -1..1，0.5=居中，与 ControlAPI 契约一致；**volume 曲线值 ×2 展开到 `setVolume` 的线性 0..2 范围**——曲线值 0.5=0 dB 单位增益、1.0=+6 dB，与编排视图包络线的 dB Y 轴语义一致，见 `Utils/GainConversions.h`）、插件参数（`AudioProcessorParameter::setValue`，JUCE 保证线程安全）、发送音量/静音原子。插件与发送目标不直接读 Track 的插件/发送向量（控制线程锁保护），而是经**图构建时发布的自动化目标快照**（`TrackArray::automationSnapshots`，见 §4.1/§4.2）：快照预先构建 paramId 字符串并持有参数/原子裸指针，音频线程零分配；快照随 `rebuildGraph` 与轨道数组一起原子发布，其指针生命周期由延迟回收保证。
+- **应用**：`Engine::updateAutomation` 在每 block 渲染前把当前播放位置插值到目标参数——轨道原子（volume/pan/mute，`findCurve` 免锁；pan 曲线值 0..1 重映射为 -1..1，0.5=居中，与 ControlAPI 契约一致；**volume 曲线经 `getGainValueAtTime` 在 dB 位置空间插值后直接得到 `setVolume` 的线性 0..2 增益**——曲线值 0.5=0 dB 单位增益、1.0=+6 dB，播放与编辑器所画折线逐点一致，见 `Utils/GainConversions.h`）、插件参数（`AudioProcessorParameter::setValue`，JUCE 保证线程安全）、发送音量/静音原子（**发送音量与轨道音量同语义**：同样 dB 位置空间插值、曲线值 0.5=0 dB → 增益 1.0，写入 0..2 发送增益原子）。插件与发送目标不直接读 Track 的插件/发送向量（控制线程锁保护），而是经**图构建时发布的自动化目标快照**（`TrackArray::automationSnapshots`，见 §4.1/§4.2）：快照预先构建 paramId 字符串并持有参数/原子裸指针，音频线程零分配；快照随 `rebuildGraph` 与轨道数组一起原子发布，其指针生命周期由延迟回收保证。
 - **发送音量/静音**：`Track::SendEntry`（targetId + 堆分配 volume/muted 原子，graveyard 延迟销毁），图中 `SendLevelNode` 每 block 读原子经 dsp::Gain 平滑应用。
 - **推子后插件参数**：与推子前插件同构，paramId 前缀 `"postfader:<i>:<p>"`；快照、曲线清理（`automationRemovePostFaderPluginCurves`/`automationSwapPostFaderPluginCurves` 命令）、`automationParamDisplayName` 均已覆盖。
 - **删除闭环（曲线清理）**：删除轨道/插件/发送、移动插件时，相关曲线的数据与启用状态必须跟随链结构变化，否则 map 里残留孤儿曲线（`plugin:<i>:`/`send:<i>:`/`postfader:<i>:` 的索引还会错位）。清理走两条路径，均为**控制线程发起**：
@@ -384,7 +384,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 | 限制 | 说明 | 建议方向 |
 |------|------|---------|
 | 共享内存跨进程监听 | 完整形态未实现，当前为进程内环形缓冲 | 按规格实现 `Utils/SharedMemory`（Windows 命名共享内存 + 双缓冲头） |
-| 自动化曲线形状 | 仅线性插值，无贝塞尔/平直段 | 曲线点增加插值模式字段 |
+| 自动化曲线形状 | 无贝塞尔/平直段（现仅直折线；音量曲线已为 dB 感知插值，其余参数线性插值，见 §4.5） | 曲线点增加插值模式字段 |
 | 录音 | 无输入录制 | Transport 增加 record 状态 + 录制 Clip |
 | 片段交叉淡化/分割 | 已有移动/裁剪/复制/删除/增益/淡入淡出；无交叉淡化与分割 | ArrangementView 增加右键"分割"与双片段交叉淡化 |
 | 撤销粒度 | 整工程快照（插件需重新实例化，大工程较慢） | 命令式增量撤销 |

@@ -309,7 +309,7 @@ void ArrangementView::drawAutomation(juce::Graphics& g, Track& track, int lane,
         const auto paramId = track.getSelectedAutomationParam();
         if (paramId.isEmpty())
             return;
-        const float y = yForValue(lane, 0.5f);
+        const float y = yForValue(lane, 0.5f, paramId);
         g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.35f));
         const float dashLengths[] = { 4.0f, 4.0f };
         g.drawDashedLine(juce::Line<float>(0.0f, y, (float) content.getWidth(), y),
@@ -332,17 +332,64 @@ void ArrangementView::drawAutomation(juce::Graphics& g, Track& track, int lane,
                   { return a.time < b.time; });
     }
 
-    // Envelope line (prototype .automation-envelope: accent, 1.5px, 0.8 opacity)
+    // Envelope line (prototype .automation-envelope: accent, 1.5px, 0.8
+    // opacity): a polyline through the control points. The y-axis mapping is
+    // already parameter-specific (dB for volume, linear for the rest), so
+    // straight screen segments are exactly the interpolation the engine
+    // applies — sampling a value-space interpolation through the nonlinear
+    // volume mapping would bow the segments into curves. Outside the first
+    // and last point the line stays flat (interpolation clamps there).
     juce::Path line;
-    bool first = true;
-
-    for (int x = 0; x <= content.getWidth(); x += 4)
+    bool started = false;
+    const auto addToPath = [&line, &started](float x, float y)
     {
-        const double t = xToSample((double) x);
-        const float v = AutomationCurve::interpolate(points, t);
-        const float y = yForValue(lane, v);
-        if (first) { line.startNewSubPath((float) x, y); first = false; }
-        else line.lineTo((float) x, y);
+        if (!started) { line.startNewSubPath(x, y); started = true; }
+        else line.lineTo(x, y);
+    };
+
+    const float viewWidth = (float) content.getWidth();
+    if (!points.empty())
+    {
+        // Flat lead-in from the viewport edge to the first point.
+        const float xFirst = sampleToX((juce::int64) points.front().time);
+        const float yFirst = yForValue(lane, points.front().value, paramId);
+        if (xFirst > 0.0f)
+            addToPath(0.0f, yFirst);
+
+        for (int i = 0; i + 1 < (int) points.size(); ++i)
+        {
+            float x0 = sampleToX((juce::int64) points[i].time);
+            float y0 = yForValue(lane, points[i].value, paramId);
+            float x1 = sampleToX((juce::int64) points[i + 1].time);
+            float y1 = yForValue(lane, points[i + 1].value, paramId);
+
+            if (x1 <= x0)        continue; // degenerate (duplicate-time) pair
+            if (x1 <= 0.0f)      continue; // segment entirely left of the viewport
+            if (x0 >= viewWidth) break;    // the rest lies right of the viewport
+
+            // Clip to the viewport, sliding y along the segment.
+            if (x0 < 0.0f)
+            {
+                y0 += (0.0f - x0) / (x1 - x0) * (y1 - y0);
+                x0 = 0.0f;
+            }
+            if (x1 > viewWidth)
+            {
+                y1 = y0 + (viewWidth - x0) / (x1 - x0) * (y1 - y0);
+                x1 = viewWidth;
+            }
+            addToPath(x0, y0);
+            addToPath(x1, y1);
+        }
+
+        // Flat tail-out from the last point to the viewport edge.
+        const float xLast = sampleToX((juce::int64) points.back().time);
+        const float yLast = yForValue(lane, points.back().value, paramId);
+        if (xLast < viewWidth)
+        {
+            addToPath(juce::jmax(0.0f, xLast), yLast);
+            addToPath(viewWidth, yLast);
+        }
     }
 
     g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.8f));
@@ -356,7 +403,7 @@ void ArrangementView::drawAutomation(juce::Graphics& g, Track& track, int lane,
         const float x = sampleToX((juce::int64) pt.time);
         if (x < -20 || x > content.getWidth() + 20)
             continue;
-        const float y = yForValue(lane, pt.value);
+        const float y = yForValue(lane, pt.value, paramId);
 
         const bool isHovered = hover != nullptr && hover->trackId == track.getId()
                                && hover->paramId == paramId && hover->pointIndex == i;

@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../../Audio/Engine.h"
+#include "../../Audio/AutomationSystem.h"
 #include "../../App/ProjectManager.h"
 #include "../MixotypeLookAndFeel.h"
 #include "../../Utils/GainConversions.h"
@@ -248,24 +249,27 @@ private:
         return (float) (rulerHeight + lane * laneHeight - verticalScroll);
     }
     // Automation value (0..1) for a y coordinate inside a lane; the single
-    // source of truth for double-click adds and drags. dB-tapered (exact
-    // inverse of yForValue): the curve value is a linear gain scaled to [0..1]
-    // (0.5 = unity/0dB), the lane's y-axis is the dB position of that gain.
-    float valueForY(int lane, float y) const
+    // source of truth for double-click adds and drags. Volume params use the
+    // dB-tapered fader scale (exact inverse of yForValue): the curve value is
+    // a linear gain scaled to [0..1] (0.5 = unity/0dB) and the lane's y-axis
+    // is the dB position of that gain, giving finer control near 0 dB. Every
+    // other param maps its normalized value linearly onto the lane.
+    float valueForY(int lane, float y, const juce::String& paramId) const
     {
         const float usableH = (float) laneHeight - automationMargin * 2.0f;
         const float norm = juce::jlimit(0.0f, 1.0f,
             1.0f - (y - laneTopY(lane) - automationMargin) / usableH);
-        return normalizedToGain(norm) / 2.0f;
+        return isVolumeAutomationParam(paramId) ? normalizedToGain(norm) / 2.0f : norm;
     }
     // Envelope y coordinate for a value (mirrors drawAutomation's mapping).
-    // dB-tapered: v=0.5 (0dB) sits ~2/3 down the usable lane, v=1.0 (+6dB) at
-    // the top, v=0.0 (silence) at the bottom — finer control near 0dB.
-    float yForValue(int lane, float v) const
+    // dB-tapered for volume params: v=0.5 (0dB) sits ~2/3 down the usable
+    // lane, v=1.0 (+6dB) at the top, v=0.0 (silence) at the bottom; linear
+    // for every other param.
+    float yForValue(int lane, float v, const juce::String& paramId) const
     {
         const float usableH = (float) laneHeight - automationMargin * 2.0f;
-        return laneTopY(lane) + automationMargin
-               + (1.0f - gainToNormalized(v * 2.0f)) * usableH;
+        const float mapped = isVolumeAutomationParam(paramId) ? gainToNormalized(v * 2.0f) : v;
+        return laneTopY(lane) + automationMargin + (1.0f - mapped) * usableH;
     }
     // Copies the clip at (trackId, clipIndex); false when it does not exist.
     bool getClip(int trackId, int clipIndex, Clip& out) const;

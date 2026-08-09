@@ -1,5 +1,32 @@
 #include "AutomationSystem.h"
 #include "../Utils/AudioCommandQueue.h"
+#include "../Utils/GainConversions.h"
+#include <optional>
+
+namespace
+{
+    // Scans for the pair (i, i+1) bracketing `time` and returns its start
+    // index plus the interpolation fraction. Callers handle the empty,
+    // single-point and out-of-range cases first. A degenerate duplicate-time
+    // pair yields t = 0 (the segment's first value), matching the historical
+    // behaviour of stepping to the first of the duplicates.
+    std::optional<std::pair<size_t, float>> bracketFor(
+        const std::vector<AutomationPoint>& pts, double time)
+    {
+        for (size_t i = 0; i + 1 < pts.size(); ++i)
+        {
+            if (time >= pts[i].time && time <= pts[i + 1].time)
+            {
+                const double range = pts[i + 1].time - pts[i].time;
+                const float t = range > 0.0
+                    ? static_cast<float>((time - pts[i].time) / range)
+                    : 0.0f;
+                return std::make_pair(i, t);
+            }
+        }
+        return std::nullopt;
+    }
+}
 
 void AutomationCurve::addPoint(double time, float value)
 {
@@ -36,17 +63,35 @@ float AutomationCurve::interpolate(const std::vector<AutomationPoint>& pts, doub
     if (time <= pts.front().time) return pts.front().value;
     if (time >= pts.back().time) return pts.back().value;
 
-    for (size_t i = 0; i < pts.size() - 1; ++i)
-    {
-        if (time >= pts[i].time && time <= pts[i + 1].time)
-        {
-            const double range = pts[i + 1].time - pts[i].time;
-            if (range <= 0.0) return pts[i].value;
-            const float t = static_cast<float>((time - pts[i].time) / range);
-            return pts[i].value + t * (pts[i + 1].value - pts[i].value);
-        }
-    }
-    return pts.back().value;
+    const auto bracket = bracketFor(pts, time);
+    if (!bracket) return pts.front().value; // cannot happen: time is inside the range
+    const size_t i = bracket->first;
+    const float t = bracket->second;
+    return pts[i].value + t * (pts[i + 1].value - pts[i].value);
+}
+
+float AutomationCurve::getGainValueAtTime(double time) const
+{
+    return interpolateGain(points, time);
+}
+
+float AutomationCurve::interpolateGain(const std::vector<AutomationPoint>& pts, double time)
+{
+    if (pts.empty()) return 0.0f;
+    if (pts.size() == 1) return pts[0].value * 2.0f;
+    if (time <= pts.front().time) return pts.front().value * 2.0f;
+    if (time >= pts.back().time) return pts.back().value * 2.0f;
+
+    const auto bracket = bracketFor(pts, time);
+    if (!bracket) return pts.front().value * 2.0f; // cannot happen: time is inside the range
+    const size_t i = bracket->first;
+    const float t = bracket->second;
+
+    // Curve values are gain/2 (0.5 = 0 dB); the dB-position space of the
+    // editor's y-axis operates on the full 0..2 gain.
+    const float p0 = gainToNormalized(pts[i].value * 2.0f);
+    const float p1 = gainToNormalized(pts[i + 1].value * 2.0f);
+    return normalizedToGain(p0 + t * (p1 - p0));
 }
 
 AutomationSystem::AutomationSystem() = default;

@@ -471,13 +471,15 @@ void Engine::updateAutomation()
         auto* track = array->tracks[i];
         const int trackId = track->getId();
 
-        // Track-level params (atomics). Volume curves store the gain as a
-        // [0..1] linear value (0.5 = unity/0dB, matching the envelope's dB
-        // y-axis in the arrangement view), so the value must be scaled up to
-        // Track::setVolume's [0..2] range; a curve value of 1.0 = +6 dB.
+        // Track-level params (atomics). Volume automation interpolates in the
+        // dB-position space of the envelope editor's y-axis (curve value
+        // 0.5 = 0 dB unity, 1.0 = +6 dB) and returns the linear gain for
+        // Track::setVolume's [0..2] range directly, so playback follows the
+        // straight envelope segments drawn on screen. Other params below
+        // interpolate linearly in value space.
         if (const auto* curve = automation.findCurve(trackId, "volume"))
             if (curve->getNumPoints() > 0)
-                track->setVolume(curve->getValueAtTime(static_cast<double>(currentPos)) * 2.0f);
+                track->setVolume(curve->getGainValueAtTime(static_cast<double>(currentPos)));
 
         // Pan curves are normalised 0..1 and map onto the pan range -1..1
         // with 0.5 = centre (ControlAPI contract); the fader's own range is
@@ -514,9 +516,12 @@ void Engine::updateAutomation()
 
             for (const auto& target : snapshot->sendTargets)
             {
+                // Send volume shares the track-volume semantics: same dB
+                // y-axis in the editor, same dB-position interpolation, and
+                // the same gain scale (curve value 0.5 = 0 dB → gain 1.0).
                 if (const auto* curve = automation.findCurve(trackId, target.volumeParamId))
                     if (curve->getNumPoints() > 0)
-                        target.volume->store(curve->getValueAtTime(static_cast<double>(currentPos)),
+                        target.volume->store(curve->getGainValueAtTime(static_cast<double>(currentPos)),
                                              std::memory_order_relaxed);
 
                 if (const auto* curve = automation.findCurve(trackId, target.muteParamId))
