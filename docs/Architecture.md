@@ -29,24 +29,11 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 - **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 78 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域、`project.getLoadStatus` 后台加载状态查询）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/静音经 `Track::setSendVolume/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
 - **音频监听**：lock-free 环形缓冲，AI 进程可实时读取主输出
 - **工程管理**：**工程目录模式**（`Name/Name.mxp` + `Audio/` 原始素材副本 + `Cache/` SRC 缓存）保存/加载（含 loop/拍号/片段淡化）、**基于快照的 Undo/Redo**、未保存提示、音频导入（**自动 SRC 到播放采样率**；拖放导入为**骨架 clip + 后台 worker 并行加载**，见 §4.3）/导出（范围/位深/采样率可选）、**新建工程对话框**（采样率/位深/拷贝策略）与**自动设备采样率切换**
-- **UI**（结构概览；视觉/控件规格以 [UiDesign.md](UiDesign.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（`accentHover`/`accentMuted` 等辅助色计算派生）；控件绘制含常态/悬停/按下/选中状态，M/S/Bypass 按钮功能色分派；渲染层禁止文本水平压缩。**全 UI 使用字体 MiSans**（免费商用，见 `src/ThirdParty/Fonts/MiSans-LICENSE.txt`）——运行目录资源文件、不嵌入 exe，`getUiTypeface` 从 exe 目录惰性读取并缓存，缺失回退系统字体并记日志；数字等宽，数值列对齐不受影响。**产品图标**（`src/Assets/logo.png`，1024×1024 深底方图）双通道分发：exe 平台图标由 CMake `ICON_BIG` 在配置期生成（Windows `icon.ico` 嵌入 exe——任务栏/原生标题栏/资源管理器自动显示；macOS `.icns`/iOS xcassets），UI 绘制用副本与字体同模式拷贝到运行目录、经 `getAppIcon` 惰性读取（缺失跳过绘制并记日志）；**绘制走预缩放缓存变体 `getAppIcon(size)`**——渐进式减半缩放（每步面积平均）后 bicubic 收尾、按尺寸缓存，绘制为 1:1 blit（渲染器单次大幅缩小 1024px 原图会锯齿明显，见 UiDesign.md §7.4）。**独立窗体**（音频设置弹窗）为**自定义风格窗体 `ChromeWindow`**（非原生标题栏 DocumentWindow）：26px 细标题栏——最左侧产品图标（18px 方，`DocumentWindow::setIcon` + LAF 绘制）、其后主题色加粗 "Mixotype" 品牌字 + 窗口名、最右侧方形关闭按钮，拖动标题栏移动窗口、四周 1px 边框；纯 JUCE 实现（`ComponentDragger` 拖动 + LAF 绘制 `drawDocumentWindowTitleBar`/`createDocumentWindowButton`），无平台代码（规格 UiDesign.md §5.13）。**插件编辑器为真实顶层窗口 `PluginWindow`**（`ChromeWindowBase` 家族 `DocumentWindow` 子类）：24px 窄标题栏——主题色 "Mixotype" 品牌字 + `Insert - 插件名`（无产品图标）+ 关闭按钮、标题栏拖动 + 边框缩放；**始终置顶**（`setAlwaysOnTop`）；**不进任务栏**（peer 不带 `windowAppearsOnTaskbar` 样式标志——Windows 工具窗口 WS_EX_TOOLWINDOW / X11 `_NET_WM_STATE_SKIP_TASKBAR`）；**未处理按键转发主窗体**——插件界面聚焦时全局快捷键（Space、Ctrl+S/O/N/Z/Y、Home/End）照常生效（主流 DAW 交互惯例）；内容 resizeToFit 跟随插件 UI 尺寸（规格 UiDesign.md §5.13b）。**混音台可弹出为浮动窗口 `MixerWindow`**（`ChromeWindowBase` 家族）：混音台标题行右上无背景箭头按钮（`MixerPanel::UndockButton`，onUndockRequested 回调）把停靠面板重挂载进 24px 窄标题栏窗口（标题 "Mixer"；右侧自右向左：关闭（隐藏混音台）/ 最大化-还原 `ChromeMaxButton` / 左下箭头停靠按钮 `MixerWindow::DockButton`）；**始终置顶、不进任务栏、未处理按键转发主窗体**（同 PluginWindow）；左下箭头把面板停靠回底部栏（高度取窗口最后高度钳制 300–800px），关闭按钮隐藏混音台面板（同走带栏开关的关闭行为，重新显示经走带栏开关），浮动期间面板状态原样保留（规格 UiDesign.md §5.13c）。主界面分区（§6.2）：菜单栏 28px / **工具栏 36px（JUCE `juce::Toolbar` 标准体系——`ToolBarFactory` 注册模块，时间轴设置独立为 `TimeAxisModule` 模块，右键工具栏打开定制对话框：模块拖拽重排/单独显示隐藏/恢复默认）** / 轨道列表 220px 默认可拖 160–400 / 编排视图拉伸 / 插件浏览器 300px 默认可拖 180–500 / 混音台 360px 默认可拖 300–800 / 走带栏 52px（单行居中：纯图形方形播放按钮 + BPM 合并控件 + 位置显示，右缘两个面板开关按钮——混音台/插件浏览器显示切换，面板打开按钮 accent 高亮；底色 `transportBarColour` 微亮 + 上下边框区分）；窗口最小 960×600、默认 1280×800。核心交互：**启动开屏页**（`StartupSequence` 状态机：音频设备→引擎→插件扫描，完成或超时后才建主窗口）、轨道列表（行与 lane 对齐、自动化曲线下拉框、右键菜单）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入——骨架 clip 异步加载、无音轨区域自动新建音轨（以文件名命名）、多文件按轨道顺序顺延分轨）、混音台（固定 94px 轨道条、insert/send 分割条、效果器右键菜单、双击改名）、插件浏览器（三模式 + 搜索）、全局快捷键、插件编辑器窗口尺寸跟随插件 UI
+- **UI**（结构概览；全部视觉/控件规格以 [UiDesign.md](UiDesign.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（辅助色计算派生，UiDesign.md §9.4）；主界面分区与各面板规格见 UiDesign.md §6。独立窗体为自定义风格 ChromeWindow 家族（非原生标题栏 DocumentWindow：音频设置/新建工程/导出/消息对话框/删除自动化曲线窗口），插件编辑器与混音台浮动窗口为真实顶层窗口 PluginWindow/MixerWindow（始终置顶、不进任务栏、未处理按键转发主窗体），规格见 UiDesign.md §5.13/§5.13b/§5.13c。全 UI 使用 MiSans 字体、产品图标 `logo.png` 双通道分发（exe 平台图标经 CMake `ICON_BIG` 配置期生成 + UI 绘制用运行目录副本惰性加载），均为运行目录资源文件、缺失回退，见 UiDesign.md §3.1/§7.4。核心交互：启动开屏页（`StartupSequence` 状态机：音频设备→引擎→插件扫描）、双状态主界面（欢迎页/DAW 面板）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入——骨架 clip 异步加载）、混音台（固定 94px 轨道条、insert/send 分割条）、轨道列表、插件浏览器、走带栏、全局快捷键
 
 ### 1.2 构建
 
-CMake 未加入系统 PATH，需用完整路径调用（详见[附录 §8](#8-附录开发环境配置)）：
-
-```powershell
-$cmake = "D:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
-
-# 配置（首次或 CMakeLists.txt 变更后）
-& $cmake -B build -G "Visual Studio 18 2026" -A x64
-
-# Debug / Release 构建
-& $cmake --build build --config Debug
-& $cmake --build build --config Release
-```
-
-产物：`build/Mixotype_artefacts/Debug/Mixotype.exe`。
+构建命令（含 Linux）与产物路径见 [Agents.md](Agents.md) §5（工作手册）；CMake 参数说明见 [附录 §8.2](#82-cmake-使用方式)，完整工具链见 [§8.1](#81-工具链)。
 
 ### 1.3 持久化文件
 
@@ -75,9 +62,9 @@ src/
 │   ├── Main.cpp                  # 入口；静态安装 CrashHandler（最早时机）
 │   ├── MixotypeApplication.h/cpp # JUCEApplication：装配全部组件（成员即依赖图）
 │   ├── StartupSequence.h/cpp     # 启动状态机：音频设备→引擎→插件扫描（Timer 驱动，开屏页进度）
-│   └── ProjectManager.h/cpp      # 工程 save/load/new、导出渲染、时长计算
-├── Assets/                       # 自产资源（非第三方）
-│   └── logo.png                  # 产品图标 1024×1024（CMake ICON_BIG 生成平台图标；运行目录拷贝供 UI 绘制）
+│   └── ProjectManager.h/cpp      # 工程目录模式（Name.mxp + Audio/ 原件副本 + Cache/ SRC 缓存 + Peak/ 波形峰值缓存）、save/load/new/close（采样率/位深/拷贝策略元数据；closeProject 进入无工程状态）、isProjectOpen、导入（拷贝+SRC+峰值）、导出（范围/位深/采样率）、设备采样率自动切换、时长计算
+├── Assets/                       # 自产资源（非第三方；新增自产资源放此处）
+│   └── logo.png                  # 产品图标 1024×1024（CMake ICON_BIG 配置期生成平台图标——Windows icon.ico 嵌入 exe / macOS .icns；构建时 POST_BUILD 拷贝到 exe 目录供 UI 惰性加载）
 ├── Audio/                        # 音频引擎核心
 │   ├── Engine.h                  # 引擎类定义（全部成员与声明）
 │   ├── Engine.cpp                # 生命周期、传输、命令队列、音频回调、离线渲染、延迟回收、自动化应用
@@ -117,13 +104,16 @@ src/
 │   │   ├── ToolBarFactory.h/cpp  # 工具栏模块工厂（juce::ToolbarItemFactory 子类：模块注册表 + createItem，见 §1.1）
 │   │   └── TimeAxisModule.h/cpp  # 时间轴设置模块（juce::ToolbarItemComponent 子类：拍号/Snap/Follow，30Hz 轮询引擎）
 │   ├── Windows/                  # 独立窗体
-│   │   ├── ChromeWindow.h/cpp    # 自定义风格窗体基类：非原生标题栏 DocumentWindow（26px 细标题栏 + 最左侧产品图标 + 主题色 "Mixotype" 品牌字 + 关闭按钮，拖动标题栏移动；纯 JUCE 无平台代码，绘制在 LAF）
 │   │   ├── ChromeWindowBase.h/cpp # 自定义风格窗体共享行为基类：非原生标题栏 DocumentWindow（标题栏拖动协调 + 关闭按钮常驻可用 + 自绘 1px 边框；纯 JUCE，规格 UiDesign.md §5.13）
 │   │   ├── ChromeWindow.h/cpp    # 自定义风格窗体：26px 细标题栏 + 产品图标 + 品牌字 + 关闭按钮（ChromeWindowBase 子类，规格 UiDesign.md §5.13）
 │   │   ├── PluginWindow.h/cpp    # 插件编辑器窗口（ChromeWindowBase 子类：24px 标题栏——Mixotype 品牌字 + "Insert - 插件名"（无产品图标）+ 关闭按钮；始终置顶、不进任务栏；未处理按键转发主窗体，规格 UiDesign.md §5.13b）
 │   │   ├── MixerWindow.h/cpp     # 混音台浮动窗口（ChromeWindowBase 子类：24px 标题栏 "Mixer" + 关闭（隐藏）/最大化还原/左下箭头停靠按钮；始终置顶、不进任务栏；未处理按键转发主窗体；停靠 MixerPanel 重挂载为内容，规格 UiDesign.md §5.13c）
 │   │   ├── StartupWindow.h/cpp   # 启动开屏页（控制台文本显示，启动序列逐行输出）
-│   │   └── AudioSettingsPanel.h/cpp # 音频设备设置（菜单打开，宿主为 ChromeWindow）
+│   │   ├── AudioSettingsPanel.h/cpp # 音频设备设置（菜单打开，宿主为 ChromeWindow）
+│   │   ├── NewProjectDialog.h/cpp # 新建工程对话框（名称/位置/采样率/位深/拷贝策略；确认后创建工程目录并保存空工程）
+│   │   ├── MessageDialog.h/cpp    # 自定义消息弹窗（ChromeWindow 子类：OK / Yes-No-Cancel，模态自销毁，规格 UiDesign.md §8.5）
+│   │   ├── WelcomePage.h/cpp      # 欢迎页（无工程状态）：左上角 105×105 产品图标（logo.png）+ 40px 大标题英文问候语（同行、间距 32px）+ 两行居中 New/Open Project 按钮（见 UiDesign.md §8.7）
+│   │   └── ExportDialog.h/cpp    # 导出对话框（输出路径/范围/位深/采样率，默认 工程目录/Export/）
 │   ├── Arrangement/              # 编排视图
 │   │   ├── ArrangementView.h/cpp # 类定义 + 核心：生命周期、布局、几何、滚动条、缩放、paint 入口
 │   │   ├── ArrangementViewRendering.cpp   # 内容绘制：标尺/lane/clip/波形/包络线/循环区
@@ -135,7 +125,7 @@ src/
 │   │   ├── MixerStrips.cpp       # TrackStrip/MasterStrip：构建、布局、引擎状态同步、FX 菜单
 │   │   └── MixerStripComponents.cpp # 槽位组件：insert/send 槽、加号按钮、分割条与拖拽
 │   ├── TrackList/                # 左侧轨道列表
-│   │   ├── TrackPanel.h/cpp      # 轨道列表（悬浮表头：行与 lane 对齐、垂直滚动同步、rowsHost 容器裁剪滑出行；每行自动化下拉框 + 添加按钮）
+│   │   ├── TrackPanel.h/cpp      # 轨道列表（悬浮表头：行与 lane 对齐、垂直滚动同步、rowsHost 容器裁剪滑出行；三行式轨道头：名称 / M-S toggle（与混音台绑定引擎 mute/solo）/ 自动化下拉框 + 加号按钮）
 │   │   └── ColorPicker.h/cpp     # 轨道颜色选择
 │   ├── Browser/                  # 插件浏览器
 │   │   └── PluginBrowser.h/cpp   # 插件浏览器（三模式 + 搜索）
@@ -144,11 +134,13 @@ src/
 └── Utils/                        # 通用工具
     ├── AudioCommandQueue.h       # lock-free 命令队列（规格 S6）
     ├── RingBuffer.h              # SPSC lock-free 环形缓冲
-    ├── AudioFileUtils.h/cpp      # 音频文件加载（共享）
+    ├── AudioFileUtils.h/cpp      # 音频文件加载（共享；SRC 到目标采样率——4 点 Lagrange；Cache 读写——源路径+大小+mtime 哈希命名；波形峰值缓存读取/生成 Peak/<hash>@<rate>.pk）
+    ├── ClipPeaks.h/cpp           # 波形绘制峰值金字塔（三级 min/max 块 256/4096/65536 采样，磁盘持久化；编排视图按缩放选层级，每像素列 1-16 块读取）
     ├── TrackColor.h/cpp          # HSL 轨道配色派生
+    ├── TrackListSync.h           # 轨道列表同步辅助（TrackPanel 行与 MixerPanel 条共用，对比 UI 项与引擎轨道列表）
+    ├── AppDirectory.h            # 程序目录解析（getAppDirectory 模式；AppLogger/PluginScanner 共享）
     ├── AppLogger.h/cpp           # 文件日志（轮转）
-    ├── NativeDialogs.h/cpp       # 跨平台原生弹窗封装（JUCE NativeMessageBox，消息线程调用）
-    ├── GainConversions.h         # dB 对数刻度转换（推子/电平表/自动化共用，UiDesign.md §8.1/§8.2）
+    ├── GainConversions.h         # dB 对数刻度转换（推子/电平表/自动化共用）
     ├── LevelDetector.h           # 电平表窗口 RMS 检测（逐 block RMS + 20ms 单极点平滑，实时安全）
     └── CrashHandler.h/cpp        # 纯 Win32 崩溃捕获（minidump+符号栈）
 ```
@@ -508,11 +500,11 @@ JUCE 作为源码**vendor 进主仓库 git 跟踪**（`src/ThirdParty/JUCE/`，�
 
 **`ProjectManager::exportAudio` 不提供默认实参（GCC 编译要求）**：`ExportOptions` 是含默认成员初始化器的嵌套聚合，GCC（区别于 MSVC）拒绝在包含类内值初始化它（"default member initializer required before the end of its enclosing class"）。全部调用点显式传参（见 §4.10）；如需省略 `options` 的调用形式，改用重载而非默认实参。
 
-**Linux 平台构建**：实测验证于 WSL2 Ubuntu 22.04（GCC 11.4 + CMake 3.22 + Ninja），依赖：`build-essential cmake ninja-build pkg-config libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libxrender-dev libxi-dev libfreetype6-dev libfontconfig1-dev libcurl4-openssl-dev`。项目源码侧的平台守卫：`CrashHandler`（`#ifdef _WIN32`，POSIX 空实现）、`ScanProtector`（`#if defined(_WIN32)` SEH 路径 + POSIX 无保护路径——扫描始终在子进程，插件崩溃只影响子进程，两种平台宿主行为一致）。Linux 下无崩溃报告（POSIX 分支为空实现）与扫描崩溃跳过（子进程死亡，下次扫描重试）。
+**Linux 平台构建**：实测验证于 WSL2 Ubuntu 22.04（GCC 11.4 + CMake 3.22 + Ninja）；构建命令与依赖见 [Agents.md](Agents.md) §5。项目源码侧的平台守卫：`CrashHandler`（`#ifdef _WIN32`，POSIX 空实现）、`ScanProtector`（`#if defined(_WIN32)` SEH 路径 + POSIX 无保护路径——扫描始终在子进程，插件崩溃只影响子进程，两种平台宿主行为一致）。Linux 下无崩溃报告（POSIX 分支为空实现）与扫描崩溃跳过（子进程死亡，下次扫描重试）。
 
 ### 8.7 跨平台构建参考
 
 | 平台 | 命令 |
 |------|------|
 | macOS | `xcode-select --install`; `cmake -B build -G "Xcode"`; `cmake --build build --config Debug` |
-| Linux (Ubuntu/Debian) | `sudo apt install build-essential libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libfreetype6-dev libcurl4-openssl-dev cmake`; `cmake -B build -G "Unix Makefiles"`; `cmake --build build --config Debug` |
+| Linux (Ubuntu/Debian) | 见 [Agents.md](Agents.md) §5（Windows 命令同节） |

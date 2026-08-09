@@ -582,21 +582,7 @@ call(s, "project.export", {"path": r"C:\projects\mix1.wav"})
 
 ### 9.1 目录结构
 
-```
-src/ControlAPI/
-├── JsonRpcServer.h/cpp       # TCP 传输层（不变）
-├── CommandDispatcher.h/cpp   # 注册表分发（~80 行）
-├── RpcMethod.h               # 方法抽象基类 + RpcError 异常 + ParamSchema 契约 + 领域错误码常量
-├── Params.h/cpp              # 类型安全参数解析器 + validateParams 契约校验
-├── MethodRegistry.h          # 方法名 → RpcMethod 注册表（重复注册断言）
-├── ExecutionContext.h/cpp    # 依赖注入 + requireTrack/requirePlugin/requirePluginParam 助手
-├── Methods.h                 # 各域注册函数声明
-└── methods/                  # 按域分组的方法实现
-    ├── ProjectMethods.cpp        ├── TransportMethods.cpp
-    ├── TrackMethods.cpp          ├── ClipMethods.cpp
-    ├── PluginMethods.cpp         ├── AutomationMethods.cpp
-    ├── AudioMethods.cpp          └── SystemMethods.cpp
-```
+`src/ControlAPI/` 的完整目录树（各文件职责注释）见 [Architecture.md](Architecture.md) §2.1。要点：方法实现按域分组于 `src/ControlAPI/methods/`（每文件一组注册函数，域见 §3）。
 
 ### 9.2 分发流程
 

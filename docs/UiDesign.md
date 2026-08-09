@@ -55,8 +55,6 @@
 | `--accent-muted` | `#6C5CE7` @ 25% | `accentMuted(alpha=0.25f)` = `accentColour.withAlpha(alpha)` | 选中行背景、焦点环、拖拽手柄悬停（**计算派生**） |
 | `--text-on-accent` | `#FFFFFF` | `textOnAccent()` | 强调色背景上的文字（**计算派生**） |
 
-> 换主题流程：仅修改 `MixotypeLookAndFeel::accentColour` 常量，其余 accent 系颜色全部自动跟随。
-
 ### 2.3 功能状态色（语义化，禁止他用）
 
 | Token | 十六进制 | JUCE 常量 | 语义 |
@@ -653,8 +651,8 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 删除自动化曲线窗口 | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 320×520；提示文字与列表等宽 15px（行高 24px）、选中行 `--accent` 30%；内容底 `--bg-elevated` |
 | 消息对话框（MessageDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放；宽度 400（OK 型）/ 440（Yes-No-Cancel 型），高度随消息自动（消息区上限 12 行）；消息正文等宽 15px `--text-primary` 自动换行（保留 `\n` 硬换行）；按钮右下角右对齐：OK / Yes 为 accent 常驻选中态（同欢迎页主按钮手法），No / Cancel 为常态按钮；Esc / X = Cancel，Enter = 确认；模态（打开期间其他窗口不可交互，同原生弹窗行为） |
 | 工具提示 | `--bg-elevated` 底 + `--border-default` 描边 |
-| 插件编辑器窗口（PluginWindow） | **自定义风格窗体 PluginWindow**（§5.13b）：24px 标题栏——主题色 "Mixotype" 品牌字 + `Insert - 插件名`（无产品图标）+ 关闭按钮、标题栏拖动 + 边框缩放；**始终置顶**、**不进任务栏**；**未处理按键转发主窗体**（插件界面聚焦时全局快捷键照常生效）；内容 = 插件 editor（resizeToFit，尺寸跟随插件 UI） |
-| 混音台浮动窗口（MixerWindow） | **自定义风格窗体 MixerWindow**（§5.13c）：24px 标题栏——主题色 "Mixotype" 品牌字 + `Mixer`（无产品图标）；右侧自右向左：关闭 / 最大化-还原 / 左下箭头停靠按钮；标题栏拖动 + 边框缩放；**始终置顶**、**不进任务栏**、**未处理按键转发主窗体**；内容 = 停靠的 MixerPanel 重挂载（状态保留）；关闭 = 回到底部栏 |
+| 插件编辑器窗口（PluginWindow） | **自定义风格窗体 PluginWindow**，规格见 §5.13b |
+| 混音台浮动窗口（MixerWindow） | **自定义风格窗体 MixerWindow**，规格见 §5.13c |
 | 启动开屏页（StartupWindow） | 560×340、原生标题栏；控制台文本区等宽 15px、独立深底 `#101018`、无边框；逐行输出启动序列日志 |
 | 新建工程对话框（NewProjectDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 480×330；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px/ComboBox 15px，§8.8）；工程名 TextEditor（§5.8）；位置 Label（surface 底、16px 文字）+ "Browse..." 按钮（目录 FileChooser）；采样率 ComboBox（44.1/48/88.2/96 kHz，预选当前设备率）；位深 ComboBox（16/24/32，默认 24）；拷贝策略 CheckBox（§5.2b "Copy imported audio into the project"，默认勾选）；底部 "Cancel" / "Create"（accent 选中态） |
 | 导出对话框（ExportDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 500×320；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px，§8.8）；输出文件 TextEditor + "Browse..."（*.wav 保存）；范围 ComboBox（Whole Project / Loop Region，无循环时禁用）；位深 ComboBox（默认工程位深）；采样率 ComboBox（首项 "Project (N Hz)" + 44.1/48/88.2/96 kHz，默认跟随工程）；底部 "Cancel" / "Export"。默认路径 `<工程目录>/Export/<工程名>.wav`（未保存工程 = 用户主目录） |
