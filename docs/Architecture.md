@@ -26,9 +26,9 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 
 - **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益）；音量/声像/静音/独奏（全局 solo 生效）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/静音）；循环播放（loop 回绕）；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道与音频路由**：`Track::Type::Group` 不承载片段、仅作路由目标；每轨输出可路由到任一编组轨道/master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendLevelNode` 应用**每发送独立音量/静音**；图自动求和与拓扑排序
 - **插件宿主**：VST3 扫描（子进程 + 缓存 + 黑名单）、加载、参数读写、旁路、链内排序（上移/下移）、浮动编辑器窗口
-- **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 77 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/静音经 `Track::setSendVolume/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
+- **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 78 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域、`project.getLoadStatus` 后台加载状态查询）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/静音经 `Track::setSendVolume/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
 - **音频监听**：lock-free 环形缓冲，AI 进程可实时读取主输出
-- **工程管理**：**工程目录模式**（`Name/Name.mxp` + `Audio/` 原始素材副本 + `Cache/` SRC 缓存）保存/加载（含 loop/拍号/片段淡化）、**基于快照的 Undo/Redo**、未保存提示、音频导入（**自动 SRC 到播放采样率**；拖放导入为**骨架 clip + 后台线程逐个加载**，见 §4.3）/导出（范围/位深/采样率可选）、**新建工程对话框**（采样率/位深/拷贝策略）与**自动设备采样率切换**
+- **工程管理**：**工程目录模式**（`Name/Name.mxp` + `Audio/` 原始素材副本 + `Cache/` SRC 缓存）保存/加载（含 loop/拍号/片段淡化）、**基于快照的 Undo/Redo**、未保存提示、音频导入（**自动 SRC 到播放采样率**；拖放导入为**骨架 clip + 后台 worker 并行加载**，见 §4.3）/导出（范围/位深/采样率可选）、**新建工程对话框**（采样率/位深/拷贝策略）与**自动设备采样率切换**
 - **UI**（结构概览；视觉/控件规格以 [UiDesign.md](UiDesign.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（`accentHover`/`accentMuted` 等辅助色计算派生）；控件绘制含常态/悬停/按下/选中状态，M/S/Bypass 按钮功能色分派；渲染层禁止文本水平压缩。**全 UI 使用字体 MiSans**（免费商用，见 `src/ThirdParty/Fonts/MiSans-LICENSE.txt`）——运行目录资源文件、不嵌入 exe，`getUiTypeface` 从 exe 目录惰性读取并缓存，缺失回退系统字体并记日志；数字等宽，数值列对齐不受影响。**产品图标**（`src/Assets/logo.png`，1024×1024 深底方图）双通道分发：exe 平台图标由 CMake `ICON_BIG` 在配置期生成（Windows `icon.ico` 嵌入 exe——任务栏/原生标题栏/资源管理器自动显示；macOS `.icns`/iOS xcassets），UI 绘制用副本与字体同模式拷贝到运行目录、经 `getAppIcon` 惰性读取（缺失跳过绘制并记日志）；**绘制走预缩放缓存变体 `getAppIcon(size)`**——渐进式减半缩放（每步面积平均）后 bicubic 收尾、按尺寸缓存，绘制为 1:1 blit（渲染器单次大幅缩小 1024px 原图会锯齿明显，见 UiDesign.md §7.4）。**独立窗体**（音频设置弹窗）为**自定义风格窗体 `ChromeWindow`**（非原生标题栏 DocumentWindow）：26px 细标题栏——最左侧产品图标（18px 方，`DocumentWindow::setIcon` + LAF 绘制）、其后主题色加粗 "Mixotype" 品牌字 + 窗口名、最右侧方形关闭按钮，拖动标题栏移动窗口、四周 1px 边框；纯 JUCE 实现（`ComponentDragger` 拖动 + LAF 绘制 `drawDocumentWindowTitleBar`/`createDocumentWindowButton`），无平台代码（规格 UiDesign.md §5.13）。**插件编辑器为真实顶层窗口 `PluginWindow`**（`ChromeWindowBase` 家族 `DocumentWindow` 子类）：24px 窄标题栏——主题色 "Mixotype" 品牌字 + `Insert - 插件名`（无产品图标）+ 关闭按钮、标题栏拖动 + 边框缩放；**始终置顶**（`setAlwaysOnTop`）；**不进任务栏**（peer 不带 `windowAppearsOnTaskbar` 样式标志——Windows 工具窗口 WS_EX_TOOLWINDOW / X11 `_NET_WM_STATE_SKIP_TASKBAR`）；**未处理按键转发主窗体**——插件界面聚焦时全局快捷键（Space、Ctrl+S/O/N/Z/Y、Home/End）照常生效（主流 DAW 交互惯例）；内容 resizeToFit 跟随插件 UI 尺寸（规格 UiDesign.md §5.13b）。主界面分区（§6.2）：菜单栏 28px / **工具栏 36px（JUCE `juce::Toolbar` 标准体系——`ToolBarFactory` 注册模块，时间轴设置独立为 `TimeAxisModule` 模块，右键工具栏打开定制对话框：模块拖拽重排/单独显示隐藏/恢复默认）** / 轨道列表 220px 默认可拖 160–400 / 编排视图拉伸 / 插件浏览器 300px 默认可拖 180–500 / 混音台 360px 默认可拖 300–800 / 走带栏 52px（单行居中：纯图形方形播放按钮 + BPM 合并控件 + 位置显示，右缘两个面板开关按钮——混音台/插件浏览器显示切换，面板打开按钮 accent 高亮；底色 `transportBarColour` 微亮 + 上下边框区分）；窗口最小 960×600、默认 1280×800。核心交互：**启动开屏页**（`StartupSequence` 状态机：音频设备→引擎→插件扫描，完成或超时后才建主窗口）、轨道列表（行与 lane 对齐、自动化曲线下拉框、右键菜单）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入——骨架 clip 异步加载、无音轨区域自动新建音轨（以文件名命名）、多文件按轨道顺序顺延分轨）、混音台（固定 94px 轨道条、insert/send 分割条、效果器右键菜单、双击改名）、插件浏览器（三模式 + 搜索）、全局快捷键、插件编辑器窗口尺寸跟随插件 UI
 
 ### 1.2 构建
@@ -101,7 +101,7 @@ src/
 │   ├── MethodRegistry.h          # 方法名 → RpcMethod 注册表（构造时注册，重复注册断言）
 │   ├── ExecutionContext.h/cpp    # 依赖注入（Engine/PluginFactory/ProjectManager/设备/监听）+ requireTrack 等资源助手
 │   ├── Methods.h                 # 各域注册函数声明
-│   ├── methods/                  # 按域分组的方法实现（每方法一个 RpcMethod 子类 + 注册一行；9 域 77 方法）
+│   ├── methods/                  # 按域分组的方法实现（每方法一个 RpcMethod 子类 + 注册一行；9 域 78 方法）
 │   │   ├── ProjectMethods.cpp        ├── HistoryMethods.cpp
 │   │   ├── TransportMethods.cpp      ├── TrackMethods.cpp
 │   │   ├── ClipMethods.cpp           ├── PluginMethods.cpp
@@ -276,7 +276,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 - `ClipList` 是不可变快照：控制线程构建新列表 → `audioClips.exchange(newList)` 原子发布 → 旧列表进回收站。
 - 音频线程每 block `load` 指针，只读遍历。
 - UI/工程保存通过 `Track::getClips()`（controlLock 下拷贝）读取——**禁止**直接持有 ClipList 指针跨线程使用。
-- **骨架 clip（拖放异步导入）**：`Clip::loading = true` 且 `samples == nullptr` 的 clip 是待加载骨架——拖放时立即入轨（编排视图画色块 + 旋转加载图标，长度按文件头估算），音频线程 `renderClips` 对空 samples 直接跳过。拖入过程中编排视图绘制**半透明骨架预览**（每文件一个、随鼠标移动、与实际落点一致——`ArrangementView::dropTargetLanes` 供预览与 `filesDropped` 共用；文件长度在 `fileDragEnter` 读头估算缓存，paint 不做 I/O；预览宽度裁剪到可视区域——超长文件 × 高缩放下的全宽虚线路径会卡死 UI）。拖放建多轨经 `Engine::addTracks` **批量创建、一次拓扑更新**（逐轨重建在 Debug 构建下会卡顿）。真实导入（拷贝原件到 `Audio/` + SRC 到播放率）在 `ProjectManager` 的**单后台线程**（`ImportLoader`，非音频线程，逐文件串行）执行，完成经 `MessageManager::callAsync` 回消息线程，用 `Track::setClipData`（`applyToClip`，仅当该 clip 仍为 loading 态时才换入，防撤销/重做/编辑覆盖）填上 samples/path/长度；加载失败则移除骨架。入队由 `ProjectManager::scanAndEnqueueLoadingClips` 完成（编排视图 30Hz timer 调用，按 trackId+clipIndex 去重，撤销/重做恢复的骨架也会被重新入队）。`loading` 是**瞬态字段**：不参与序列化与撤销快照（保存/恢复后均为 false）。菜单导入与 `clip.import` RPC 仍走同步 `importClip`。
+- **骨架 clip（拖放异步导入）**：`Clip::loading = true` 且 `samples == nullptr` 的 clip 是待加载骨架——拖放时立即入轨（编排视图画色块 + 旋转加载图标，长度按文件头估算），音频线程 `renderClips` 对空 samples 直接跳过。拖入过程中编排视图绘制**半透明骨架预览**（每文件一个、随鼠标移动、与实际落点一致——`ArrangementView::dropTargetLanes` 供预览与 `filesDropped` 共用；文件长度在 `fileDragEnter` 读头估算缓存，paint 不做 I/O；预览宽度裁剪到可视区域——超长文件 × 高缩放下的全宽虚线路径会卡死 UI）。拖放建多轨经 `Engine::addTracks` **批量创建、一次拓扑更新**（逐轨重建在 Debug 构建下会卡顿）。真实导入（拷贝原件到 `Audio/` + SRC 到播放率）在 `ProjectManager` 的**4 个后台 worker**（`ImportLoader` 多实例，非音频线程，共享队列并行处理，单文件内部仍串行）执行，完成经 `MessageManager::callAsync` 回消息线程，用 `Track::setClipData`（`applyToClip`，仅当该 clip 仍为 loading 态时才换入，防撤销/重做/编辑覆盖）填上 samples/path/长度；加载失败则移除骨架。入队由 `ProjectManager::scanAndEnqueueLoadingClips` 完成（编排视图 30Hz timer 调用，按 trackId+clipIndex 去重，撤销/重做恢复的骨架也会被重新入队）。Cache/Peak 缓存写经 `AudioFileUtils` 内文件级锁串行化（并行 worker 处理同一源文件的多个 clip 时不得交错写坏缓存条目）。`loading` 是**瞬态字段**：不参与序列化与撤销快照（保存/恢复后均为 false）。未就绪片段数由 `ProjectManager::getPendingClipCount` 统计，供 `project.getLoadStatus` 查询（AI 等待全部就绪再开始工作）。菜单导入与 `clip.import` RPC 仍走同步 `importClip`。
 
 ### 4.4 插件链（包装节点模式，推子前/推子后双链）
 
@@ -347,7 +347,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 
 ### 4.11 工程文件
 
-格式规范见 [ProjectFileFormat.md](ProjectFileFormat.md)。要点：ValueTree→XML；轨道按原 id 重建；插件按扫描 ID 重建并恢复参数/状态（Base64）/旁路；加载要求传输停止（自动化直接写 map 的前提）；**片段以骨架 clip 放置、音频与波形峰值由后台导入线程逐个加载**（与拖放导入同一机制，消息线程不被音频 I/O 阻塞；撤销/重做恢复经同一路径）。
+格式规范见 [ProjectFileFormat.md](ProjectFileFormat.md)。要点：ValueTree→XML；轨道按原 id 重建；插件按扫描 ID 重建并恢复参数/状态（Base64）/旁路；加载要求传输停止（自动化直接写 map 的前提）；**片段以骨架 clip 放置、音频与波形峰值由后台导入 worker 并行加载**（与拖放导入同一机制，消息线程不被音频 I/O 阻塞；撤销/重做恢复经同一路径）。
 
 **工程目录模式**：`.mxp` 位于工程目录根，`Audio/` 存**原始素材副本**（导入时按工程设置 `copyAudioOnImport` 决定是否拷贝，拷贝时 clip 保存**相对路径** `Audio/xxx.wav`，否则绝对路径），`Cache/` 存 SRC 重采样缓存（文件名 = 源路径+大小+mtime 的 FNV-1a 哈希 + `@目标采样率.wav`；命中直接读、损坏/缺失自动重转；源文件变更自动失效——哈希含 mtime），`Peak/` 存**波形峰值缓存**（`ClipPeaks` 三级 min/max 金字塔，块 256/4096/65536 采样，`<hash>@<率>.pk`，键与 SRC 缓存相同；编排视图按当前缩放选最粗且块 ≤ 1 像素的层级，每像素列读 1–16 个 min/max 块；加载/导入时读缓存或从已载缓冲计算并写盘，撤销恢复同路径复用）。
 
@@ -391,6 +391,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 | 片段交叉淡化/分割 | 已有移动/裁剪/复制/删除/增益/淡入淡出；无交叉淡化与分割 | ArrangementView 增加右键"分割"与双片段交叉淡化 |
 | 撤销粒度 | 整工程快照（插件需重新实例化，大工程较慢） | 命令式增量撤销 |
 | 命令 drain 稀有分配 | 自动化 map 插入在音频线程 | 预分配曲线槽位或控制线程预构建节点 |
+| 工程全量音频就绪耗时 | 打开即响应（骨架 clip），但全部 clip 音频在后台 4 worker 并行加载，多轨大工程全就绪需数秒至数十秒（Debug 构建更慢）；未就绪片段播放为静音 | AI 工作流经 `project.getLoadStatus` 轮询等待 `fullyLoaded` 后再开始；如需内存有界可演进为淘汰策略 |
 | 扫描子进程耗时 | 实测约 220s（~470 插件，含 WaveShell 等大包）；开屏页等待期间有超时防御（5 分钟） | 进度回调到 UI；跳过可忽略插件 |
 | SRC 质量 | 导入/导出用 4 点 Lagrange（速度快、控制线程不卡 UI） | 可升级 WindowedSinc（慢 20-50 倍，需后台线程转换）或引入 libsamplerate |
 | MIDI 轨道 | 类型存在但无 MIDI 录制/合成 | 接入 Synthesiser + MIDI 文件 |

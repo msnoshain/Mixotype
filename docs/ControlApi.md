@@ -75,11 +75,11 @@ Mixotype 面向 AI 自动混音：AI agent 通过实时控制接口像专业混�
 | `audio.*` | 主输出监听与电平 | ⑤ |
 | `system.*` | 环境：插件列表、音频设备、延迟 | ⑧ |
 
-**全方法速查**（✅ 已实现 **77 个**；△ 预留 2 个）：
+**全方法速查**（✅ 已实现 **78 个**；△ 预留 2 个）：
 
 | 域 | 方法 |
 |----|------|
-| `project.*` | ✅ new / save / load / export / getInfo / rename |
+| `project.*` | ✅ new / save / load / export / getInfo / rename / getLoadStatus |
 | `history.*` | ✅ undo / redo / canUndo / canRedo |
 | `transport.*` | ✅ play / stop / pause / setPosition / getPosition / setBPM / getBPM / setLoopRegion / setLoopEnabled / getLoopInfo / setTimeSignature / getTimeSignature / getInfo |
 | `track.*` | ✅ create / delete / getInfo / rename / setVolume / setPan / setMute / setSolo / setColor / getColors / setOutput / getLevels / list / addSend / removeSend / setSendTarget / getSends（含 volume/muted）/ setSendVolume / setSendMute / addPlugin / removePlugin |
@@ -258,6 +258,7 @@ def call(s, method, params=None, next_id=[0]):
 | `project.export` | **`path`** string, `duration?` int64（默认 = 工程长度 + 2s 尾音）, `range?` string `"project"`/`"loop"`（默认 `"project"`；`"loop"` 要求已启用循环区）, `bitDepth?` int 16/24/32（默认 = 工程位深）, `sampleRate?` double（默认 = 工程采样率；与工程不同时导出后重采样） | `true`（要求停止；离线渲染时自动化生效） | ✅ |
 | `project.getInfo` | — | `{name, path, length, sampleRate, bitDepth, trackCount, dirty}`（`name` 为工程显示名，可经 `project.rename` 修改；`path` 未保存过为空串；`length` 为 `max(clip.start+length)` + 2s 尾音；`sampleRate`/`bitDepth` 为工程元数据，新建时设置、加载时恢复） | ✅ |
 | `project.rename` | **`name`** string | `true`（随 `project.save` 持久化到 `.mxp` 根元素，加载时恢复） | ✅ |
+| `project.getLoadStatus` | — | `{fullyLoaded, pendingClips}`（`pendingClips` = 音频尚未后台加载完成的片段数，`fullyLoaded` = `pendingClips == 0`；无工程打开时 `{fullyLoaded:true, pendingClips:0}`） | ✅ `project.load` 返回时界面即可操作，片段音频在后台并行加载（Architecture.md §4.3）；AI 工作流轮询此方法，待 `fullyLoaded` 后再开始混音 |
 
 ```json
 → {"jsonrpc":"2.0","id":1,"method":"project.save","params":{"path":"C:\\projects\\mix1\\mix1.mxp"}}
@@ -265,6 +266,9 @@ def call(s, method, params=None, next_id=[0]):
 
 → {"jsonrpc":"2.0","id":2,"method":"project.export","params":{"path":"C:\\projects\\mix1.wav","range":"loop","bitDepth":24,"sampleRate":48000}}
 ← {"jsonrpc":"2.0","id":2,"result":true}
+
+→ {"jsonrpc":"2.0","id":3,"method":"project.getLoadStatus","params":{}}
+← {"jsonrpc":"2.0","id":3,"result":{"fullyLoaded":false,"pendingClips":5}}
 ```
 
 ### 6.2 `history.*` — 撤销/重做

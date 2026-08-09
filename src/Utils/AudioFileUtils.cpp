@@ -80,6 +80,37 @@ namespace AudioFileUtils
             }
             return juce::String::toHexString(h);
         }
+
+        // Reads the whole file into a buffer from an already-opened reader,
+        // resampling to targetSampleRate when needed (<= 0 keeps the source
+        // rate). Shared by loadAudioFile and loadAudioFileWithCache so the
+        // cache path can read the same-rate source without opening it twice.
+        std::shared_ptr<juce::AudioBuffer<float>> readFromReader(
+            juce::AudioFormatReader& reader, double targetSampleRate,
+            const juce::String& sourceName)
+        {
+            const int numChannels = juce::jmax(1, (int) reader.numChannels);
+            const int numSamples = (int) reader.lengthInSamples;
+            if (numSamples <= 0)
+                return nullptr;
+
+            auto buffer = std::make_shared<juce::AudioBuffer<float>>(numChannels, numSamples);
+            if (!reader.read(buffer.get(), 0, numSamples, 0, true, true))
+                return nullptr;
+
+            if (targetSampleRate > 0.0
+                && !juce::approximatelyEqual(targetSampleRate, reader.sampleRate))
+            {
+                if (auto resampled = resampleBuffer(*buffer, reader.sampleRate, targetSampleRate))
+                    return resampled;
+                // SRC failure: fall back to the raw buffer (plays at the wrong
+                // speed rather than failing the whole import).
+                MIXO_LOG("audio: SRC failed for " << sourceName
+                         << " (" << reader.sampleRate << " -> " << targetSampleRate << " Hz)");
+            }
+
+            return buffer;
+        }
     }
 
     juce::String cacheKeyFor(const juce::File& file)
@@ -90,14 +121,6 @@ namespace AudioFileUtils
                                         + juce::String(file.getSize())
                                         + juce::String(file.getLastModificationTime().toMilliseconds());
         return fnvHash(sourceInfo);
-    }
-
-    double getSampleRateOf(const juce::File& file)
-    {
-        std::unique_ptr<juce::AudioFormatReader> reader(getFormatManager().createReaderFor(file));
-        if (reader == nullptr)
-            return 0.0;
-        return reader->sampleRate;
     }
 
     juce::int64 getLengthInSamplesOf(const juce::File& file, double targetSampleRate)
@@ -115,28 +138,7 @@ namespace AudioFileUtils
         std::unique_ptr<juce::AudioFormatReader> reader(getFormatManager().createReaderFor(file));
         if (reader == nullptr)
             return nullptr;
-
-        const int numChannels = juce::jmax(1, (int) reader->numChannels);
-        const int numSamples = (int) reader->lengthInSamples;
-        if (numSamples <= 0)
-            return nullptr;
-
-        auto buffer = std::make_shared<juce::AudioBuffer<float>>(numChannels, numSamples);
-        if (!reader->read(buffer.get(), 0, numSamples, 0, true, true))
-            return nullptr;
-
-        if (targetSampleRate > 0.0
-            && !juce::approximatelyEqual(targetSampleRate, reader->sampleRate))
-        {
-            if (auto resampled = resampleBuffer(*buffer, reader->sampleRate, targetSampleRate))
-                return resampled;
-            // SRC failure: fall back to the raw buffer (plays at the wrong
-            // speed rather than failing the whole import).
-            MIXO_LOG("audio: SRC failed for " << file.getFullPathName()
-                     << " (" << reader->sampleRate << " -> " << targetSampleRate << " Hz)");
-        }
-
-        return buffer;
+        return readFromReader(*reader, targetSampleRate, file.getFullPathName());
     }
 
     std::shared_ptr<juce::AudioBuffer<float>> loadAudioFileWithCache(
@@ -144,11 +146,17 @@ namespace AudioFileUtils
     {
         jassert(targetSampleRate > 0.0);
 
-        const double sourceRate = getSampleRateOf(file);
+        // Open the source once: the same-rate path reads through this reader
+        // instead of re-opening the file via loadAudioFile (previously two
+        // createReaderFor calls per clip on project open).
+        std::unique_ptr<juce::AudioFormatReader> reader(getFormatManager().createReaderFor(file));
+        if (reader == nullptr)
+            return nullptr;
+        const double sourceRate = reader->sampleRate;
         if (sourceRate <= 0.0)
             return nullptr;
         if (juce::approximatelyEqual(sourceRate, targetSampleRate))
-            return loadAudioFile(file, 0.0); // no conversion, no cache needed
+            return readFromReader(*reader, 0.0, file.getFullPathName()); // no conversion, no cache needed
 
         const juce::String cacheName = cacheKeyFor(file)
                                        + "@" + juce::String((int) juce::roundToInt(targetSampleRate)) + ".wav";
@@ -161,7 +169,7 @@ namespace AudioFileUtils
             MIXO_LOG("audio: SRC cache corrupt, converting " << file.getFileName() << " again");
         }
 
-        auto converted = loadAudioFile(file, targetSampleRate);
+        auto converted = readFromReader(*reader, targetSampleRate, file.getFullPathName());
         if (converted == nullptr)
             return nullptr;
 
@@ -172,6 +180,11 @@ namespace AudioFileUtils
         // onto the corrupt one (see Agents.md §6.5).
         if (cacheDir.createDirectory().wasOk())
         {
+            // Serialise cache writes across the parallel import workers: two
+            // clips referencing the same source file would otherwise
+            // interleave their writes and corrupt the cache entry.
+            static juce::CriticalSection cacheWriteLock;
+            const juce::ScopedLock writeLock(cacheWriteLock);
             cacheFile.deleteFile();
             std::unique_ptr<juce::OutputStream> stream(cacheFile.createOutputStream());
             if (stream != nullptr)
@@ -213,8 +226,16 @@ namespace AudioFileUtils
         }
 
         auto peaks = ClipPeaks::fromBuffer(samples);
-        if (peakDir.createDirectory().wasOk() && !peaks->writeFile(peakFile))
-            peakFile.deleteFile(); // a partial write must not shadow later loads
+        if (peakDir.createDirectory().wasOk())
+        {
+            // Serialise peak-cache writes across the parallel import workers
+            // (two clips referencing the same source file must not
+            // interleave); a partial write must not shadow later loads.
+            static juce::CriticalSection peakWriteLock;
+            const juce::ScopedLock writeLock(peakWriteLock);
+            if (!peaks->writeFile(peakFile))
+                peakFile.deleteFile();
+        }
         return peaks;
     }
 }

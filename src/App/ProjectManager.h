@@ -90,15 +90,15 @@ public:
     // ---- Async import (drag & drop / project open) ----
     // The UI adds a skeleton clip (Clip::loading = true, no samples) right
     // away; the heavy work — copying the original into Audio/, resampling to
-    // the playback rate and filling the waveform peak cache — runs on a
-    // single background thread, one file at a time, so dropping many files
-    // or opening a big project never freezes the message thread. Each
-    // finished clip is swapped in on the message thread. Call this from a
-    // periodic UI timer (the arrangement view): it queues every skeleton
-    // clip that is not queued yet, which also re-queues skeletons restored
-    // by undo/redo and created by project open (those never pass through the
-    // drop handler again). Stored clip paths are resolved against the
-    // project directory (see resolveProjectFile).
+    // the playback rate and filling the waveform peak cache — runs on
+    // background worker threads (numImportWorkers of them, one file at a time
+    // per worker), so dropping many files or opening a big project never
+    // freezes the message thread. Each finished clip is swapped in on the
+    // message thread. Call this from a periodic UI timer (the arrangement
+    // view): it queues every skeleton clip that is not queued yet, which also
+    // re-queues skeletons restored by undo/redo and created by project open
+    // (those never pass through the drop handler again). Stored clip paths
+    // are resolved against the project directory (see resolveProjectFile).
     void scanAndEnqueueLoadingClips();
 
     // Resolves a stored clip path: relative paths are relative to the project
@@ -129,6 +129,11 @@ public:
     // Without a project the app shows the welcome page; closeProject() returns
     // to that state.
     bool isProjectOpen() const { return projectOpen; }
+    // Number of skeleton clips whose audio has not finished loading yet
+    // (project open / undo-restored skeletons plus queued drag-drop imports).
+    // Zero when no project is open. Backs project.getLoadStatus: the AI waits
+    // for fullyLoaded before starting to mix. Control threads only.
+    int getPendingClipCount() const;
     // Closes the current project: clears the engine (tracks/automation/
     // transport) and all project metadata, entering the no-project state.
     // Unlike newProject() it creates nothing and never switches the audio
@@ -196,26 +201,29 @@ private:
         juce::int64 savedLength = -1;
     };
 
-    // Single worker: processes the queue sequentially (file I/O + SRC never
-    // on the message thread). Started in the constructor, stopped in the
-    // destructor.
+    // Worker thread: processes the shared queue (file I/O + SRC never on the
+    // message thread). numImportWorkers instances run in parallel - loading
+    // is CPU/disk bound, so several workers cut the full-load wait for a big
+    // project. Started in the constructor, stopped in the destructor.
     class ImportLoader : public juce::Thread
     {
     public:
         explicit ImportLoader(ProjectManager& managerRef)
             : juce::Thread("Audio Import"), manager(managerRef) {}
-        void run() override { manager.runImportLoader(); }
+        void run() override { manager.runImportLoader(*this); }
     private:
         ProjectManager& manager;
     };
 
-    void runImportLoader();
+    // Parallel import workers (see ImportLoader above).
+    static constexpr int numImportWorkers = 4;
+    void runImportLoader(ImportLoader& self);
     void processImport(const PendingImport& job);
     PendingImport makePendingImport(int trackId, int clipIndex, const juce::File& source);
 
     std::deque<PendingImport> importQueue;
     juce::CriticalSection importQueueLock;
-    std::unique_ptr<ImportLoader> importLoader;
+    std::vector<std::unique_ptr<ImportLoader>> importLoaders;
 
     // Builds the ValueTree from the live engine state (message thread).
     juce::ValueTree buildProjectTree() const;

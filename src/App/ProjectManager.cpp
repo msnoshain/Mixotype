@@ -29,15 +29,19 @@ namespace
 ProjectManager::ProjectManager(Engine& e, PluginFactory& pf, juce::AudioDeviceManager& dm)
     : engine(e), pluginFactory(pf), deviceManager(dm)
 {
-    importLoader = std::make_unique<ImportLoader>(*this);
-    importLoader->startThread();
+    for (int i = 0; i < numImportWorkers; ++i)
+    {
+        importLoaders.emplace_back(std::make_unique<ImportLoader>(*this));
+        importLoaders.back()->startThread();
+    }
 }
 
 ProjectManager::~ProjectManager()
 {
-    // Let the loader finish the file it is working on (or time out), then
+    // Let the loaders finish the file they are working on (or time out), then
     // die: pending entries just no-op on the message thread afterwards.
-    importLoader->stopThread(5000);
+    for (auto& loader : importLoaders)
+        loader->stopThread(5000);
 }
 
 void ProjectManager::attachUndoGesture(juce::Slider& slider, ProjectManager& pm,
@@ -277,6 +281,29 @@ void ProjectManager::pushUndoEntry(const juce::String& before, const juce::Strin
     redoStack.clear(); // a new action invalidates the redo history
 }
 
+int ProjectManager::getPendingClipCount() const
+{
+    // Counts skeleton clips (loading flag, no samples yet) across all tracks.
+    // Mirrors scanAndEnqueueLoadingClips' view of "not ready": queued, in-
+    // flight and not-yet-scanned skeletons all count until setClipData (or
+    // the failure removal) flips them. No project = nothing pending.
+    if (!projectOpen)
+        return 0;
+    int pending = 0;
+    for (auto* track : engine.getAllTracks())
+    {
+        if (track->getType() == Track::Type::Group)
+            continue; // group tracks never hold clips
+
+        track->forEachClip([&](int, const Clip& clip)
+        {
+            if (clip.loading && clip.samples == nullptr)
+                ++pending;
+        });
+    }
+    return pending;
+}
+
 //==============================================================================
 // Import / export
 
@@ -394,7 +421,10 @@ void ProjectManager::scanAndEnqueueLoadingClips()
             // absolute for external sources); resolve before loading.
             importQueue.push_back(makePendingImport(trackId, index,
                                                     resolveProjectFile(clip.filePath)));
-            importLoader->notify();
+            // Wake every worker: one notification would leave the others
+            // asleep, serialising the queue through the first woken thread.
+            for (auto& loader : importLoaders)
+                loader->notify();
         });
     }
 }
@@ -429,10 +459,14 @@ ProjectManager::PendingImport ProjectManager::makePendingImport(int trackId, int
     return job;
 }
 
-void ProjectManager::runImportLoader()
+void ProjectManager::runImportLoader(ImportLoader& self)
 {
-    // One file at a time ("imports load gradually, clip by clip").
-    while (!importLoader->threadShouldExit())
+    // One of several workers sharing the queue (importQueueLock). Each worker
+    // takes one file at a time; a worker that finds the queue empty sleeps on
+    // its own condition variable until a job is signalled (or the exit check
+    // fires). processImport holds no shared mutable state, so the workers
+    // only contend on the queue and the cache-file writes.
+    while (!self.threadShouldExit())
     {
         PendingImport job;
         bool hasJob = false;
@@ -448,7 +482,7 @@ void ProjectManager::runImportLoader()
 
         if (!hasJob)
         {
-            importLoader->wait(500); // sleeps until notified (or the exit check)
+            self.wait(500); // sleeps until notified (or the exit check)
             continue;
         }
 

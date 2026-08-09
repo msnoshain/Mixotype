@@ -13,9 +13,6 @@ namespace AudioFileUtils
     std::shared_ptr<juce::AudioBuffer<float>> loadAudioFile(
         const juce::File& file, double targetSampleRate = 0.0);
 
-    // Reads the source's sample rate without loading the samples; 0 on failure.
-    double getSampleRateOf(const juce::File& file);
-
     // Estimated sample count of a file converted to targetSampleRate (reads
     // only the header, no sample data); 0 on failure. Used for skeleton clips
     // shown while the real import runs in the background.

@@ -128,6 +128,22 @@ namespace
             return s;
         }
     };
+
+    class GetProjectLoadStatusMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params&) override
+        {
+            // AI workflow: project.load returns as soon as the UI is usable;
+            // the clip audio keeps loading in the background. Poll this until
+            // fullyLoaded before starting to mix.
+            juce::DynamicObject::Ptr status(new juce::DynamicObject());
+            const int pending = ctx.projectManager.getPendingClipCount();
+            status->setProperty("fullyLoaded", pending == 0);
+            status->setProperty("pendingClips", pending);
+            return status.get();
+        }
+        const std::vector<ParamSchema>& schema() const override { return emptySchema(); }
+    };
 }
 
 void registerProjectMethods(MethodRegistry& registry)
@@ -138,4 +154,5 @@ void registerProjectMethods(MethodRegistry& registry)
     registry.add<ExportProjectMethod>("project.export");
     registry.add<GetProjectInfoMethod>("project.getInfo");
     registry.add<RenameProjectMethod>("project.rename");
+    registry.add<GetProjectLoadStatusMethod>("project.getLoadStatus");
 }
