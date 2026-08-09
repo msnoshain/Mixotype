@@ -11,6 +11,7 @@
 #include "Common/ToolBarFactory.h"
 #include "Windows/NewProjectDialog.h"
 #include "Windows/ExportDialog.h"
+#include "Windows/MixerWindow.h"
 #include "Windows/WelcomePage.h"
 
 // The main window content: menu bar, tool bar, track panel, arrangement view,
@@ -96,6 +97,9 @@ private:
     std::unique_ptr<juce::DocumentWindow> settingsWindow;
     std::unique_ptr<NewProjectDialog> newProjectDialog; // non-null while open
     std::unique_ptr<ExportDialog> exportDialog;         // non-null while open
+    // The floating mixer window (UiDesign.md §5.13c). Declared after
+    // mixerPanel so it is destroyed before the panel it hosts.
+    std::unique_ptr<MixerWindow> mixerWindow; // non-null while the mixer floats
 
     // Drag handle between two panels: dragging it resizes the adjacent panel
     // (see resized()). One instance per side panel, configured via setTarget
@@ -169,6 +173,21 @@ private:
     // state.
     bool mixerVisible = true;
     bool browserVisible = true;
+
+    // While set, the mixer panel lives in its own always-on-top window
+    // (mixerWindow) instead of the docked bottom bar; the docked area
+    // collapses into the arrangement view. The transport-bar mixer toggle
+    // then reads "visible" (the mixer IS visible, floating); toggling it off
+    // closes the window and hides the mixer. The float state is transient —
+    // a project close (welcome state) closes the window first.
+    bool mixerFloating = false;
+    void floatMixerWindow();
+    // Closes the floating mixer window (reparents the panel back into this
+    // layout). `hidePanel` also hides the mixer — the window's close button
+    // and the transport-bar toggle take this path (true); the dock button
+    // (down-left arrow) and project close pass false, keeping the mixer
+    // visible (docked).
+    void closeMixerWindow(bool hidePanel);
 
     void newProjectAction();
     void openProjectAction();

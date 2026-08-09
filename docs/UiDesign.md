@@ -324,7 +324,7 @@
 
 ### 5.13 自定义风格窗体（ChromeWindow）
 
-独立窗体的统一样式（取代原生标题栏）：**音频设置弹窗、新建工程对话框、导出对话框、消息对话框、删除自动化曲线窗口**使用；后续新增独立窗体一律用本控件。**插件编辑器使用同家族的变体**（PluginWindow，见 §5.13b）——同为 `ChromeWindowBase` 子类，共享拖动协调/关闭按钮/边框行为；标题栏同样带 "Mixotype" 品牌字但更窄（24px）、不显示产品图标、窗口始终置顶、不进任务栏、未处理按键转发给主窗体。
+独立窗体的统一样式（取代原生标题栏）：**音频设置弹窗、新建工程对话框、导出对话框、消息对话框、删除自动化曲线窗口**使用；后续新增独立窗体一律用本控件。**插件编辑器与混音台浮动窗口使用同家族的变体**（PluginWindow 见 §5.13b、MixerWindow 见 §5.13c）——同为 `ChromeWindowBase` 子类，共享拖动协调/关闭按钮/边框行为；标题栏同样带 "Mixotype" 品牌字但更窄（24px）、不显示产品图标、窗口始终置顶、不进任务栏、未处理按键转发给主窗体。
 
 | 属性 | 值 |
 |------|-----|
@@ -359,6 +359,24 @@
 | 内容 | `setContentOwned(content, resizeToFit)`：窗口包裹内容并**跟随内容尺寸变化**（插件 editor 异步上报 UI 尺寸时窗口自动调整） |
 
 实现分工：共享窗口行为在 `src/UI/Windows/ChromeWindowBase.h/cpp`；插件特定行为（窗口标题、置顶、任务栏标志、按键转发）在 `src/UI/Windows/PluginWindow.h/cpp`；标题栏绘制在 `MixotypeLookAndFeel::drawDocumentWindowTitleBar`、关闭按钮为 `MixotypeLookAndFeel::ChromeCloseButton`（§9.2）。宿主：`MixerPanel::showPluginWindow` 创建窗口并把主窗体内容（MainContent，即混音台面板的父组件）作为按键转发目标；重复打开 `toFront(true)` 置顶并聚焦。关闭回调经 `callAsync` 延迟执行——宿主可在回调中安全销毁窗口。
+
+### 5.13c 混音台浮动窗口（MixerWindow）
+
+混音台可弹出为**真实顶层窗口**（`src/UI/Windows/MixerWindow.h/cpp`，`ChromeWindowBase` 子类）。停靠底部栏时，混音台标题行（§6.6）右侧的**无背景弹出按钮**（右上箭头 ↗）点击后把面板重挂载进本窗口（`setContentNonOwned`，非拥有——浮动期间面板状态原样保留：分割条用户值、插件编辑器窗口、混音台高度）；窗口标题栏的**左下箭头**（↙）把面板**停靠回底部栏**（以窗口当前内容高度、钳制在面板 300–800px 范围），**关闭按钮**则把混音台面板**隐藏**——与走带栏混音台开关的关闭行为一致（浮动窗口销毁、底部栏同步隐藏），重新显示经走带栏开关（停靠回底部栏）。与 PluginWindow 同族（共享 §5.13 拖动协调/边框/标题栏绘制），差异是标题栏按钮组。
+
+| 属性 | 值 |
+|------|-----|
+| 标题栏高度 | **24px** 固定（`MixerWindow::titleBarHeight`，同 PluginWindow） |
+| 标题栏内容 | **无产品图标**（不调 `DocumentWindow::setIcon`）；左侧主题色加粗 "Mixotype" 品牌字 + 窗口标题 **`Mixer`**（等宽 14px、`--text-secondary`）——绘制在 `MixotypeLookAndFeel::drawDocumentWindowTitleBar`（§9.2） |
+| 标题栏右侧按钮 | **自右向左**：关闭按钮（`ChromeCloseButton`，同 §5.13b）——**隐藏混音台面板** → **最大化/还原按钮**（`ChromeMaxButton`——常态透明 + 方形描边图标、悬停 `--bg-hover` + `--text-primary`；全屏时切换双矩形还原图标，非破坏性操作不用红）→ **停靠按钮**（`MixerWindow::DockButton`，左下箭头 ↙ 1.5px 描边自绘，**无背景——与混音台标题行右上箭头同风格**：常态 `--text-secondary`、悬停/按下 `--accent`，悬停提示 "Dock Mixer"）——**停靠回底部栏**。停靠按钮为窗口子组件、在 `resized()` 中置于标准按钮左侧（JUCE 9 标题栏按钮槽仅容纳标准三按钮，无法经 DocumentWindow 机制添加自定义按钮） |
+| 窗口边框 | 四周 1px `--border-default`（`ChromeWindowBase::paint` 自绘） |
+| 置顶 | **始终置顶**（`setAlwaysOnTop(true)`——同 PluginWindow） |
+| 任务栏 | **不进任务栏 / Alt+Tab**：peer 创建时不带 `ComponentPeer::windowAppearsOnTaskbar` 样式标志（`MixerWindow::getDesktopWindowStyleFlags` 覆盖清除）——同 PluginWindow |
+| 快捷键 | **未处理按键转发主窗体**（`MixerWindow::keyPressed` → `MainContent::keyPressed`）：浮动混音台聚焦时 Space、Ctrl+S/O/N/Z/Y、Home/End 照常生效 |
+| 交互 | 标题栏拖动移动、四边/四角拖拽缩放（`ChromeWindowBase`，最小 320×240）；首次打开为固定适中尺寸 **720×420**，在主窗体内居中；关闭（X）经 `callAsync` 回调把面板重挂载回主窗体布局、隐藏混音台并销毁窗口（同走带栏开关；重新显示经走带栏开关停靠回底部栏）；左下箭头经同一延迟回调把面板重挂载回主窗体布局、以窗口当前高度停靠回底部栏并销毁窗口 |
+| 内容 | 停靠的 `MixerPanel`（含其 24px 标题行）填充窗口标题栏以下区域 |
+
+实现分工：窗口特定行为（标题、按钮组、任务栏标志、按键转发、停靠按钮定位）在 `src/UI/Windows/MixerWindow.h/cpp`；`MixerPanel` 标题行弹出按钮（`MixerPanel::UndockButton`）经 `onUndockRequested` 回调交给 `MainContent::floatMixerWindow` 创建窗口、`MainContent::closeMixerWindow(hidePanel)` 回收（左下箭头传 false = 停靠、关闭按钮与走带栏开关传 true = 隐藏）；浮动期间弹出按钮隐藏（窗口标题栏已有停靠按钮）、底部栏区域归编排视图。浮动为瞬时 UI 状态（非工程状态、不持久化）：关闭工程回到欢迎页前先停靠回底部栏；走带栏混音台开关在浮动时读作"已开"，切换关闭与窗口关闭按钮同路径（隐藏混音台）。
 
 ---
 
@@ -442,14 +460,18 @@ Lane 高度范围 40-320px；缩放范围 50-200000 采样/像素。
 
 | 元素 | 宽度 | 高度 | 缩放行为 |
 |------|------|------|----------|
-| Track Strip | 固定 **94px** | 拉伸填满 | 不拉伸，左侧排列，右侧留白 |
-| Master Strip | 固定 94px | 拉伸填满 | 右侧固定 |
+| Track Strip | 固定 **94px** | 拉伸填满 | 不拉伸，左侧排列；**超出面板宽度时水平滚动**（滚动区 = 面板宽 − master 槽，滚动条 8px 仅超出时显示，滚轮/滚动条滚动），未占满时右侧留白 |
+| Master Strip | 固定 94px | 拉伸填满 | **右侧固定**（在滚动区之外，永远可见） |
+
+**通道水平滚动**：轨道条装在水平 `Viewport` 中（`MixerPanel::stripsViewport` → `stripsContainer` → 各 TrackStrip）；容器宽度 = 可视宽与 `条数×94` 的较大者（超出即出现滚动条，容器高度预留滚动条行，条不被裁底）。通道条间分隔线由容器绘制（`StripsContainer::paint`，规则同上）；与 master 的分界线在**滚动内容到达滚动区右缘时**绘制（条少或滚动到底），滚动中途不画。
 | Insert 区域 | 拉伸填满 | 可拖拽分配 | 上分割条 |
 | Send 区域 | 拉伸填满 | 可拖拽分配 | 中分割条 |
 | Fader 区域 | 拉伸填满 | 剩余空间（最小 130px） | 下方 |
 | **电平表列** | 固定 **12px**（`--mixer-meter-w`） | 随推子区（"高度与推子相仿"） | **推子左侧**：距条左缘 10px（4px 区边距 + 6px `mixerMeterLeftGap`）后起 12px 列，与推子等高 |
 | Master POST 区域 | 拉伸填满 | 可拖拽分配 | **与普通通道 Send 区同位**：位于 Insert 区之下、M/S 之上，前后各一条分割条（insert 分割条在 pre/post 间互分；post 分割条在 post 与推子间互分） |
 | **通道条间分隔线** | 1px | `--divider` | **相邻通道条之间**：条间 4px 空隙居中 1px 竖线（自条顶 24px 下至条底），空白区（轨道少、条未排满）不画 |
+
+**面板标题行**：顶部 **24px**——左侧 "MIXER"（等宽 14px Bold、`--text-secondary`）+ 底部 1px `--divider` 分隔线；**右侧无背景弹出按钮**（`MixerPanel::UndockButton`：20×20、右上箭头 ↗ 1.5px 描边、常态 `--text-secondary`、悬停/按下 `--accent`，悬停提示 "Undock Mixer"）——点击把混音台弹出为浮动窗口（§5.13c）；浮动期间按钮隐藏（窗口标题栏已有停靠/关闭按钮）。
 
 **Track Strip 内自上而下布局**（固定值）：
 
@@ -632,6 +654,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 消息对话框（MessageDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放；宽度 400（OK 型）/ 440（Yes-No-Cancel 型），高度随消息自动（消息区上限 12 行）；消息正文等宽 15px `--text-primary` 自动换行（保留 `\n` 硬换行）；按钮右下角右对齐：OK / Yes 为 accent 常驻选中态（同欢迎页主按钮手法），No / Cancel 为常态按钮；Esc / X = Cancel，Enter = 确认；模态（打开期间其他窗口不可交互，同原生弹窗行为） |
 | 工具提示 | `--bg-elevated` 底 + `--border-default` 描边 |
 | 插件编辑器窗口（PluginWindow） | **自定义风格窗体 PluginWindow**（§5.13b）：24px 标题栏——主题色 "Mixotype" 品牌字 + `Insert - 插件名`（无产品图标）+ 关闭按钮、标题栏拖动 + 边框缩放；**始终置顶**、**不进任务栏**；**未处理按键转发主窗体**（插件界面聚焦时全局快捷键照常生效）；内容 = 插件 editor（resizeToFit，尺寸跟随插件 UI） |
+| 混音台浮动窗口（MixerWindow） | **自定义风格窗体 MixerWindow**（§5.13c）：24px 标题栏——主题色 "Mixotype" 品牌字 + `Mixer`（无产品图标）；右侧自右向左：关闭 / 最大化-还原 / 左下箭头停靠按钮；标题栏拖动 + 边框缩放；**始终置顶**、**不进任务栏**、**未处理按键转发主窗体**；内容 = 停靠的 MixerPanel 重挂载（状态保留）；关闭 = 回到底部栏 |
 | 启动开屏页（StartupWindow） | 560×340、原生标题栏；控制台文本区等宽 15px、独立深底 `#101018`、无边框；逐行输出启动序列日志 |
 | 新建工程对话框（NewProjectDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 480×330；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px/ComboBox 15px，§8.8）；工程名 TextEditor（§5.8）；位置 Label（surface 底、16px 文字）+ "Browse..." 按钮（目录 FileChooser）；采样率 ComboBox（44.1/48/88.2/96 kHz，预选当前设备率）；位深 ComboBox（16/24/32，默认 24）；拷贝策略 CheckBox（§5.2b "Copy imported audio into the project"，默认勾选）；底部 "Cancel" / "Create"（accent 选中态） |
 | 导出对话框（ExportDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 500×320；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px，§8.8）；输出文件 TextEditor + "Browse..."（*.wav 保存）；范围 ComboBox（Whole Project / Loop Region，无循环时禁用）；位深 ComboBox（默认工程位深）；采样率 ComboBox（首项 "Project (N Hz)" + 44.1/48/88.2/96 kHz，默认跟随工程）；底部 "Cancel" / "Export"。默认路径 `<工程目录>/Export/<工程名>.wav`（未保存工程 = 用户主目录） |
@@ -711,9 +734,9 @@ juce::Font getTextButtonFont(...)       // 按文字分派 14/15px
 juce::Font getPopupMenuFont()           // 等宽 15px
 void drawButtonText(...)                // 按钮文字：最小缩放 1.0 单行（禁止压缩/缩小字号），超宽省略号截断（§3.3/§8.8）
 
-// 自定义窗体标题栏（§5.13/§5.13b）
-void drawDocumentWindowTitleBar(...)    // 面板底 + 底部 1px 分割线 + 产品图标（setIcon 传入，ChromeWindow）/无图标（PluginWindow 不设 setIcon）+ 主题色 "Mixotype" + 窗口名
-juce::Button* createDocumentWindowButton(...) // 关闭按钮（ChromeCloseButton：方形悬停高亮 + X 图标）
+// 自定义窗体标题栏（§5.13/§5.13b/§5.13c）
+void drawDocumentWindowTitleBar(...)    // 面板底 + 底部 1px 分割线 + 产品图标（setIcon 传入，ChromeWindow）/无图标（PluginWindow、MixerWindow 不设 setIcon）+ 主题色 "Mixotype" + 窗口名
+juce::Button* createDocumentWindowButton(...) // 关闭按钮（ChromeCloseButton：方形悬停高亮 + X 图标）/ 最大化-还原按钮（ChromeMaxButton：方形描边/双矩形还原图标 + hover 底）
 ```
 
 ### 9.3 字体资源与编译

@@ -17,6 +17,24 @@ MixerPanel::MixerPanel(Engine& e, PluginFactory& pf, ProjectManager& pm)
     : engine(e), pluginFactory(pf), projectManager(pm)
 {
     rebuildStrips(); // creates the track strips AND the master strip
+
+    // Header undock button: pops the mixer out of the bottom bar into a
+    // floating window (MainContent wires the callback and owns the window).
+    undockButton.setTooltip("Undock Mixer");
+    undockButton.onClick = [this]
+    {
+        if (onUndockRequested != nullptr)
+            onUndockRequested();
+    };
+    addAndMakeVisible(undockButton);
+
+    // Track strips scroll horizontally when they overflow the panel; the
+    // master strip stays fixed at the right edge (UiDesign.md §6.6).
+    stripsViewport.setScrollBarsShown(false, true); // horizontal only
+    stripsViewport.setScrollBarThickness(scrollBarThickness);
+    stripsViewport.setViewedComponent(&stripsContainer, false);
+    addAndMakeVisible(stripsViewport);
+
     startTimerHz(30);
 }
 
@@ -35,22 +53,21 @@ void MixerPanel::paint(juce::Graphics& g)
     g.setColour(MixotypeLookAndFeel::dividerColour);
     g.fillRect(0, 23, getWidth(), 1);
 
-    // Vertical 1px dividers between adjacent channel strips (UiDesign.md
-    // §6.6): each strip is laid out with a 2px margin, so a line centred in
-    // the 4px gap separates neighbouring channels; blank space (few tracks)
-    // gets no line.
-    g.setColour(MixotypeLookAndFeel::dividerColour);
-    const auto drawStripDivider = [&](const juce::Component& left, const juce::Component& right)
-    {
-        if (right.getX() - left.getRight() > 8)
-            return;
-        const int x = (left.getRight() + right.getX()) / 2;
-        g.fillRect(x, 24, 1, left.getHeight());
-    };
-    for (size_t i = 0; i + 1 < strips.size(); ++i)
-        drawStripDivider(*strips[i], *strips[i + 1]);
+    // Master boundary (UiDesign.md §6.6): the divider between the scrollable
+    // track area and the fixed master strip. Drawn only when the scrolled
+    // content actually reaches the viewport's right edge — few strips, or
+    // scrolled fully to the end; while scrolled mid-way the last strip is far
+    // off-screen and there is no line. (The dividers between adjacent track
+    // strips are painted by the strips container, which owns their layout.)
     if (!strips.empty())
-        drawStripDivider(*strips.back(), *masterStrip);
+    {
+        const int viewportRight = stripsViewport.getRight();
+        if (stripsViewport.getX() + stripsContainer.getWidth() - viewportRight <= 8)
+        {
+            g.setColour(MixotypeLookAndFeel::dividerColour);
+            g.fillRect(viewportRight, 24, 1, stripsViewport.getHeight());
+        }
+    }
 
     // Hover hint on the top drag handle (prototype
     // .mixer-resize-handle:hover accent-muted)
@@ -68,10 +85,58 @@ void MixerPanel::resized()
     auto area = getLocalBounds();
     area.removeFromTop(24);
 
+    // Header undock button: right-aligned in the 24px header row (UiDesign.md
+    // §5.13c).
+    undockButton.setBounds(getWidth() - undockButtonSize - MixotypeLookAndFeel::space1,
+                           2, undockButtonSize, undockButtonSize);
+
+    // Master strip fixed at the right edge; the track strips scroll in the
+    // remaining space (UiDesign.md §6.6).
     const int stripWidth = 94; // fixed strip width (UiDesign.md §6.6)
     masterStrip->setBounds(area.removeFromRight(stripWidth).reduced(2));
+    stripsViewport.setBounds(area);
+    layoutStrips();
+}
+
+void MixerPanel::layoutStrips()
+{
+    const int stripWidth = 94; // fixed strip width (UiDesign.md §6.6)
+    const int totalStripWidth = (int) strips.size() * stripWidth;
+
+    // Container width: the visible width, or the strips' total width when
+    // they overflow (the viewport then shows its horizontal scrollbar).
+    const int contentW = jmax(stripsViewport.getWidth(), totalStripWidth);
+    // Reserve the scrollbar row up-front — the viewport shrinks its visible
+    // area by the scrollbar thickness when the content overflows, and the
+    // strips must fill exactly the visible height (a taller container would
+    // be clipped at the bottom, with no vertical scrolling).
+    const bool overflow = totalStripWidth > stripsViewport.getWidth();
+    // jmax guards the pre-layout state (the panel has no size yet while the
+    // strips are first built in the constructor).
+    const int contentH = jmax(0, stripsViewport.getHeight() - (overflow ? scrollBarThickness : 0));
+
+    stripsContainer.setBounds(0, 0, contentW, contentH);
+    auto stripArea = stripsContainer.getLocalBounds();
     for (auto& strip : strips)
-        strip->setBounds(area.removeFromLeft(stripWidth).reduced(2));
+        strip->setBounds(stripArea.removeFromLeft(stripWidth).reduced(2));
+}
+
+void MixerPanel::StripsContainer::paint(juce::Graphics& g)
+{
+    // 1px dividers between adjacent track strips (UiDesign.md §6.6): each
+    // strip is laid out with a 2px margin, so a line centred in the 4px gap
+    // separates neighbouring channels; blank space (few tracks) gets no line.
+    // The master boundary is drawn by MixerPanel::paint — the master strip
+    // lives outside this container, and the line depends on the scroll state.
+    g.setColour(MixotypeLookAndFeel::dividerColour);
+    for (int i = 0; i + 1 < getNumChildComponents(); ++i)
+    {
+        const auto& left = *getChildComponent(i);
+        const auto& right = *getChildComponent(i + 1);
+        if (right.getX() - left.getRight() > 8)
+            continue;
+        g.fillRect((left.getRight() + right.getX()) / 2, 0, 1, left.getHeight());
+    }
 }
 
 void MixerPanel::mouseDown(const juce::MouseEvent& event)
@@ -123,6 +188,11 @@ void MixerPanel::setMixerHeight(int newHeight)
 int MixerPanel::getMixerHeight() const
 {
     return mixerHeight;
+}
+
+void MixerPanel::setUndockButtonVisible(bool visible)
+{
+    undockButton.setVisible(visible);
 }
 
 void MixerPanel::timerCallback()
@@ -185,7 +255,7 @@ void MixerPanel::rebuildStrips()
     for (auto* track : engine.getAllTracks())
     {
         auto strip = std::make_unique<TrackStrip>(track->getId(), *this);
-        addAndMakeVisible(strip.get());
+        stripsContainer.addAndMakeVisible(strip.get());
         strips.push_back(std::move(strip));
     }
     // The master strip is rebuilt too (its chains may have changed); it is a

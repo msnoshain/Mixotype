@@ -232,4 +232,17 @@ public:
         void paintButton(juce::Graphics&, bool isMouseOverButton, bool isButtonDown) override;
     };
 
+    // Title-bar maximise/restore button: square, transparent at rest (outline
+    // icon in the secondary colour), `--bg-hover` background + primary-colour
+    // icon on hover/press (non-destructive — unlike the close button, no red).
+    // The icon toggles between the maximise square and the restore
+    // double-square with the window's fullscreen state (the window's resized()
+    // feeds the button's toggle state from isFullScreen()).
+    class ChromeMaxButton : public juce::Button
+    {
+    public:
+        ChromeMaxButton();
+        void paintButton(juce::Graphics&, bool isMouseOverButton, bool isButtonDown) override;
+    };
+
 };

@@ -56,6 +56,14 @@ public:
     static constexpr int minMixerHeight = 300;
     static constexpr int maxMixerHeight = 800;
 
+    // Shows/hides the header's undock button. While the mixer is floating in
+    // its own window (MainContent) the button would be a dead affordance, so
+    // the host hides it and restores it on re-dock (UiDesign.md §5.13c).
+    void setUndockButtonVisible(bool visible);
+    // Called when the header's undock button is clicked; MainContent pops the
+    // mixer out of the bottom bar into a floating MixerWindow.
+    std::function<void()> onUndockRequested;
+
 private:
     Engine& engine;
     PluginFactory& pluginFactory;
@@ -152,6 +160,27 @@ private:
     public:
         AddButton();
         void paintButton(juce::Graphics& g, bool isOver, bool isDown) override;
+    };
+
+    // Header pop-out button (right side of the 24px mixer header, UiDesign.md
+    // §5.13c): a small background-less up-right-arrow button that floats the
+    // mixer into its own always-on-top window.
+    class UndockButton : public juce::Button
+    {
+    public:
+        UndockButton();
+        void paintButton(juce::Graphics& g, bool isOver, bool isDown) override;
+    };
+
+    // Horizontal scroller for the track strips (UiDesign.md §6.6): when the
+    // channels overflow the panel they scroll left-right; the master strip
+    // stays fixed at the right edge, outside this container. The container
+    // paints the 1px dividers between adjacent strips (the master boundary is
+    // drawn by MixerPanel::paint, which knows the scroll state).
+    class StripsContainer : public juce::Component
+    {
+    public:
+        void paint(juce::Graphics& g) override;
     };
 
     // Draggable divider between sections (used by both strip types). The
@@ -329,6 +358,23 @@ private:
         // Level-meter column carved out of the fader area's left edge.
         juce::Rectangle<int> meterArea;
     };
+
+    // Header undock button (§5.13c): 20×20, right-aligned in the 24px header
+    // row (declared after the class definition above).
+    UndockButton undockButton;
+    static constexpr int undockButtonSize = 20;
+
+    // Track strips scroll horizontally (stripsViewport → stripsContainer →
+    // TrackStrip); the master strip is a panel child, fixed at the right edge.
+    // The container is declared before the viewport: the viewport's
+    // destructor removes its (non-owned) content component, so it must die
+    // first.
+    StripsContainer stripsContainer;
+    juce::Viewport stripsViewport;
+
+    // Sizes the strips container (visible width, or the strips' total width
+    // when they overflow) and lays the strips out inside it.
+    void layoutStrips();
 
     std::vector<std::unique_ptr<TrackStrip>> strips;
     std::unique_ptr<MasterStrip> masterStrip;

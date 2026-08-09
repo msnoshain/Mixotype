@@ -98,16 +98,30 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
     // re-lays out when they flip; the buttons project the flags back at 30 Hz.
     transportBar.onMixerVisibleChanged = [this](bool visible)
     {
+        if (mixerFloating)
+        {
+            // Floating: the toggle reads "visible" (the mixer IS visible, in
+            // its own window); switching it off closes the window and hides
+            // the mixer (same path as the window's close / hide buttons).
+            // Toggling on is a no-op — there is nothing to re-show.
+            if (! visible)
+                closeMixerWindow(true);
+            return;
+        }
         mixerVisible = visible;
         resized();
     };
-    transportBar.queryMixerVisible = [this] { return mixerVisible; };
+    transportBar.queryMixerVisible = [this] { return mixerVisible || mixerFloating; };
     transportBar.onBrowserVisibleChanged = [this](bool visible)
     {
         browserVisible = visible;
         resized();
     };
     transportBar.queryBrowserVisible = [this] { return browserVisible; };
+
+    // Mixer header undock button: pops the mixer out of the bottom bar into a
+    // floating always-on-top window (UiDesign.md §5.13c).
+    mixerPanel.onUndockRequested = [this] { floatMixerWindow(); };
 
     // Welcome page: the New/Open buttons run the same file actions as the menu.
     welcomePage.onNewProject = [this] { newProjectAction(); };
@@ -268,9 +282,16 @@ void MainContent::resized()
     // time they are shown. Visibility follows the same flags here (not just
     // bounds): a hidden panel must not stay painted on top of the enlarged
     // arrangement view.
-    mixerPanel.setVisible(mixerVisible);
-    if (mixerVisible)
-        mixerPanel.setBounds(area.removeFromBottom(mixerPanel.getMixerHeight()));
+    // While floating, the panel lives in its own window — neither its bounds
+    // nor its visibility are touched here (a setBounds would fight the
+    // window's layout, since the bounds are relative to the actual parent);
+    // its docked area goes to the arrangement view.
+    if (! mixerFloating)
+    {
+        mixerPanel.setVisible(mixerVisible);
+        if (mixerVisible)
+            mixerPanel.setBounds(area.removeFromBottom(mixerPanel.getMixerHeight()));
+    }
     trackPanel.setBounds(area.removeFromLeft(trackPanelWidth));
     trackPanelResizeBar.setBounds(area.removeFromLeft(resizeBarWidth)); // invisible drag handle
     // Docked plugin browser on the right, with a drag handle on its left
@@ -322,6 +343,12 @@ void MainContent::updateLayoutForProjectState()
     // The menu bar stays in both states; everything else is swapped as a
     // whole: DAW panels while a project is open, the welcome page otherwise.
     const bool projectOpen = projectManager.isProjectOpen();
+
+    // A floating mixer belongs to the DAW state: leaving it (project closed)
+    // closes the window first, so the welcome state is always window-less.
+    // The mixer's visibility choice is preserved for the next project.
+    if (! projectOpen && mixerFloating)
+        closeMixerWindow(false);
     toolbar.setVisible(projectOpen);
     trackPanel.setVisible(projectOpen);
     arrangementView.setVisible(projectOpen);
@@ -332,6 +359,46 @@ void MainContent::updateLayoutForProjectState()
     trackPanelResizeBar.setVisible(projectOpen);
     welcomePage.setVisible(!projectOpen);
 
+    resized();
+}
+
+//==============================================================================
+// Floating mixer window (UiDesign.md §5.13c)
+
+void MainContent::floatMixerWindow()
+{
+    if (mixerWindow != nullptr || ! projectManager.isProjectOpen())
+        return; // already floating, or no DAW state to float from
+
+    mixerFloating = true;
+    // The header undock button is a dead affordance while floating; the
+    // window's own title bar carries the dock / hide buttons.
+    mixerPanel.setUndockButtonVisible(false);
+    // The window reparents the panel into its content (setContentNonOwned).
+    // Down-left arrow: dock back to the bottom bar; close: hide the mixer.
+    mixerWindow = std::make_unique<MixerWindow>(
+        mixerPanel, *this,
+        [this] { closeMixerWindow(false); },
+        [this] { closeMixerWindow(true); });
+    resized(); // the docked bottom area collapses into the arrangement view
+}
+
+void MainContent::closeMixerWindow(bool hidePanel)
+{
+    if (mixerWindow == nullptr)
+        return;
+
+    // Remember the floating height (clamped to the mixer's range) for the
+    // next time the docked bar is shown via the transport-bar toggle.
+    if (auto* content = mixerWindow->getContentComponent())
+        mixerPanel.setMixerHeight(content->getHeight());
+
+    mixerFloating = false;
+    mixerPanel.setUndockButtonVisible(true);
+    addAndMakeVisible(mixerPanel); // reparent the panel back into this layout
+    mixerWindow.reset();           // the window does not own the panel
+    if (hidePanel)
+        mixerVisible = false;
     resized();
 }
 

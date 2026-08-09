@@ -641,8 +641,58 @@ juce::Button* MixotypeLookAndFeel::createDocumentWindowButton(int buttonType)
 {
     if (buttonType == juce::DocumentWindow::closeButton)
         return new ChromeCloseButton();
-    // No window currently uses the minimise/maximise buttons; let V4's default style handle them
+    if (buttonType == juce::DocumentWindow::maximiseButton)
+        return new ChromeMaxButton();
+    // No window currently uses the minimise button; let V4's default style handle it
     return LookAndFeel_V4::createDocumentWindowButton(buttonType);
+}
+
+void MixotypeLookAndFeel::ChromeMaxButton::paintButton(juce::Graphics& g,
+                                                       bool isMouseOverButton,
+                                                       bool isButtonDown)
+{
+    // Square background: transparent at rest, hover/active tints (non-destructive —
+    // maximising a window is not a destructive action, so no red)
+    if (isButtonDown)
+        g.setColour(activeColour);
+    else if (isMouseOverButton)
+        g.setColour(hoverColour);
+    else
+        g.setColour(juce::Colours::transparentBlack);
+    g.fillRect(getLocalBounds());
+
+    // Icon: secondary at rest, primary on hover/press (1.5px strokes, same
+    // weight as the close button's X)
+    g.setColour((isMouseOverButton || isButtonDown) ? textColour : textSecondary);
+
+    const auto side = jmin(getWidth(), getHeight()) * 0.44f;
+    const auto cx = getWidth() * 0.5f, cy = getHeight() * 0.5f;
+
+    if (! getToggleState())
+    {
+        // Maximise: a square outline
+        g.drawRect(juce::Rectangle<float>(cx - side * 0.5f, cy - side * 0.5f,
+                                          side, side),
+                   1.5f);
+    }
+    else
+    {
+        // Restore: a back square peeking out to the right/below of a front
+        // square (drawn first so the front covers its left/top edges)
+        const auto sq = side * 0.62f;
+        const auto d = side * 0.22f;
+        g.drawRect(juce::Rectangle<float>(cx - sq * 0.5f + d, cy - sq * 0.5f + d,
+                                          sq, sq),
+                   1.5f);
+        g.drawRect(juce::Rectangle<float>(cx - sq * 0.5f, cy - sq * 0.5f,
+                                          sq, sq),
+                   1.5f);
+    }
+}
+
+MixotypeLookAndFeel::ChromeMaxButton::ChromeMaxButton()
+    : juce::Button("maximise")
+{
 }
 
 void MixotypeLookAndFeel::drawDocumentWindowTitleBar(juce::DocumentWindow& window,
