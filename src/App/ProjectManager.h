@@ -114,7 +114,15 @@ public:
     // invalid File when the project has no directory yet (unsaved).
     juce::File getPeakFolder() const;
 
-    const juce::File& getCurrentFile() const { return currentFile; }
+    // Locked copy: currentFile is written by load()/save()/newProject()/
+    // closeProject(), which may run on an RPC thread while the message
+    // thread's 30 Hz clip scan reads it (resolveProjectFile and the folder
+    // getters use it too).
+    juce::File getCurrentFile() const
+    {
+        const juce::ScopedLock lock(currentFileLock);
+        return currentFile;
+    }
 
     // Project display name (persisted in the .mxp root element; default
     // "Mixotype Project"). Control threads only.
@@ -235,7 +243,10 @@ private:
     // doing it inside project open would freeze the UI for the creation time
     // of the slowest plugin. The saved params/state live in the Track's
     // skeleton entry (so undo snapshots and saves stay complete); this queue
-    // only tracks what to instantiate next. Message thread only - no lock.
+    // only tracks what to instantiate next. Pushed by applyProjectTree (which
+    // runs on the message thread for UI loads and on an RPC thread for
+    // project.load) and popped by the message-thread scan, so it carries its
+    // own lock like importQueue.
     struct PendingPlugin
     {
         int trackId = -1;
@@ -245,6 +256,7 @@ private:
         juce::String pluginId;
     };
     std::deque<PendingPlugin> pendingPlugins;
+    juce::CriticalSection pendingPluginsLock;
     // Instantiates the next pending plugin skeleton (createPlugin + fill +
     // graph rebuild) on the message thread; called from the 30 Hz scan.
     void processNextPendingPlugin();
@@ -266,6 +278,10 @@ private:
     Engine& engine;
     PluginFactory& pluginFactory;
     juce::AudioDeviceManager& deviceManager;
+    // currentFile is shared between the message thread (30 Hz clip scan,
+    // UI imports) and RPC threads (project.load/save/new/close write it).
+    // All reads/writes go through currentFileLock.
+    mutable juce::CriticalSection currentFileLock;
     juce::File currentFile;
     juce::String projectName = "Mixotype Project";
     double projectSampleRate = 0.0; // 0 = not set; getProjectSampleRate falls back

@@ -7,13 +7,20 @@ namespace AudioFileUtils
     {
         juce::AudioFormatManager& getFormatManager()
         {
+            // Function-local statics initialise thread-safely (C++11 magic
+            // statics), so the four parallel import workers cannot race the
+            // first call and double-register the formats. A raw `static bool
+            // initialised` guard let every worker that saw `false` run
+            // registerBasicFormats() concurrently — parallel push_back into
+            // the manager's format list corrupted it in Debug builds (clip
+            // loads failed or the debug heap aborted at a random allocation).
             static juce::AudioFormatManager manager;
-            static bool initialised = false;
-            if (!initialised)
+            static const bool formatsRegistered = []()
             {
                 manager.registerBasicFormats();
-                initialised = true;
-            }
+                return true;
+            }();
+            (void) formatsRegistered;
             return manager;
         }
 

@@ -210,6 +210,9 @@ AI agent ──JSON-RPC──► JsonRpcServer ──► CommandDispatcher
 | 自动化 curves map | `juce::SpinLock`；**音频线程是唯一写者** | 写：音频线程（drain 时）；读：音频线程（免锁）+ RPC（持锁拷贝） |
 | 命令队列 | SPSC ring（生产者互斥串行，消费者免锁） | 生产者=RPC/UI，消费者=音频线程 |
 | 名称/颜色/片段（Track 控制侧） | `controlLock` | 控制线程 |
+| `ProjectManager::currentFile` | `currentFileLock`（CriticalSection） | 写=RPC 线程（project.load/save/new/close），读=消息线程（30Hz 片段扫描经 `resolveProjectFile`/文件夹 getter） |
+| `ProjectManager::pendingPlugins`（插件骨架队列） | `pendingPluginsLock`（CriticalSection） | 写=applyProjectTree（UI 消息线程或 RPC 线程 project.load），读=消息线程 30Hz 扫描（`processNextPendingPlugin` 持锁取队首） |
+| `ProjectManager::importQueue` | `importQueueLock`（CriticalSection） | 写=消息线程 30Hz 扫描，读=4 个导入 worker |
 | AudioMonitor 环形缓冲 | SPSC 原子指针 | 写=音频线程，读=AI 进程线程 |
 
 ### 3.3 锁顺序（防死锁）
@@ -350,6 +353,8 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 ### 4.11 工程文件
 
 格式规范见 [ProjectFileFormat.md](ProjectFileFormat.md)。要点：ValueTree→XML；轨道按原 id 重建；插件按扫描 ID 以**骨架恢复、消息线程逐个实例化**（见 §4.4，避免重型插件把打开卡在消息线程）并恢复参数/状态（Base64）/旁路；加载要求传输停止（自动化直接写 map 的前提）；**片段以骨架 clip 放置、音频与波形峰值由后台导入 worker 并行加载**（与拖放导入同一机制，消息线程不被音频 I/O 阻塞；撤销/重做恢复经同一路径）。
+
+`load()` 可运行在 UI 消息线程（菜单打开）或 **RPC 线程**（`project.load`）。RPC 路径下消息线程未被占用，30Hz 片段扫描会在 `applyProjectTree` 执行期间并发启动（入队骨架、实例化插件），因此 `currentFile` 在 `applyProjectTree` **之前**发布并经 `currentFileLock` 保护、`pendingPlugins` 队列与 `importQueue` 同用锁——扫描早启动反而让加载与工程恢复并行（打开总耗时不变）。
 
 **工程目录模式**：`.mxp` 位于工程目录根，`Audio/` 存**原始素材副本**（导入时按工程设置 `copyAudioOnImport` 决定是否拷贝，拷贝时 clip 保存**相对路径** `Audio/xxx.wav`，否则绝对路径），`Cache/` 存 SRC 重采样缓存（文件名 = 源路径+大小+mtime 的 FNV-1a 哈希 + `@目标采样率.wav`；命中直接读、损坏/缺失自动重转；源文件变更自动失效——哈希含 mtime），`Peak/` 存**波形峰值缓存**（`ClipPeaks` 三级 min/max 金字塔，块 256/4096/65536 采样，`<hash>@<率>.pk`，键与 SRC 缓存相同；编排视图按当前缩放选最粗且块 ≤ 1 像素的层级，每像素列读 1–16 个 min/max 块；加载/导入时读缓存或从已载缓冲计算并写盘，撤销恢复同路径复用）。
 

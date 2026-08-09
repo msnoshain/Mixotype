@@ -101,11 +101,17 @@ juce::Result ProjectManager::newProject(double sampleRate, int bitDepth)
     engine.setPosition(0);
     projectSampleRate = sampleRate > 0.0 ? sampleRate : engine.getEffectiveSampleRate();
     bitDepth = (bitDepth == 16 || bitDepth == 24) ? bitDepth : 32;
-    currentFile = juce::File();
+    {
+        const juce::ScopedLock lock(currentFileLock);
+        currentFile = juce::File();
+    }
     undoStack.clear();
     redoStack.clear();
     pending.active = false;
-    pendingPlugins.clear(); // any deferred plugin skeletons from a previous load
+    {
+        const juce::ScopedLock lock(pendingPluginsLock);
+        pendingPlugins.clear(); // any deferred plugin skeletons from a previous load
+    }
     dirty = false;
     projectOpen = true;
     return juce::Result::ok();
@@ -127,14 +133,20 @@ void ProjectManager::closeProject()
     engine.setLoopRegion(0, 1);
     engine.setMasterVolume(1.0f);
     engine.setPosition(0);
-    currentFile = juce::File();
+    {
+        const juce::ScopedLock lock(currentFileLock);
+        currentFile = juce::File();
+    }
     projectName = "Mixotype Project";
     projectSampleRate = 0.0;
     bitDepth = 32;
     undoStack.clear();
     redoStack.clear();
     pending.active = false;
-    pendingPlugins.clear(); // deferred plugin skeletons die with the project
+    {
+        const juce::ScopedLock lock(pendingPluginsLock);
+        pendingPlugins.clear(); // deferred plugin skeletons die with the project
+    }
     dirty = false;
     projectOpen = false;
 }
@@ -144,7 +156,10 @@ juce::Result ProjectManager::save(const juce::File& file)
     const auto tree = buildProjectTree();
     if (file.replaceWithText(tree.toXmlString()))
     {
-        currentFile = file;
+        {
+            const juce::ScopedLock lock(currentFileLock);
+            currentFile = file;
+        }
         dirty = false;
         return juce::Result::ok();
     }
@@ -185,11 +200,22 @@ juce::Result ProjectManager::load(const juce::File& file)
     }
     const auto deviceEnd = juce::Time::getMillisecondCounter();
 
+    // Publish the file BEFORE applyProjectTree: the message thread's 30 Hz
+    // scan runs concurrently while load() is executing on an RPC thread, and
+    // it resolves stored clip paths against currentFile. With the write moved
+    // after the tree apply, the scan saw the previous (empty) project and
+    // every restored clip was enqueued against the exe directory - all loads
+    // failed. Restored on failure so a failed load keeps the previous project.
+    const juce::File previousFile = getCurrentFile();
+    {
+        const juce::ScopedLock lock(currentFileLock);
+        currentFile = file;
+    }
+
     const auto result = applyProjectTree(tree);
     const auto applyEnd = juce::Time::getMillisecondCounter();
     if (result.wasOk())
     {
-        currentFile = file;
         dirty = false;
         projectOpen = true;
         // Cast the deltas to int: juce::uint32 aliases juce_wchar, so String's
@@ -200,6 +226,11 @@ juce::Result ProjectManager::load(const juce::File& file)
                  << (int) (parseEnd - loadStart) << ", device switch "
                  << (int) (deviceEnd - parseEnd) << ", apply "
                  << (int) (applyEnd - deviceEnd) << ")");
+    }
+    else
+    {
+        const juce::ScopedLock lock(currentFileLock);
+        currentFile = previousFile;
     }
     return result;
 }
@@ -327,44 +358,52 @@ int ProjectManager::getPendingClipCount() const
 
 juce::File ProjectManager::resolveProjectFile(const juce::String& storedPath) const
 {
+    const juce::File current = getCurrentFile(); // locked snapshot (RPC loads write it concurrently)
     juce::File f(storedPath);
-    if (!juce::File::isAbsolutePath(storedPath) && currentFile.existsAsFile())
-        f = currentFile.getParentDirectory().getChildFile(storedPath);
+    if (!juce::File::isAbsolutePath(storedPath) && current.existsAsFile())
+        f = current.getParentDirectory().getChildFile(storedPath);
     return f;
 }
 
 juce::File ProjectManager::getAudioFolder() const
 {
-    if (!currentFile.existsAsFile())
+    const juce::File current = getCurrentFile(); // locked snapshot
+    if (!current.existsAsFile())
         return {};
-    return currentFile.getParentDirectory().getChildFile("Audio");
+    return current.getParentDirectory().getChildFile("Audio");
 }
 
 juce::File ProjectManager::getCacheFolder() const
 {
-    if (!currentFile.existsAsFile())
+    const juce::File current = getCurrentFile(); // locked snapshot
+    if (!current.existsAsFile())
         return {};
-    return currentFile.getParentDirectory().getChildFile("Cache");
+    return current.getParentDirectory().getChildFile("Cache");
 }
 
 juce::File ProjectManager::getPeakFolder() const
 {
-    if (!currentFile.existsAsFile())
+    const juce::File current = getCurrentFile(); // locked snapshot
+    if (!current.existsAsFile())
         return {};
-    return currentFile.getParentDirectory().getChildFile("Peak");
+    return current.getParentDirectory().getChildFile("Peak");
 }
 
 int ProjectManager::importClip(int trackId, const juce::File& source,
                                juce::int64 startTime, float level)
 {
+    // Locked snapshot of the project file: importClip can run on an RPC
+    // thread (clip.import) while load()/save() write currentFile.
+    const juce::File current = getCurrentFile();
+
     // 1. Copy the ORIGINAL audio into the project's Audio/ folder whenever the
     // project setting asks for it, the project is saved (has a directory) and
     // the source is outside it (the resampled audio only lives in memory;
     // Cache/ holds it only as a speed-up).
     juce::File stored = source;
     const juce::File audioFolder = getAudioFolder();
-    if (copyAudioOnImport && currentFile.existsAsFile()
-        && !source.isAChildOf(currentFile.getParentDirectory()))
+    if (copyAudioOnImport && current.existsAsFile()
+        && !source.isAChildOf(current.getParentDirectory()))
     {
         if (audioFolder.createDirectory().wasOk())
         {
@@ -381,7 +420,7 @@ int ProjectManager::importClip(int trackId, const juce::File& source,
     // pyramid the arrangement view draws from (Peak/ cache).
     const double targetRate = engine.getEffectiveSampleRate();
     std::shared_ptr<juce::AudioBuffer<float>> samples;
-    if (currentFile.existsAsFile())
+    if (current.existsAsFile())
         samples = AudioFileUtils::loadAudioFileWithCache(stored, targetRate, getCacheFolder());
     else
         samples = AudioFileUtils::loadAudioFile(stored, targetRate);
@@ -391,14 +430,14 @@ int ProjectManager::importClip(int trackId, const juce::File& source,
     // 3. Store the clip with the path as it will be persisted (relative when
     // inside the project directory).
     Clip clip;
-    clip.filePath = stored.isAChildOf(currentFile.getParentDirectory())
-                        ? stored.getRelativePathFrom(currentFile.getParentDirectory())
+    clip.filePath = stored.isAChildOf(current.getParentDirectory())
+                        ? stored.getRelativePathFrom(current.getParentDirectory())
                         : stored.getFullPathName();
     clip.startTime = juce::jmax<juce::int64>(0, startTime);
     clip.length = samples->getNumSamples();
     clip.level = juce::jlimit(0.0f, 2.0f, level);
     clip.samples = samples;
-    if (currentFile.existsAsFile())
+    if (current.existsAsFile())
         clip.peaks = AudioFileUtils::loadClipPeaks(stored, targetRate, getPeakFolder(), *samples);
 
     if (!engine.addClipToTrack(trackId, clip))
@@ -469,11 +508,17 @@ void ProjectManager::processNextPendingPlugin()
     // runs here, fillPluginSkeleton restores the saved state/params and the
     // graph rebuild publishes the new node. A failed creation removes the
     // skeleton entry (like a failed clip import).
-    if (pendingPlugins.empty())
-        return;
+    PendingPlugin job;
+    {
+        // Pop under the queue lock: applyProjectTree may still be pushing
+        // entries (project.load on an RPC thread).
+        const juce::ScopedLock lock(pendingPluginsLock);
+        if (pendingPlugins.empty())
+            return;
 
-    auto job = std::move(pendingPlugins.front());
-    pendingPlugins.pop_front();
+        job = std::move(pendingPlugins.front());
+        pendingPlugins.pop_front();
+    }
 
     auto plugin = pluginFactory.createPlugin(job.pluginId);
     if (plugin == nullptr)
@@ -487,9 +532,14 @@ void ProjectManager::processNextPendingPlugin()
 
     const auto start = juce::Time::getMillisecondCounter();
     engine.fillPluginSkeletonOnTrack(job.trackId, job.postFader, job.pluginId, std::move(plugin));
+    int remaining;
+    {
+        const juce::ScopedLock lock(pendingPluginsLock);
+        remaining = static_cast<int>(pendingPlugins.size());
+    }
     MIXO_LOG("project: plugin ready " << job.pluginId << " in "
              << (int) (juce::Time::getMillisecondCounter() - start) << " ms ("
-             << (int) pendingPlugins.size() << " pending)");
+             << remaining << " pending)");
 }
 
 ProjectManager::PendingImport ProjectManager::makePendingImport(int trackId, int clipIndex,
@@ -501,7 +551,7 @@ ProjectManager::PendingImport ProjectManager::makePendingImport(int trackId, int
     job.trackId = trackId;
     job.clipIndex = clipIndex;
     job.source = source;
-    job.projectDir = currentFile.getParentDirectory();
+    job.projectDir = getCurrentFile().getParentDirectory(); // locked snapshot
     job.audioFolder = getAudioFolder();
     job.cacheFolder = getCacheFolder();
     job.peakFolder = getPeakFolder();
@@ -937,7 +987,10 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
     const auto t0 = juce::Time::getMillisecondCounter();
     engine.clearAllTracks();
     engine.getAutomation().clearAll();
-    pendingPlugins.clear(); // skeletons from a previous tree (undo/redo) are gone
+    {
+        const juce::ScopedLock lock(pendingPluginsLock);
+        pendingPlugins.clear(); // skeletons from a previous tree (undo/redo) are gone
+    }
 
     projectName = tree.getProperty("name", projectName).toString();
 
@@ -1095,7 +1148,13 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
             else
                 engine.setPluginBypass(id, index, bypassed);
 
-            pendingPlugins.push_back({id, isPost, pluginId});
+            {
+                // The 30 Hz scan pops this queue on the message thread while
+                // applyProjectTree is still running (project.load on an RPC
+                // thread) - same lock discipline as importQueue.
+                const juce::ScopedLock lock(pendingPluginsLock);
+                pendingPlugins.push_back({id, isPost, pluginId});
+            }
         }
 
         // Automation

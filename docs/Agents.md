@@ -184,6 +184,7 @@ AI agent ──JSON-RPC──► JsonRpcServer ──► CommandDispatcher
 | Clip 列表 | 不可变快照 + 原子指针交换 + 延迟回收 | 控制线程写，音频线程只读 |
 | 自动化 curves map | `juce::SpinLock`；**音频线程是唯一写者** | 写：音频线程（drain 时）；读：音频线程（免锁）+ RPC（持锁拷贝） |
 | 命令队列 | SPSC ring（生产者互斥串行，消费者免锁） | 生产者=RPC/UI，消费者=音频线程 |
+| `ProjectManager::currentFile` / `pendingPlugins` / `importQueue` | 各自 CriticalSection（`currentFileLock`/`pendingPluginsLock`/`importQueueLock`） | 写=RPC 线程（load/save 等）或消息线程扫描，读=另一侧——RPC `project.load` 期间 30Hz 扫描并发运行 |
 | AudioMonitor 环形缓冲 | SPSC 原子指针 | 写=音频线程，读=AI 进程线程 |
 
 ### 4.3 锁顺序（防死锁）
