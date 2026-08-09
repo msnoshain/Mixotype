@@ -25,6 +25,17 @@ juce::Path TransportBar::TransportButton::makeIcon(Icon type)
                      -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::pi, true);
             p.addTriangle(1.0f, 4.0f, 1.0f, 8.0f, 4.0f, 6.0f);
             break;
+        // Panel dock icons (12×12 canvas): the standard rectangle-with-filled-
+        // edge-strip glyph, where the filled strip sits on the docked side —
+        // Mixer docks to the BOTTOM (filled bottom band), the browser to the
+        // RIGHT (filled right band). The rectangle outline itself is stroked
+        // in paintButton (the band path returned here is filled).
+        case Icon::Mixer:   // bottom band (4/12 of the canvas)
+            p.addRectangle(1.0f, 7.0f, 10.0f, 4.0f);
+            break;
+        case Icon::Browser: // right band (4/12 of the canvas)
+            p.addRectangle(8.0f, 1.0f, 4.0f, 10.0f);
+            break;
     }
     return p;
 }
@@ -37,9 +48,9 @@ void TransportBar::TransportButton::paintButton(juce::Graphics& g, bool highligh
                                                         : TextButton::buttonColourId),
                             highlighted, down);
 
-    // Icon-only button: the icon canvas is 10×12 (10×10 for Stop/Loop), scaled
-    // proportionally to 50% of the button height and centred; the Loop arc stroke
-    // width scales with it (1.5 base)
+    // Icon-only button: the icon canvas is 10×12 (10×10 for Stop/Loop, 12×12
+    // for the panel dock icons), scaled proportionally to 50% of the button
+    // height and centred; the Loop arc stroke width scales with it (1.5 base)
     const auto icon = makeIcon(iconType);
     const float scale = getHeight() * 0.5f / 12.0f;
     const float iconW = 10.0f * scale;
@@ -53,6 +64,16 @@ void TransportBar::TransportButton::paintButton(juce::Graphics& g, bool highligh
     {
         // the circular arrow is drawn as a stroke (stroke-width 1.5, per the prototype svg)
         g.strokePath(icon, juce::PathStrokeType(1.5f * scale), juce::AffineTransform::translation(x, y));
+    }
+    else if (iconType == Icon::Mixer || iconType == Icon::Browser)
+    {
+        // panel dock icon: a stroked rectangle outline around the filled band
+        // (12×12 canvas, band already filled from makeIcon)
+        juce::Path outline;
+        outline.addRectangle(1.0f, 1.0f, 10.0f, 10.0f);
+        const auto transform = juce::AffineTransform::translation(x, y);
+        g.strokePath(outline, juce::PathStrokeType(1.5f * scale), transform);
+        g.fillPath(icon, transform);
     }
     else
     {
@@ -84,6 +105,27 @@ TransportBar::TransportBar(Engine& e, ProjectManager& pm)
         engine.setLoopEnabled(loopBtn.getToggleState());
     };
     addAndMakeVisible(loopBtn);
+
+    // Panel toggles (right edge): highlight = panel visible. The change
+    // callbacks let MainContent flip its visibility flags and re-lay out;
+    // the 30 Hz timer then projects the flags back onto the buttons.
+    mixerToggleBtn.setTooltip("Show Mixer");
+    mixerToggleBtn.setClickingTogglesState(true);
+    mixerToggleBtn.onClick = [this]
+    {
+        if (onMixerVisibleChanged)
+            onMixerVisibleChanged(mixerToggleBtn.getToggleState());
+    };
+    addAndMakeVisible(mixerToggleBtn);
+
+    browserToggleBtn.setTooltip("Show Plugin Browser");
+    browserToggleBtn.setClickingTogglesState(true);
+    browserToggleBtn.onClick = [this]
+    {
+        if (onBrowserVisibleChanged)
+            onBrowserVisibleChanged(browserToggleBtn.getToggleState());
+    };
+    addAndMakeVisible(browserToggleBtn);
 
     addAndMakeVisible(bpmSpinBox);
 
@@ -164,6 +206,17 @@ void TransportBar::resized()
                                       .withHeight(BpmSpinBox::preferredHeight));
 
     positionLabel.setBounds(r1.removeFromRight(positionW));
+
+    // Panel toggles pinned to the right edge (8px margin, 8px gap), so the
+    // centred transport group never collides with them; square buttons match
+    // the play-button size (UiDesign.md §6.9).
+    auto right = getLocalBounds();
+    right.removeFromRight(MixotypeLookAndFeel::space2);
+    browserToggleBtn.setBounds(right.removeFromRight(transportBtnSize).withY((getHeight() - transportBtnSize) / 2)
+                                                          .withHeight(transportBtnSize));
+    right.removeFromRight(controlGap);
+    mixerToggleBtn.setBounds(right.removeFromRight(transportBtnSize).withY((getHeight() - transportBtnSize) / 2)
+                                                        .withHeight(transportBtnSize));
 }
 
 void TransportBar::timerCallback()
@@ -189,6 +242,12 @@ void TransportBar::timerCallback()
     // Only Pause reflects the playing state (Play is a command button, not a
     // toggle - showing both pressed would read as a broken pair).
     pauseBtn.setToggleState(engine.isPlaying(), juce::dontSendNotification);
+    // Panel toggles mirror the actual visibility owned by MainContent (state
+    // projection, Agents.md §2.4).
+    if (queryMixerVisible)
+        mixerToggleBtn.setToggleState(queryMixerVisible(), juce::dontSendNotification);
+    if (queryBrowserVisible)
+        browserToggleBtn.setToggleState(queryBrowserVisible(), juce::dontSendNotification);
 }
 
 //==============================================================================

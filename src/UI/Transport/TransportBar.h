@@ -7,6 +7,9 @@
 // Transport controls: play/stop/pause, loop toggle, BPM and a playback
 // position display (single row, horizontally centred). Double-clicking the
 // position jumps to an entered time (mm:ss.mmm or plain seconds).
+// Two panel toggles sit on the right edge: show/hide the mixer (bottom dock)
+// and the plugin browser (right dock); each is a square toggle button whose
+// accent highlight mirrors the actual panel visibility (wired by MainContent).
 // Time signature / snap / follow moved to TimelineSettingsBar (2026-08).
 class TransportBar : public juce::Component,
                      public juce::Timer
@@ -18,7 +21,7 @@ public:
     class TransportButton : public juce::TextButton
     {
     public:
-        enum class Icon { Play, Pause, Stop, Loop };
+        enum class Icon { Play, Pause, Stop, Loop, Mixer, Browser };
 
         TransportButton(const juce::String& label, Icon iconType)
             : juce::TextButton(label), iconType(iconType)
@@ -72,6 +75,15 @@ public: // TransportBar's own public section (re-opened after the nested class)
     void resized() override;
     void timerCallback() override;
 
+    // Panel toggles (right edge): the buttons are toggles whose state mirrors
+    // the actual panel visibility — MainContent owns the flags, feeds them
+    // back via the query callbacks (30 Hz sync) and reacts to the change
+    // callbacks with a re-layout.
+    std::function<void(bool)> onMixerVisibleChanged;   // called with the new visibility after a click
+    std::function<bool()> queryMixerVisible;           // current mixer visibility (state projection)
+    std::function<void(bool)> onBrowserVisibleChanged;
+    std::function<bool()> queryBrowserVisible;
+
 private:
     Engine& engine;
     ProjectManager& projectManager;
@@ -79,6 +91,8 @@ private:
     TransportButton pauseBtn{"Pause", TransportButton::Icon::Pause};
     TransportButton stopBtn{"Stop", TransportButton::Icon::Stop};
     TransportButton loopBtn{"Loop", TransportButton::Icon::Loop};
+    TransportButton mixerToggleBtn{"Mixer", TransportButton::Icon::Mixer};
+    TransportButton browserToggleBtn{"Browser", TransportButton::Icon::Browser};
     BpmSpinBox bpmSpinBox;
     juce::Label bpmLabel;
     juce::Label positionLabel;

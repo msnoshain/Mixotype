@@ -94,6 +94,21 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
     toolbar.setFactory(toolBarFactory);
     toolbar.addDefaultItems(toolBarFactory);
 
+    // Transport-bar panel toggles: MainContent owns the visibility flags and
+    // re-lays out when they flip; the buttons project the flags back at 30 Hz.
+    transportBar.onMixerVisibleChanged = [this](bool visible)
+    {
+        mixerVisible = visible;
+        resized();
+    };
+    transportBar.queryMixerVisible = [this] { return mixerVisible; };
+    transportBar.onBrowserVisibleChanged = [this](bool visible)
+    {
+        browserVisible = visible;
+        resized();
+    };
+    transportBar.queryBrowserVisible = [this] { return browserVisible; };
+
     // Welcome page: the New/Open buttons run the same file actions as the menu.
     welcomePage.onNewProject = [this] { newProjectAction(); };
     welcomePage.onOpenProject = [this] { openProjectAction(); };
@@ -248,13 +263,25 @@ void MainContent::resized()
     //   Transport fixed 52px
     toolbar.setBounds(area.removeFromTop(MixotypeLookAndFeel::toolBarHeight));
     transportBar.setBounds(area.removeFromBottom(MixotypeLookAndFeel::transportBarHeight));
-    mixerPanel.setBounds(area.removeFromBottom(mixerPanel.getMixerHeight()));
+    // Hidden panels (transport-bar toggles) give their area to the
+    // arrangement view; the mixer/browser sizes are remembered for the next
+    // time they are shown. Visibility follows the same flags here (not just
+    // bounds): a hidden panel must not stay painted on top of the enlarged
+    // arrangement view.
+    mixerPanel.setVisible(mixerVisible);
+    if (mixerVisible)
+        mixerPanel.setBounds(area.removeFromBottom(mixerPanel.getMixerHeight()));
     trackPanel.setBounds(area.removeFromLeft(trackPanelWidth));
     trackPanelResizeBar.setBounds(area.removeFromLeft(resizeBarWidth)); // invisible drag handle
     // Docked plugin browser on the right, with a drag handle on its left
     // edge; the arrangement view takes whatever is left in the middle.
-    pluginBrowser.setBounds(area.removeFromRight(pluginBrowser.getPanelWidth()));
-    panelResizeBar.setBounds(area.removeFromRight(resizeBarWidth)); // invisible drag handle
+    pluginBrowser.setVisible(browserVisible);
+    panelResizeBar.setVisible(browserVisible);
+    if (browserVisible)
+    {
+        pluginBrowser.setBounds(area.removeFromRight(pluginBrowser.getPanelWidth()));
+        panelResizeBar.setBounds(area.removeFromRight(resizeBarWidth)); // invisible drag handle
+    }
     arrangementView.setBounds(area);
 }
 
@@ -298,10 +325,10 @@ void MainContent::updateLayoutForProjectState()
     toolbar.setVisible(projectOpen);
     trackPanel.setVisible(projectOpen);
     arrangementView.setVisible(projectOpen);
-    mixerPanel.setVisible(projectOpen);
-    pluginBrowser.setVisible(projectOpen);
+    mixerPanel.setVisible(projectOpen && mixerVisible);
+    pluginBrowser.setVisible(projectOpen && browserVisible);
     transportBar.setVisible(projectOpen);
-    panelResizeBar.setVisible(projectOpen);
+    panelResizeBar.setVisible(projectOpen && browserVisible);
     trackPanelResizeBar.setVisible(projectOpen);
     welcomePage.setVisible(!projectOpen);
 

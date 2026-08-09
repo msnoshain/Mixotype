@@ -163,6 +163,13 @@ private:
     static constexpr int minTrackPanelWidth = 160;
     static constexpr int maxTrackPanelWidth = 400;
 
+    // Panel visibility flags (toggled from the transport-bar panel buttons;
+    // UiDesign.md §6.9): a hidden panel gives its area to the arrangement
+    // view. Kept across project open/close — a UI preference, not project
+    // state.
+    bool mixerVisible = true;
+    bool browserVisible = true;
+
     void newProjectAction();
     void openProjectAction();
     void closeProjectAction();
