@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "ClipPeaks.h"
 #include <memory>
 
 // Audio file helpers shared by the ProjectManager, the Control API and the UI.
@@ -29,4 +30,23 @@ namespace AudioFileUtils
     // source again. targetSampleRate must be > 0. Returns nullptr on failure.
     std::shared_ptr<juce::AudioBuffer<float>> loadAudioFileWithCache(
         const juce::File& file, double targetSampleRate, const juce::File& cacheDir);
+
+    // Cache-key fingerprint for a source file (FNV-1a over path + size +
+    // mtime), shared by the SRC cache (Cache/) and the waveform peak cache
+    // (Peak/): editing the source produces a different key, so stale entries
+    // are orphaned instead of served.
+    juce::String cacheKeyFor(const juce::File& file);
+
+    // Loads (or computes and writes) the waveform peak pyramid for a clip
+    // whose buffer `samples` was just loaded from `sourceFile` at
+    // targetSampleRate. Cache file: <peakDir>/<hash>@<rate>.pk, keyed exactly
+    // like the SRC cache; a missing/corrupt entry is recomputed from the
+    // buffer and written in place, so the first open pays the scan and every
+    // later one reads the small min/max file. Returns nullptr only for an
+    // empty buffer (the drawing code then falls back to scanning the
+    // samples). targetSampleRate must be > 0.
+    std::shared_ptr<ClipPeaks> loadClipPeaks(const juce::File& sourceFile,
+                                             double targetSampleRate,
+                                             const juce::File& peakDir,
+                                             const juce::AudioBuffer<float>& samples);
 }

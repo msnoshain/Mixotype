@@ -66,6 +66,7 @@ target_sources(Mixotype PRIVATE
     src/ControlAPI/methods/SystemMethods.cpp
     src/Utils/TrackColor.cpp
     src/Utils/AudioFileUtils.cpp
+    src/Utils/ClipPeaks.cpp
     src/Utils/AppLogger.cpp
     src/Utils/CrashHandler.cpp
     src/UI/MainContent.cpp

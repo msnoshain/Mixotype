@@ -172,7 +172,7 @@ juce::Result ProjectManager::load(const juce::File& file)
             MIXO_LOG("project: " << deviceResult.getErrorMessage());
     }
 
-    const auto result = applyProjectTree(tree, file);
+    const auto result = applyProjectTree(tree);
     if (result.wasOk())
     {
         currentFile = file;
@@ -198,7 +198,7 @@ juce::Result ProjectManager::restoreStateXml(const juce::String& xml)
     const auto tree = juce::ValueTree::fromXml(xml);
     if (!tree.hasType(projectTag))
         return juce::Result::fail("Not a Mixotype project snapshot");
-    return applyProjectTree(tree, currentFile);
+    return applyProjectTree(tree);
 }
 
 void ProjectManager::beginUndoAction()
@@ -302,6 +302,13 @@ juce::File ProjectManager::getCacheFolder() const
     return currentFile.getParentDirectory().getChildFile("Cache");
 }
 
+juce::File ProjectManager::getPeakFolder() const
+{
+    if (!currentFile.existsAsFile())
+        return {};
+    return currentFile.getParentDirectory().getChildFile("Peak");
+}
+
 int ProjectManager::importClip(int trackId, const juce::File& source,
                                juce::int64 startTime, float level)
 {
@@ -325,7 +332,8 @@ int ProjectManager::importClip(int trackId, const juce::File& source,
     }
 
     // 2. Load resampled to the playback sample rate (SRC cache under Cache/,
-    // created on demand when the project is saved).
+    // created on demand when the project is saved), and the waveform peak
+    // pyramid the arrangement view draws from (Peak/ cache).
     const double targetRate = engine.getEffectiveSampleRate();
     std::shared_ptr<juce::AudioBuffer<float>> samples;
     if (currentFile.existsAsFile())
@@ -345,6 +353,8 @@ int ProjectManager::importClip(int trackId, const juce::File& source,
     clip.length = samples->getNumSamples();
     clip.level = juce::jlimit(0.0f, 2.0f, level);
     clip.samples = samples;
+    if (currentFile.existsAsFile())
+        clip.peaks = AudioFileUtils::loadClipPeaks(stored, targetRate, getPeakFolder(), *samples);
 
     if (!engine.addClipToTrack(trackId, clip))
         return -1;
@@ -380,7 +390,10 @@ void ProjectManager::scanAndEnqueueLoadingClips()
             for (const auto& queued : importQueue)
                 if (queued.trackId == trackId && queued.clipIndex == index)
                     return; // already queued
-            importQueue.push_back(makePendingImport(trackId, index, juce::File(clip.filePath)));
+            // Stored paths are relative to the project directory (or
+            // absolute for external sources); resolve before loading.
+            importQueue.push_back(makePendingImport(trackId, index,
+                                                    resolveProjectFile(clip.filePath)));
             importLoader->notify();
         });
     }
@@ -398,8 +411,21 @@ ProjectManager::PendingImport ProjectManager::makePendingImport(int trackId, int
     job.projectDir = currentFile.getParentDirectory();
     job.audioFolder = getAudioFolder();
     job.cacheFolder = getCacheFolder();
+    job.peakFolder = getPeakFolder();
     job.copyAudio = copyAudioOnImport;
     job.targetRate = engine.getEffectiveSampleRate();
+
+    // Open/undo skeletons carry the project-file length (authoritative —
+    // clips may be trimmed or extend past the source end); the loader keeps
+    // it. Drag-drop skeletons (header estimates) get the buffer length.
+    job.savedLength = -1;
+    if (auto* track = engine.getTrack(trackId))
+    {
+        const auto clips = track->getClips();
+        if (clipIndex >= 0 && clipIndex < (int) clips.size()
+            && clips[(size_t) clipIndex].lengthFromProject)
+            job.savedLength = clips[(size_t) clipIndex].length;
+    }
     return job;
 }
 
@@ -470,15 +496,26 @@ void ProjectManager::processImport(const PendingImport& job)
         return;
     }
 
+    // Waveform peaks are computed on this worker thread too (Peak/ cache
+    // under the project directory, same read-or-compute rule as importClip).
+    const auto peaks = job.peakFolder != juce::File{}
+        ? AudioFileUtils::loadClipPeaks(stored, job.targetRate, job.peakFolder, *samples)
+        : nullptr;
+
     const juce::String storedPath = job.projectDir.isDirectory()
                                         && stored.isAChildOf(job.projectDir)
                                         ? stored.getRelativePathFrom(job.projectDir)
                                         : stored.getFullPathName();
-    juce::MessageManager::callAsync([this, job, samples, storedPath]
+    // Project-file skeletons keep their saved length (setClipData skips the
+    // override for them); drag-drop skeletons get the exact buffer length.
+    const juce::int64 clipLength = job.savedLength >= 0
+                                       ? job.savedLength
+                                       : (juce::int64) samples->getNumSamples();
+    juce::MessageManager::callAsync([this, job, samples, peaks, storedPath, clipLength]
     {
         // No-ops when the skeleton was replaced/undone in the meantime.
-        engine.setClipDataOnTrack(job.trackId, job.clipIndex, samples,
-                                  storedPath, (juce::int64) samples->getNumSamples());
+        engine.setClipDataOnTrack(job.trackId, job.clipIndex, samples, peaks,
+                                  storedPath, clipLength);
     });
 }
 
@@ -562,6 +599,10 @@ juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOpt
                               ? rendered.getNumSamples()
                               : juce::roundToInt(rendered.getNumSamples() * outRate / renderRate);
 
+    // The export target may already exist from a previous export; remove it
+    // first - JUCE 9's createOutputStream opens in append mode, which would
+    // concatenate the new render onto the old one (Agents.md §6.5).
+    file.deleteFile();
     std::unique_ptr<juce::OutputStream> stream(file.createOutputStream());
     if (stream == nullptr)
     {
@@ -764,7 +805,7 @@ juce::ValueTree ProjectManager::buildProjectTree() const
     return root;
 }
 
-juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree, const juce::File& projectFile)
+juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
 {
     engine.clearAllTracks();
     engine.getAutomation().clearAll();
@@ -782,11 +823,28 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree, const
                              static_cast<juce::int64>(transport.getProperty("loopEnd", 1)));
     }
 
-    // SRC target = the playback (device) rate; the cache lives in the loaded
-    // project's directory (created on demand by the cache loader).
-    const double targetRate = engine.getEffectiveSampleRate();
-    const juce::File cacheDir = projectFile.getParentDirectory().getChildFile("Cache");
-    const bool hasProjectDir = projectFile.existsAsFile();
+    // Create every declared track in ONE batched topology update before
+    // configuring any of them: addTrack() rebuilds the whole graph per call,
+    // which would make the load O(tracks^2). The master bus already exists
+    // (created at initialise, preserved by clearAllTracks) and is skipped;
+    // a project file with a master <Track> element only restores its state
+    // in place. Old files without one keep the default. The graph is rebuilt
+    // once more at the end (requestGraphRebuild below) so the restored
+    // routing takes effect in a single pass.
+    {
+        std::vector<std::pair<int, Track::Type>> specs;
+        for (const auto& trackNode : tree)
+        {
+            if (!trackNode.hasType(trackTag))
+                continue;
+            const int id = static_cast<int>(trackNode.getProperty("id", -1));
+            if (engine.getTrack(id) != nullptr)
+                continue; // already exists (the master bus)
+            specs.emplace_back(id,
+                Track::typeFromString(trackNode.getProperty("type", "audio").toString()));
+        }
+        engine.addTracksWithIds(specs);
+    }
 
     for (const auto& trackNode : tree)
     {
@@ -794,15 +852,10 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree, const
             continue;
 
         const int id = static_cast<int>(trackNode.getProperty("id", -1));
-        const auto type = Track::typeFromString(
-            trackNode.getProperty("type", "audio").toString());
 
-        // The master bus already exists (created at initialise, preserved by
-        // clearAllTracks); a project file with a master <Track> element only
-        // restores its state in place. Old files without one keep the default.
+        // Created by the batched pass above; a missing track means creation
+        // failed and the rest of its state is skipped.
         auto* track = engine.getTrack(id);
-        if (track == nullptr)
-            track = engine.addTrack(type, id);
         if (track == nullptr)
             continue;
 
@@ -839,21 +892,24 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree, const
 
             Clip clip;
             // Stored form (relative when the source is inside the project
-            // directory); resolve to an absolute path for loading.
+            // directory, absolute for external sources); the background
+            // loader resolves it against the project directory (see
+            // scanAndEnqueueLoadingClips).
             clip.filePath = clipNode.getProperty("file", "").toString();
-            const auto resolved = !juce::File::isAbsolutePath(clip.filePath)
-                                      ? projectFile.getParentDirectory().getChildFile(clip.filePath)
-                                      : juce::File(clip.filePath);
             clip.startTime = static_cast<juce::int64>(clipNode.getProperty("start", 0));
             clip.length = static_cast<juce::int64>(clipNode.getProperty("length", 0));
             clip.level = static_cast<float>(clipNode.getProperty("level", 1.0));
             clip.fadeInSamples = static_cast<int>(clipNode.getProperty("fadeIn", 0));
             clip.fadeOutSamples = static_cast<int>(clipNode.getProperty("fadeOut", 0));
-            clip.samples = hasProjectDir
-                               ? AudioFileUtils::loadAudioFileWithCache(resolved, targetRate, cacheDir)
-                               : AudioFileUtils::loadAudioFile(resolved, targetRate);
-            // Clip length is preserved as saved: clips may legitimately extend
-            // past the source file (the tail plays silence).
+            // Skeleton: the audio (+ waveform peaks) loads on the background
+            // import thread, one file at a time, so opening a project (and
+            // undo/redo, which restore through this same path) never blocks
+            // the message thread on the clip data. The saved length is
+            // authoritative — clips may be trimmed or extend past the source
+            // end (the tail plays silence) — and survives the load via
+            // Clip::lengthFromProject.
+            clip.lengthFromProject = true;
+            clip.loading = true;
             engine.addClipToTrack(id, clip);
         }
 

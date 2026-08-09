@@ -9,9 +9,10 @@
 //
 // Project directory layout (saved projects): the .mxp lives at the root of a
 // project directory together with an Audio/ folder holding copies of imported
-// source files (the original bytes, never the resampled ones) and a Cache/
-// folder holding resampled SRC caches. Clips inside the project directory are
-// stored with paths relative to it; external sources keep absolute paths.
+// source files (the original bytes, never the resampled ones), a Cache/
+// folder holding resampled SRC caches and a Peak/ folder holding waveform
+// min/max caches. Clips inside the project directory are stored with paths
+// relative to it; external sources keep absolute paths.
 //
 // Sample rate model: clips play at the device sample rate (the engine indexes
 // sample buffers 1:1), so imported/resampled audio is always converted to the
@@ -41,9 +42,11 @@ public:
     juce::Result save(const juce::File& file);
     // Parses and applies a .mxp file. Requires stopped transport; missing
     // plugins/clips are skipped with a warning rather than failing the load.
-    // Clips are loaded resampled to the playback sample rate via the SRC
-    // cache. The audio device is switched to the project sample rate when
-    // possible (failure only logs a warning).
+    // Clips are placed as skeletons and their audio loads on the background
+    // import thread (SRC cache + waveform peak cache), so opening never
+    // blocks the message thread on the clip data. The audio device is
+    // switched to the project sample rate when possible (failure only logs a
+    // warning).
     juce::Result load(const juce::File& file);
 
     // Project metadata (persisted in the .mxp root; defaults to the current
@@ -84,15 +87,18 @@ public:
     int importClip(int trackId, const juce::File& source,
                    juce::int64 startTime, float level);
 
-    // ---- Async import (drag & drop) ----
+    // ---- Async import (drag & drop / project open) ----
     // The UI adds a skeleton clip (Clip::loading = true, no samples) right
-    // away; the heavy work — copying the original into Audio/ and resampling
-    // to the playback rate — runs on a single background thread, one file at
-    // a time, so dropping many files never freezes the message thread. Each
+    // away; the heavy work — copying the original into Audio/, resampling to
+    // the playback rate and filling the waveform peak cache — runs on a
+    // single background thread, one file at a time, so dropping many files
+    // or opening a big project never freezes the message thread. Each
     // finished clip is swapped in on the message thread. Call this from a
     // periodic UI timer (the arrangement view): it queues every skeleton
     // clip that is not queued yet, which also re-queues skeletons restored
-    // by undo/redo (those never pass through the drop handler again).
+    // by undo/redo and created by project open (those never pass through the
+    // drop handler again). Stored clip paths are resolved against the
+    // project directory (see resolveProjectFile).
     void scanAndEnqueueLoadingClips();
 
     // Resolves a stored clip path: relative paths are relative to the project
@@ -104,6 +110,9 @@ public:
     // The project's SRC cache folder (created on demand), or an invalid File
     // when the project has no directory yet (unsaved).
     juce::File getCacheFolder() const;
+    // The project's waveform peak cache folder (created on demand), or an
+    // invalid File when the project has no directory yet (unsaved).
+    juce::File getPeakFolder() const;
 
     const juce::File& getCurrentFile() const { return currentFile; }
 
@@ -178,8 +187,13 @@ private:
         juce::File projectDir;  // the .mxp's parent (empty when unsaved)
         juce::File audioFolder; // projectDir/Audio (created on demand)
         juce::File cacheFolder; // projectDir/Cache (created on demand)
+        juce::File peakFolder;  // projectDir/Peak (created on demand)
         bool copyAudio = true;
         double targetRate = 0.0;
+        // Authoritative clip length from the project file (open/undo
+        // skeletons: clips may be trimmed or extend past the source end);
+        // -1 = fill from the loaded buffer (drag-drop skeletons).
+        juce::int64 savedLength = -1;
     };
 
     // Single worker: processes the queue sequentially (file I/O + SRC never
@@ -205,9 +219,10 @@ private:
 
     // Builds the ValueTree from the live engine state (message thread).
     juce::ValueTree buildProjectTree() const;
-    // Recreates engine state from a parsed ValueTree (message thread). Clip
-    // paths resolve against projectFile (usually the loaded .mxp).
-    juce::Result applyProjectTree(const juce::ValueTree& tree, const juce::File& projectFile);
+    // Recreates engine state from a parsed ValueTree (message thread). Clips
+    // are placed as skeletons (loading = true); the background import thread
+    // fills in their audio via scanAndEnqueueLoadingClips.
+    juce::Result applyProjectTree(const juce::ValueTree& tree);
     // Pushes the pending action (before+after) onto the undo stack.
     void pushUndoEntry(const juce::String& before, const juce::String& after);
     // max(clip.start + clip.length) + 2 s of tail, in samples.

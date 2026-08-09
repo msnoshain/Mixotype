@@ -244,6 +244,80 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
 void ArrangementView::drawWaveformInto(juce::Graphics& g, const Clip& clip,
                                        juce::Rectangle<float> clipRect)
 {
+    // Prefer the cached peak pyramid (each pixel column reads 1-16 min/max
+    // blocks instead of rescanning the raw samples); it reports false when
+    // the zoom is finer than its smallest block, in which case the raw scan
+    // below is used (at that zoom it is bounded by a few dozen reads per
+    // column, and it is the only option when no cache exists).
+    if (clip.peaks != nullptr
+        && drawWaveformFromPeaks(g, *clip.peaks, clip, clipRect))
+        return;
+
+    drawWaveformFromSamples(g, clip, clipRect);
+}
+
+bool ArrangementView::drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& peaks,
+                                            const Clip& clip, juce::Rectangle<float> clipRect)
+{
+    const int level = peaks.levelForZoom(samplesPerPixel);
+    if (level < 0)
+        return false;
+
+    const int startCol = juce::jmax(0, (int) std::floor(clipRect.getX()));
+    const int endCol = juce::jmin(getWidth(), (int) std::ceil(clipRect.getRight()));
+    if (endCol <= startCol)
+        return true;
+
+    const auto& mins = peaks.minValues[level];
+    const auto& maxs = peaks.maxValues[level];
+    if (mins.empty())
+        return true;
+
+    const juce::int64 blockSize = peaks.blockSize(level);
+
+    const float centreY = clipRect.getY() + clipRect.getHeight() * 0.5f;
+    const float halfH = clipRect.getHeight() * 0.5f - 6.0f;
+
+    // Waveform line: solid white for maximum contrast against the
+    // track-coloured clip fill (UiDesign.md §8.1)
+    g.setColour(juce::Colours::white);
+
+    for (int col = startCol; col < endCol; ++col)
+    {
+        const juce::int64 sampleStart = xToSample((float) col) - clip.startTime;
+        const juce::int64 sampleEnd = sampleStart + (juce::int64) samplesPerPixel;
+        if (sampleEnd <= 0 || sampleStart >= clip.length)
+            continue;
+
+        // Aggregate the min/max of every block the column touches (the block
+        // min/max already spans all channels, so this matches the raw scan's
+        // aggregation). Blocks past the source's end hold silence and simply
+        // leave the accumulator untouched.
+        const juce::int64 b0 = juce::jmax<juce::int64>(0, sampleStart / blockSize);
+        const juce::int64 b1 = juce::jmin((juce::int64) mins.size(),
+                                          (sampleEnd - 1) / blockSize + 1);
+        if (b1 <= b0)
+            continue;
+
+        float minVal = 1.0f, maxVal = -1.0f;
+        for (juce::int64 b = b0; b < b1; ++b)
+        {
+            minVal = juce::jmin(minVal, mins[(size_t) b]);
+            maxVal = juce::jmax(maxVal, maxs[(size_t) b]);
+        }
+        if (maxVal < minVal)
+            continue;
+
+        const float y1 = centreY - maxVal * halfH;
+        const float y2 = centreY - minVal * halfH;
+        g.drawLine((float) col + 0.5f, y1, (float) col + 0.5f, y2, 1.0f);
+    }
+    return true;
+}
+
+void ArrangementView::drawWaveformFromSamples(juce::Graphics& g, const Clip& clip,
+                                              juce::Rectangle<float> clipRect)
+{
     const auto& samples = *clip.samples;
     const int numChannels = samples.getNumChannels();
     if (numChannels == 0)

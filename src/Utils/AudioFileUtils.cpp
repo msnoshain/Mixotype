@@ -82,6 +82,16 @@ namespace AudioFileUtils
         }
     }
 
+    juce::String cacheKeyFor(const juce::File& file)
+    {
+        // Cache key: hash over the path + size + mtime, so editing the source
+        // file produces a different key and the stale entry is simply orphaned.
+        const juce::String sourceInfo = file.getFullPathName()
+                                        + juce::String(file.getSize())
+                                        + juce::String(file.getLastModificationTime().toMilliseconds());
+        return fnvHash(sourceInfo);
+    }
+
     double getSampleRateOf(const juce::File& file)
     {
         std::unique_ptr<juce::AudioFormatReader> reader(getFormatManager().createReaderFor(file));
@@ -140,12 +150,7 @@ namespace AudioFileUtils
         if (juce::approximatelyEqual(sourceRate, targetSampleRate))
             return loadAudioFile(file, 0.0); // no conversion, no cache needed
 
-        // Cache key: hash over the path + size + mtime, so editing the source
-        // file produces a different key and the stale entry is simply orphaned.
-        const auto sourceInfo = file.getFullPathName()
-                                + juce::String(file.getSize())
-                                + juce::String(file.getLastModificationTime().toMilliseconds());
-        const juce::String cacheName = fnvHash(sourceInfo)
+        const juce::String cacheName = cacheKeyFor(file)
                                        + "@" + juce::String((int) juce::roundToInt(targetSampleRate)) + ".wav";
         const juce::File cacheFile = cacheDir.getChildFile(cacheName);
 
@@ -162,8 +167,12 @@ namespace AudioFileUtils
 
         // Write the cache in place; a crash can leave a partial file, but the
         // cache-hit path re-checks by loading (which fails) and reconverts.
+        // A stale file must be removed first: JUCE 9's createOutputStream
+        // opens in append mode, which would concatenate the regenerated WAV
+        // onto the corrupt one (see Agents.md §6.5).
         if (cacheDir.createDirectory().wasOk())
         {
+            cacheFile.deleteFile();
             std::unique_ptr<juce::OutputStream> stream(cacheFile.createOutputStream());
             if (stream != nullptr)
             {
@@ -180,5 +189,32 @@ namespace AudioFileUtils
         }
 
         return converted;
+    }
+
+    std::shared_ptr<ClipPeaks> loadClipPeaks(const juce::File& sourceFile, double targetSampleRate,
+                                             const juce::File& peakDir,
+                                             const juce::AudioBuffer<float>& samples)
+    {
+        jassert(targetSampleRate > 0.0);
+        if (samples.getNumSamples() <= 0 || samples.getNumChannels() <= 0)
+            return nullptr;
+
+        // Same key as the SRC cache: the peak pyramid is derived from the
+        // playback-rate buffer, so a rate change produces a different entry.
+        const juce::File peakFile = peakDir.getChildFile(
+            cacheKeyFor(sourceFile) + "@"
+            + juce::String((int) juce::roundToInt(targetSampleRate)) + ".pk");
+
+        if (peakFile.existsAsFile())
+        {
+            if (auto cached = ClipPeaks::readFile(peakFile))
+                return cached; // cache hit
+            MIXO_LOG("audio: peak cache corrupt, recomputing " << sourceFile.getFileName());
+        }
+
+        auto peaks = ClipPeaks::fromBuffer(samples);
+        if (peakDir.createDirectory().wasOk() && !peaks->writeFile(peakFile))
+            peakFile.deleteFile(); // a partial write must not shadow later loads
+        return peaks;
     }
 }

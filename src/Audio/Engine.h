@@ -5,6 +5,7 @@
 #include "../Utils/AudioCommandQueue.h"
 #include "../Utils/LevelDetector.h"
 #include <memory>
+#include <utility>
 #include <vector>
 
 class AudioMonitor;
@@ -45,6 +46,11 @@ public:
     // dropping many files onto an empty arrangement). Tracks get consecutive
     // ids and are appended at the end of the order.
     std::vector<Track*> addTracks(int count, Track::Type type = Track::Type::Audio);
+    // Bulk creation with explicit (id, type) specs (project load / undo
+    // restore, which must keep the saved ids): ONE topology update instead of
+    // one full graph rebuild per track, which would make the load O(tracks^2).
+    // Ids already in use (e.g. the master bus) are skipped.
+    std::vector<Track*> addTracksWithIds(const std::vector<std::pair<int, Track::Type>>& specs);
     void removeTrack(int trackId);
     void clearAllTracks();
     Track* getTrack(int trackId);
@@ -99,6 +105,7 @@ public:
     // finished (message thread; no-ops when the clip is no longer pending).
     bool setClipDataOnTrack(int trackId, int index,
                             std::shared_ptr<juce::AudioBuffer<float>> samples,
+                            std::shared_ptr<ClipPeaks> peaks,
                             const juce::String& filePath, juce::int64 length);
 
     // Master bus. Volume/pan/mute/solo live on the master Track (id

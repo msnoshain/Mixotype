@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../Utils/TrackColor.h"
+#include "../Utils/ClipPeaks.h"
 #include <functional>
 #include <memory>
 #include <vector>
@@ -17,9 +18,19 @@ struct Clip
     int fadeInSamples = 0;          // linear fade-in at the clip head
     int fadeOutSamples = 0;         // linear fade-out at the clip tail
     std::shared_ptr<juce::AudioBuffer<float>> samples; // channel-major PCM
+    // Precomputed waveform min/max pyramid for the arrangement view (Peak/
+    // cache, loaded alongside the samples; UI-only, the audio thread never
+    // reads it). Nullptr = draw from the raw samples.
+    std::shared_ptr<ClipPeaks> peaks;
     // Skeleton state: the clip is visible (drawn without a waveform) while
     // its audio loads in the background. Transient - never persisted.
     bool loading = false;
+    // The clip's length came from the project file (authoritative - clips
+    // may be trimmed or extend past the source end); the background load
+    // keeps it instead of replacing it with the buffer's length. Transient,
+    // never persisted. Drag-drop skeletons (header estimates) get the exact
+    // buffer length instead.
+    bool lengthFromProject = false;
 };
 
 // An immutable snapshot of a track's clip list. Instances are built on the
@@ -180,8 +191,8 @@ public:
     // background import finished; no-ops when the clip at `index` is not
     // awaiting its load (e.g. an undo/redo replaced it).
     bool setClipData(int index, std::shared_ptr<juce::AudioBuffer<float>> samples,
-                     const juce::String& filePath, juce::int64 length,
-                     juce::int64 currentBlockCount);
+                     std::shared_ptr<ClipPeaks> peaks, const juce::String& filePath,
+                     juce::int64 length, juce::int64 currentBlockCount);
     std::vector<Clip> getClips() const;
     // Read-only iteration over the current clip list without copying it.
     // The callback runs with the control lock held: it must not call engine

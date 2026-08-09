@@ -5,6 +5,7 @@
 #include "../../App/ProjectManager.h"
 #include "../MixotypeLookAndFeel.h"
 #include "../../Utils/GainConversions.h"
+#include "../../Utils/ClipPeaks.h"
 #include <functional>
 #include <optional>
 
@@ -302,6 +303,12 @@ private:
     void drawClip(juce::Graphics& g, Track& track, const Clip& clip, int clipIndex, int lane,
                   juce::Rectangle<int> content);
     void drawWaveformInto(juce::Graphics& g, const Clip& clip, juce::Rectangle<float> clipRect);
+    // The peak-pyramid path (Peak/ cache: 1-16 block reads per pixel column)
+    // and the raw-sample scan it falls back to at high zoom / without peaks.
+    bool drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& peaks, const Clip& clip,
+                               juce::Rectangle<float> clipRect);
+    void drawWaveformFromSamples(juce::Graphics& g, const Clip& clip,
+                                 juce::Rectangle<float> clipRect);
     void drawAutomation(juce::Graphics& g, Track& track, int lane, juce::Rectangle<int> content);
     void drawLoopRegion(juce::Graphics& g, juce::Rectangle<int> content);
 

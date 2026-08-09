@@ -35,7 +35,7 @@ src/
 │   ├── Main.cpp                  # 入口；静态安装 CrashHandler（最早时机）
 │   ├── MixotypeApplication.h/cpp # JUCEApplication：装配全部组件（成员即依赖图）
 │   ├── StartupSequence.h/cpp     # 启动状态机：音频设备→引擎→插件扫描（Timer 驱动，开屏页进度）
-│   └── ProjectManager.h/cpp      # 工程目录模式（Name.mxp + Audio/ 原件副本 + Cache/ SRC 缓存）、save/load/new/close（采样率/位深/拷贝策略元数据；closeProject 进入无工程状态）、isProjectOpen、导入（拷贝+SRC）、导出（范围/位深/采样率）、设备采样率自动切换、时长计算
+│   └── ProjectManager.h/cpp      # 工程目录模式（Name.mxp + Audio/ 原件副本 + Cache/ SRC 缓存 + Peak/ 波形峰值缓存）、save/load/new/close（采样率/位深/拷贝策略元数据；closeProject 进入无工程状态）、isProjectOpen、导入（拷贝+SRC+峰值）、导出（范围/位深/采样率）、设备采样率自动切换、时长计算
 ├── Audio/                        # 音频引擎核心（线程红线见 §6.1）
 │   ├── Engine.h                  # 引擎类定义（全部成员与声明）
 │   ├── Engine.cpp                # 生命周期、传输、命令队列、音频回调、离线渲染、延迟回收、自动化应用
@@ -104,7 +104,8 @@ src/
 └── Utils/                        # 通用工具
     ├── AudioCommandQueue.h       # lock-free 命令队列（规格 S6）
     ├── RingBuffer.h              # SPSC lock-free 环形缓冲
-    ├── AudioFileUtils.h/cpp      # 音频文件加载（共享；SRC 到目标采样率——4 点 Lagrange，注意 JUCE 9 process 参数语义：第 4 参=输出数、返回消耗输入数、speedRatio=源/目标；Cache 读写——源路径+大小+mtime 哈希命名）
+    ├── AudioFileUtils.h/cpp      # 音频文件加载（共享；SRC 到目标采样率——4 点 Lagrange，注意 JUCE 9 process 参数语义：第 4 参=输出数、返回消耗输入数、speedRatio=源/目标；Cache 读写——源路径+大小+mtime 哈希命名；波形峰值缓存读取/生成 Peak/<hash>@<rate>.pk）
+    ├── ClipPeaks.h/cpp           # 波形绘制峰值金字塔（三级 min/max 块 256/4096/65536 采样，磁盘持久化；编排视图按缩放选层级，每像素列 1-16 块读取）
     ├── TrackColor.h/cpp          # HSL 轨道配色派生
     ├── AppLogger.h/cpp           # 文件日志（轮转）
     ├── GainConversions.h         # dB 对数刻度转换（推子/电平表/自动化共用）
@@ -156,7 +157,7 @@ AI agent ──JSON-RPC──► JsonRpcServer ──► CommandDispatcher
 | RPC 层 | 方法注册表分发：查找 → 契约校验（-32602）→ 执行 → 错误信封；同步修改自动进共享撤销栈，异步 automation 除外 | §4.8 |
 | 音频监听 | SPSC 环形缓冲（1 秒交错 float32）；进程内（跨进程共享内存未实现，`audio.readBuffer` 为 △ 预留） | §4.9 |
 | 离线渲染 | `rendering` 标志隔离设备回调；渲染线程自驱 updateAutomation（自动化生效）；要求传输停止 | §4.10 |
-| 工程文件 | ValueTree→XML（.mxp）；加载两遍：全部轨道 → 插件/片段/自动化；要求传输停止 | §4.11 |
+| 工程文件 | ValueTree→XML（.mxp）；加载两遍：全部轨道 → 插件/片段/自动化；**片段为骨架、音频后台逐个加载**；要求传输停止 | §4.11 |
 | 日志与崩溃 | `MIXO_LOG` 写 `<exe>/logs/`（仅消息/控制线程调用）；CrashHandler 纯 Win32 静态安装（最早时机），写 `crashes/` 符号栈 + .dmp | §4.12 |
 
 ## 4. 线程模型
@@ -251,7 +252,7 @@ cmake --build ~/mixotype-build-linux
 
 ### 6.5 JUCE 9 API 差异
 
-JUCE 9 移除了若干旧 API：无 `GainProcessor`/`setBypassed`/`prepare()`/`deleteThisWindow`/`Component::onMouseDown`；`addDefaultFormats()` 已删除（用 `addDefaultFormatsToManager`）。**写码前先 grep 本地 JUCE 头确认签名**（详见架构文档 §5 第 8 条）。
+JUCE 9 移除了若干旧 API：无 `GainProcessor`/`setBypassed`/`prepare()`/`deleteThisWindow`/`Component::onMouseDown`；`addDefaultFormats()` 已删除（用 `addDefaultFormatsToManager`）。**`File::createOutputStream()` 打开即追加**（`OPEN_ALWAYS` + 指针移到文件尾，不截断）——覆盖写文件（缓存重写/导出/渲染）前必须先 `deleteFile()`；原子覆盖用 `replaceWithText`/`replaceWithData`（临时文件+改名），追加用 `appendText`。**写码前先 grep 本地 JUCE 头确认签名**（详见架构文档 §5 第 8 条）。
 
 ## 7. 开发状态
 
@@ -262,7 +263,7 @@ JUCE 9 移除了若干旧 API：无 `GainProcessor`/`setBypassed`/`prepare()`/`d
 - 音频引擎：多轨混音、片段播放（增益/淡入淡出）、音量/声像/静音/独奏、自动化曲线（volume/pan/mute、`plugin:<i>:<p>`、`postfader:<i>:<p>`、`send:<i>:volume|mute`，经自动化目标快照应用、音频线程零分配；**音量曲线 dB 感知插值**——与编辑器 dB Y 轴一致，其余参数线性插值）、循环播放、**暂停时图持续处理**（电平表实时反映轨道电平——片段与设备输出静音，见架构文档 §4.5）、离线渲染导出 WAV、编组轨道与音频路由（输出可路由 master/编组/`<None>`，发送含每发送音量/静音，编组轨不承载片段）、**推子后效果链**（Track 双链：`plugins` 推子前 + `postFaderPlugins` 推子后，图内位于 `TrackGainNode` 之后）、**master 总线即轨道**（`Engine::masterTrackId=-1`，Group 型，创建于 `initialise()`、`clearAllTracks()` 保留复位、不可删除、不在 `getAllTracks()`/`track.list` 中；其 M/S/Pan/双链插件全部复用 Track 基础设施）。细节见架构文档 §1.1/§4
 - 插件宿主：VST3 扫描（子进程 + 缓存 + 黑名单）、加载、参数读写、旁路、链内排序、浮动编辑器
 - Control API：JSON-RPC 2.0 over TCP（端口 9832），**方法注册表架构**——每方法一个 `RpcMethod` 子类按域分组于 `src/ControlAPI/methods/`（9 域 77 方法），`MethodRegistry` 按方法名注册、`Params` 按 `ParamSchema` 契约校验参数（缺必填/类型不符 → `-32602`）、`RpcError` 统一转错误信封；资源类错误用 `-32000` 系领域码（TrackNotFound/PluginNotFound/…）。**接口设计与使用手册见 `ControlApi.md`**——含 `clip.*` 独立域（片段以 trackId+clipIndex 定位）、`history.*` 撤销域（与 UI 共享撤销栈）、**插件双链**（`plugin.*`/`track.addPlugin` 的 `chain` 参数 `"pre"`/`"post"`，`plugin.list` 返回两条链并带 `chain` 字段；master 总线经 `trackId:-1` 寻址、不在 `track.list` 中）；**RPC 同步修改方法自动进入撤销栈**（track/clip/plugin 编辑、发送音量静音、BPM/拍号/循环区），异步（automation 更改类）与导航/工程/设备类不进栈。新增/修改 RPC 方法必须先在该文档定案契约再实现
-- 工程管理：**工程目录模式**——新建对话框（`NewProjectDialog`：名称/位置/采样率 44.1·48·88.2·96k/位深 16·24·32/拷贝策略）确认后创建 `Name/` 目录（`Name.mxp` + `Audio/` **原始素材副本** + `Cache/` SRC 缓存）并立即保存；`.mxp` v1.1 保存/加载（含 loop/拍号/片段淡化、根属性 `sampleRate`/`bitDepth`/`copyAudioOnImport` 元数据、clip 相对路径——工程目录内相对、外部引用绝对）、基于整工程快照的 Undo/Redo（60 步）、未保存提示（自定义 ChromeWindow 消息对话框，经 `MessageDialog::showYesNoCancel`）、音频导入（菜单 + 拖放 + `clip.import`：按拷贝策略拷原件 → **SRC 到播放采样率**——4 点 Lagrange 离线转换 + Cache 命中免转；**编排视图拖放**：**拖入即显示半透明骨架预览**（每文件一个、随鼠标实时移动、位置 = 实际落点，超出轨道数以 accent 显示将新建轨道位置，编组轨红色拒绝框——与落点解析共用 `dropTargetLanes`）；放下后立即放置**骨架 clip**（无波形、旋转加载图标、长度按文件头估算，`Clip::loading` 瞬态字段不落盘）——拷贝 + SRC 移入**单后台线程逐个执行**（`ProjectManager` 导入队列 + `Track::setClipData` 换入，失败移除骨架，UI 不卡顿）；无音轨区域（含无轨道/末轨之下/标尺）先自动新建音轨再导入，**新建轨道以首个落轨文件的文件名命名**，多文件按音轨顺序顺延分轨——跳过编组轨、现存轨不够自动补建，全部落在鼠标位置同一时间点；拖到编组轨上拒绝导入；**新建轨道默认随机取预设色板颜色**（`TrackColor::getPresetPalette`，可经 ColorPicker 修改，工程加载恢复存档色））、**Close Project**（Ctrl+W）、导出对话框（`ExportDialog`：范围 全工程/循环区、位深 16/24/32、采样率，默认 `<工程目录>/Export/`）、**新建/加载工程自动切换设备采样率**（`setAudioDeviceSetup`，失败仅记日志——clip 仍按实际设备率 SRC，播放速度正确）；新建/打开/导出自动停止传输
+- 工程管理：**工程目录模式**——新建对话框（`NewProjectDialog`：名称/位置/采样率 44.1·48·88.2·96k/位深 16·24·32/拷贝策略）确认后创建 `Name/` 目录（`Name.mxp` + `Audio/` **原始素材副本** + `Cache/` SRC 缓存 + `Peak/` 波形峰值缓存）并立即保存；`.mxp` v1.1 保存/加载（含 loop/拍号/片段淡化、根属性 `sampleRate`/`bitDepth`/`copyAudioOnImport` 元数据、clip 相对路径——工程目录内相对、外部引用绝对）、基于整工程快照的 Undo/Redo（60 步）、未保存提示（自定义 ChromeWindow 消息对话框，经 `MessageDialog::showYesNoCancel`）、音频导入（菜单 + 拖放 + `clip.import`：按拷贝策略拷原件 → **SRC 到播放采样率**——4 点 Lagrange 离线转换 + Cache 命中免转；波形峰值缓存同步读/写——`Peak/<hash>@<率>.pk`（三级 min/max 金字塔），命中免算，编排视图绘制直接使用；**编排视图拖放**：**拖入即显示半透明骨架预览**（每文件一个、随鼠标实时移动、位置 = 实际落点，超出轨道数以 accent 显示将新建轨道位置，编组轨红色拒绝框——与落点解析共用 `dropTargetLanes`）；放下后立即放置**骨架 clip**（无波形、旋转加载图标、长度按文件头估算，`Clip::loading` 瞬态字段不落盘）——拷贝 + SRC 移入**单后台线程逐个执行**（`ProjectManager` 导入队列 + `Track::setClipData` 换入，失败移除骨架，UI 不卡顿；**工程打开与撤销/重做恢复的片段同样先放骨架、由该队列后台逐个加载**——存档长度经 `Clip::lengthFromProject` 保持权威，消息线程不被音频 I/O 阻塞）；无音轨区域（含无轨道/末轨之下/标尺）先自动新建音轨再导入，**新建轨道以首个落轨文件的文件名命名**，多文件按音轨顺序顺延分轨——跳过编组轨、现存轨不够自动补建，全部落在鼠标位置同一时间点；拖到编组轨上拒绝导入；**新建轨道默认随机取预设色板颜色**（`TrackColor::getPresetPalette`，可经 ColorPicker 修改，工程加载恢复存档色））、**Close Project**（Ctrl+W）、导出对话框（`ExportDialog`：范围 全工程/循环区、位深 16/24/32、采样率，默认 `<工程目录>/Export/`）、**新建/加载工程自动切换设备采样率**（`setAudioDeviceSetup`，失败仅记日志——clip 仍按实际设备率 SRC，播放速度正确）；新建/打开/导出自动停止传输
 - UI：**整体视觉遵循设计语言，全部 token 集中在 `MixotypeLookAndFeel`**（深色三层背景 + 主题色 `accentColour` `#6C5CE7` 改一处即换主题，辅助色计算派生）：**启动开屏页**（`StartupSequence`：音频设备→引擎→插件扫描，完成或超时后进入主界面）、**双状态主界面**（无工程时仅菜单栏 + **欢迎页**——左上角产品图标（logo.png，105×105）+ 40px 大标题英文问候语（"Good morning/afternoon/evening, \<用户名\>"）+ 两行居中 New/Open Project 按钮，见 UiDesign.md §8.7；新建/打开工程进入有工程状态，Close Project 回到欢迎页。状态切换经 `ProjectManager::isProjectOpen()` + `MainContent::updateLayoutForProjectState`，无工程时依赖工程的菜单项/快捷键禁用、窗口标题仅 "Mixotype"，见 UiDesign.md §6.2b）；**exe 平台图标**（任务栏/原生标题栏/资源管理器）经 CMake `ICON_BIG` 配置期生成嵌入（见 §6.4）、主界面布局（菜单栏 28px / **工具栏 36px（JUCE `juce::Toolbar` 标准体系：`ToolBarFactory` 模块注册 + 时间轴设置模块 `TimeAxisModule`，右键打开定制对话框——模块拖拽重排/单独显示隐藏/恢复默认）** / 轨道列表 220px 可拖 160–400 / 编排视图拉伸 / 插件浏览器 300px 可拖 180–500 / 混音台 360px 可拖 300–800 / 走带栏 52px 单行居中（纯图形方形播放按钮 + BPM 合并控件，底色微亮区分；**右缘两个面板开关按钮**——混音台/插件浏览器显示切换，面板打开按钮 accent 高亮，见 UiDesign.md §6.9）；窗口最小 960×600、默认 1280×800）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入）、混音台（固定 94px 轨道条、**通道条间 1px 分隔线**（条间空隙居中，空白区不画，见 UiDesign.md §6.6）、insert/send 分割条、效果器右键菜单、双击改名、**电平表在推子左侧**（12px 列、高度随推子区），**推子为 2px 细白线 + 20×14 大滑块**（滑动不着色）；**电平表/推子/自动化包络线均为 dB 对数刻度**（`Utils/GainConversions.h`：电平表 0 dBFS 顶端、-60 dBFS 底端、常用区段 0~-30 dBFS 占顶部 75%、顶部 20% 覆盖 0~-12 dBFS；**计量为窗口 RMS**（`Utils/LevelDetector.h`，20ms 检测窗口），响应灵敏无抖动；推子 +6 dB 顶端、0 dB 在行程 3/4 处、底端 -∞，`gainToNormalized`/`normalizedToGain` 精确互逆；自动化曲线值 0.5=0 dB，见 UiDesign.md §8.1/§8.2）；**Master 通道条与普通条统一**——INSERT/POST-FADER 双效果链插槽（POST 与 Send 同位、可拖拽分割条）、M/S、Pan，仅名称区 accent 标识）、插件浏览器（三模式+搜索）、全局快捷键（Space、Ctrl+S/O/N/W、Ctrl+Z/Y、Home/End）、**独立窗体为自定义风格 ChromeWindow**（音频设置弹窗/**新建工程对话框/导出对话框/消息对话框/删除自动化曲线窗口**：非原生标题栏——最左侧产品图标 + 主题色 "Mixotype" 品牌字 + 关闭按钮，拖动标题栏移动，纯 JUCE 无平台代码，见 UiDesign.md §5.13/§8.5；弹窗内容字号 15px（消息正文/列表；表单页 16px，见 UiDesign.md §8.8），标题栏品牌字 14px 不变）、**插件编辑器为真实顶层窗口 PluginWindow**（§5.13b：ChromeWindowBase 家族 DocumentWindow 子类——24px 窄标题栏（主题色 "Mixotype" 品牌字 + `Insert - 插件名`，无产品图标）+ 关闭按钮 + 标题栏拖动 + 边框缩放；**始终置顶**（`setAlwaysOnTop`）；**不进任务栏**（peer 不带 `windowAppearsOnTaskbar` 标志：Windows 工具窗口 / X11 SKIP_TASKBAR）；**未处理按键转发主窗体**——插件界面聚焦时全局快捷键（Space、Ctrl+S/O/N/Z/Y、Home/End）照常生效，主流 DAW 交互惯例；内容 resizeToFit 跟随插件 UI 尺寸）；全 UI 字号七档 13/14/15/16/18/20/40px。全部视觉/控件规格见 `UiDesign.md`
 - **删除闭环**：轨道/效果器/发送/自动化曲线的删除入口覆盖各处右键菜单（见 UiDesign.md）；删除/移动插件、删除发送、删除轨道时自动清理对应自动化曲线数据与启用状态（曲线数据经命令队列在音频线程清理，见架构文档 §4.5）
 

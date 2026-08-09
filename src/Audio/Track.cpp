@@ -282,10 +282,10 @@ bool Track::setClipFades(int index, int fadeInSamples, int fadeOutSamples,
 }
 
 bool Track::setClipData(int index, std::shared_ptr<juce::AudioBuffer<float>> samples,
-                        const juce::String& filePath, juce::int64 length,
-                        juce::int64 currentBlockCount)
+                        std::shared_ptr<ClipPeaks> peaks, const juce::String& filePath,
+                        juce::int64 length, juce::int64 currentBlockCount)
 {
-    return applyToClip(index, [samples, filePath, length](Clip& clip) -> bool
+    return applyToClip(index, [samples, peaks, filePath, length](Clip& clip) -> bool
     {
         // Only fill a clip that still awaits its load: an undo/redo or an
         // edit may have replaced the skeleton in the meantime.
@@ -293,8 +293,14 @@ bool Track::setClipData(int index, std::shared_ptr<juce::AudioBuffer<float>> sam
             return false;
         clip.loading = false;
         clip.samples = samples;
+        clip.peaks = peaks;
         clip.filePath = filePath;
-        clip.length = juce::jmax<juce::int64>(1, length);
+        // Project-file skeletons keep their authoritative length (clips may
+        // be trimmed or extend past the source end); only drag-drop
+        // skeletons (header estimates) are replaced by the exact buffer
+        // length.
+        if (!clip.lengthFromProject)
+            clip.length = juce::jmax<juce::int64>(1, length);
         return true;
     }, currentBlockCount);
 }

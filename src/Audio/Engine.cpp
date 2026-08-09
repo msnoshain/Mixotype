@@ -235,6 +235,9 @@ juce::Result Engine::renderToFile(const juce::File& file, juce::int64 numSamples
                                                      graph.getTotalNumOutputChannels()));
     const int renderBlockSize = juce::jmax(64, blockSize);
 
+    // Remove a stale render (e.g. from a crashed previous export) first:
+    // JUCE 9's createOutputStream opens in append mode (Agents.md §6.5).
+    file.deleteFile();
     std::unique_ptr<juce::OutputStream> stream(file.createOutputStream());
     if (stream == nullptr)
         return juce::Result::fail("Cannot create output file: " + file.getFullPathName());

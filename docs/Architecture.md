@@ -347,9 +347,9 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 
 ### 4.11 工程文件
 
-格式规范见 [ProjectFileFormat.md](ProjectFileFormat.md)。要点：ValueTree→XML；轨道按原 id 重建；插件按扫描 ID 重建并恢复参数/状态（Base64）/旁路；加载要求传输停止（自动化直接写 map 的前提）。
+格式规范见 [ProjectFileFormat.md](ProjectFileFormat.md)。要点：ValueTree→XML；轨道按原 id 重建；插件按扫描 ID 重建并恢复参数/状态（Base64）/旁路；加载要求传输停止（自动化直接写 map 的前提）；**片段以骨架 clip 放置、音频与波形峰值由后台导入线程逐个加载**（与拖放导入同一机制，消息线程不被音频 I/O 阻塞；撤销/重做恢复经同一路径）。
 
-**工程目录模式**：`.mxp` 位于工程目录根，`Audio/` 存**原始素材副本**（导入时按工程设置 `copyAudioOnImport` 决定是否拷贝，拷贝时 clip 保存**相对路径** `Audio/xxx.wav`，否则绝对路径），`Cache/` 存 SRC 重采样缓存（文件名 = 源路径+大小+mtime 的 FNV-1a 哈希 + `@目标采样率.wav`；命中直接读、损坏/缺失自动重转；源文件变更自动失效——哈希含 mtime）。
+**工程目录模式**：`.mxp` 位于工程目录根，`Audio/` 存**原始素材副本**（导入时按工程设置 `copyAudioOnImport` 决定是否拷贝，拷贝时 clip 保存**相对路径** `Audio/xxx.wav`，否则绝对路径），`Cache/` 存 SRC 重采样缓存（文件名 = 源路径+大小+mtime 的 FNV-1a 哈希 + `@目标采样率.wav`；命中直接读、损坏/缺失自动重转；源文件变更自动失效——哈希含 mtime），`Peak/` 存**波形峰值缓存**（`ClipPeaks` 三级 min/max 金字塔，块 256/4096/65536 采样，`<hash>@<率>.pk`，键与 SRC 缓存相同；编排视图按当前缩放选最粗且块 ≤ 1 像素的层级，每像素列读 1–16 个 min/max 块；加载/导入时读缓存或从已载缓冲计算并写盘，撤销恢复同路径复用）。
 
 **采样率模型**：clip 播放以**设备（播放）采样率为准**（引擎对样本 buffer 1:1 索引），因此导入/加载的音频一律 SRC 到**当前设备采样率**（4 点 Lagrange 插值，控制线程一次性离线转换；JUCE 9 的 `GenericInterpolator::process` 第 4 参数是输出样本数、返回消耗的输入数，`speedRatio = 源采样率/目标采样率`）。工程采样率是**元数据**：新建时设置、加载时自动尝试 `AudioDeviceManager::setAudioDeviceSetup` 切换设备到工程采样率（失败仅记日志，clip 仍按实际设备率 SRC，播放速度正确）。无 `sampleRate` 属性的工程文件以当前设备采样率为准。
 
@@ -375,7 +375,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 5. **插件实例**生命周期由 Track（控制线程）管理；包装节点引用实例/旁路标志时，二者必须同步延迟回收。
 6. 新共享数据：要么原子交换+延迟回收（不可变快照），要么文档化的锁；音频线程侧必须免锁。
 7. 新增 `.cpp` 必须加入 `CMakeLists.txt` 的 `target_sources`；头文件 `#pragma once`；类加 `JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR`。
-8. JUCE 9 API 差异：无 `GainProcessor`/`setBypassed`/`prepare()`/`deleteThisWindow`/`Component::onMouseDown`；`addDefaultFormats()` 已删除（用 `addDefaultFormatsToManager`）；`getMenuForIndex` 带菜单名参数；`AudioFormatWriter::write` 是 int 版（float 用 `writeFromFloatArrays`）；`Array::sort` 不收 lambda。写码前先 grep 本地 JUCE 头确认签名。
+8. JUCE 9 API 差异：无 `GainProcessor`/`setBypassed`/`prepare()`/`deleteThisWindow`/`Component::onMouseDown`；`addDefaultFormats()` 已删除（用 `addDefaultFormatsToManager`）；`getMenuForIndex` 带菜单名参数；`AudioFormatWriter::write` 是 int 版（float 用 `writeFromFloatArrays`）；`Array::sort` 不收 lambda；**`File::createOutputStream()` 打开即追加（OPEN_ALWAYS + 指针移到文件尾），覆盖写前必须先 `deleteFile()`**（缓存重写/离线渲染/导出目标；原子覆盖用 `replaceWithText`/`replaceWithData`）。写码前先 grep 本地 JUCE 头确认签名。
 9. 日志用 `MIXO_LOG`；崩溃机制勿动（`Main.cpp` 的静态安装顺序）。
 10. 扫描缓存/黑名单/日志/崩溃目录固定在程序目录（`getAppDirectory` 模式），勿改回用户目录。
 

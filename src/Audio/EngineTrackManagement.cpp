@@ -42,6 +42,30 @@ std::vector<Track*> Engine::addTracks(int count, Track::Type type)
     return created;
 }
 
+std::vector<Track*> Engine::addTracksWithIds(const std::vector<std::pair<int, Track::Type>>& specs)
+{
+    std::vector<Track*> created;
+    created.reserve(specs.size());
+    {
+        const juce::ScopedLock lock(engineLock);
+        for (const auto& spec : specs)
+        {
+            bool exists = false;
+            for (const auto& t : tracks)
+                if (t->getId() == spec.first)
+                {
+                    exists = true;
+                    break;
+                }
+            if (!exists)
+                created.push_back(createTrackLocked(spec.second, spec.first));
+        }
+    }
+    if (!created.empty())
+        runTopologyUpdate([this] { rebuildGraph(); });
+    return created;
+}
+
 Track* Engine::createTrackLocked(Track::Type type, int explicitId)
 {
     auto track = std::make_unique<Track>(explicitId, type);
@@ -604,6 +628,7 @@ bool Engine::resizeClipOnTrack(int trackId, int index, juce::int64 newStart, juc
 
 bool Engine::setClipDataOnTrack(int trackId, int index,
                                 std::shared_ptr<juce::AudioBuffer<float>> samples,
+                                std::shared_ptr<ClipPeaks> peaks,
                                 const juce::String& filePath, juce::int64 length)
 {
     const juce::ScopedLock lock(engineLock);
@@ -611,7 +636,7 @@ bool Engine::setClipDataOnTrack(int trackId, int index,
     auto* track = getTrack(trackId);
     if (track == nullptr)
         return false;
-    return track->setClipData(index, std::move(samples), filePath, length,
+    return track->setClipData(index, std::move(samples), std::move(peaks), filePath, length,
                               audioBlockCount.load(std::memory_order_relaxed));
 }
 
