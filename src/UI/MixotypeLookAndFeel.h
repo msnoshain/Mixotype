@@ -61,7 +61,7 @@ public:
     static constexpr float fontXs = 13.0f;   // --text-xs  smallest auxiliary text (level scale)
     static constexpr float fontSm = 14.0f;   // --text-sm  labels inside controls
     static constexpr float fontBase = 15.0f; // --text-base primary text
-    static constexpr float fontMd = 16.0f;   // --text-md  secondary titles / track names
+    static constexpr float fontMd = 16.0f;   // --text-md  secondary titles / track names; form-page text (UiDesign.md §8.8)
     static constexpr float fontLg = 18.0f;   // --text-lg  important values (position/BPM)
     static constexpr float fontXl = 20.0f;   // --text-xl  panel titles
     static constexpr float fontTitle = 40.0f; // --text-title welcome-page headline (UiDesign.md §8.7)
@@ -157,13 +157,14 @@ public:
                       int buttonX, int buttonY, int buttonW, int buttonH,
                       juce::ComboBox& box) override;
     void positionComboBoxText(juce::ComboBox& box, juce::Label& label) override;
-    juce::Font getComboBoxFont(juce::ComboBox&) override; // monospace 12px (track names may contain CJK)
+    juce::Font getComboBoxFont(juce::ComboBox&) override; // monospace 15px (track names may contain CJK)
     void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
                           float sliderPos, float minSliderPos, float maxSliderPos,
                           const juce::Slider::SliderStyle style, juce::Slider& slider) override;
     void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
                           float sliderPosProportional, float rotaryStartAngle,
                           float rotaryEndAngle, juce::Slider& slider) override;
+    void drawLevelMeter(juce::Graphics& g, int width, int height, float level) override; // input meter (UiDesign.md §8.4)
     bool areScrollbarButtonsVisible() override;
     int getMinimumScrollbarThumbSize(juce::ScrollBar&) override;
     void drawScrollbar(juce::Graphics& g, juce::ScrollBar& scrollbar,
@@ -195,6 +196,12 @@ public:
     // Button/popup fonts (monospace system, §3)
     juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override;
     juce::Font getPopupMenuFont() override;
+    // Button text must never be squeezed or shrunk to fit (UiDesign.md §8.8):
+    // over-wide texts are truncated with an ellipsis instead (LookAndFeel_V2
+    // lets the text compress down to 70% to fit narrow buttons).
+    void drawButtonText(juce::Graphics& g, juce::TextButton& button,
+                        bool shouldDrawButtonAsHighlighted,
+                        bool shouldDrawButtonAsDown) override;
 
     // ---- custom window title bar (ChromeWindow, §5.13) ----
     // Every DocumentWindow with a non-native title bar goes through these two entry points:

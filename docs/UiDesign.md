@@ -114,13 +114,13 @@
 |-------|------|-----------|------|
 | `--text-xs` | 13px | `fontXs`（兼容名 `smallFontSize`） | 最小辅助文字（M/S/B 开关、片段标签） |
 | `--text-sm` | 14px | `fontSm`（兼容名 `labelFontSize`） | 控件内标签、区域标题、面板标题、插槽文字、菜单项、下拉框 |
-| `--text-base` | 15px | `fontBase` | 主要文字（列表项、按钮、菜单栏、轨道名加粗时） |
-| `--text-md` | 16px | `fontMd` | 次要标题、轨道名 |
+| `--text-base` | 15px | `fontBase` | 主要文字（列表项、按钮、菜单栏、轨道名加粗时）；**ComboBox 文字**（§5.3） |
+| `--text-md` | 16px | `fontMd` | 次要标题、轨道名；**表单页文字**（§8.8：行标签/TextEditor/复选钮/状态栏） |
 | `--text-lg` | 18px | `fontLg`（兼容名 `headerFontSize`） | 重要数值（播放位置、BPM） |
 | `--text-xl` | 20px | `fontXl` | 大数值（规范预留） |
 | `--text-title` | 40px | `fontTitle` | 欢迎页大标题问候语（§8.7） |
 
-> **全局字号七档**：13/14/15/16/18/20/40px（40px 为欢迎页大标题档，仅欢迎页使用，见 §8.7）。换挡只需改 `MixotypeLookAndFeel` 对应常量；控件固定高度与字号联动（插槽 26px、行高 24px、名称区 26px 等，见 §5/§6 各表）。
+> **全局字号七档**：13/14/15/16/18/20/40px（40px 为欢迎页大标题档，仅欢迎页使用，见 §8.7；表单页文字用 `--text-md` 16px，见 §8.8）。换挡只需改 `MixotypeLookAndFeel` 对应常量；控件固定高度与字号联动（插槽 26px、行高 24px、名称区 26px 等，见 §5/§6 各表）。
 
 ### 3.3 字重与渲染规则
 
@@ -134,9 +134,9 @@
 | Bold | 700 | 数值显示与强调（播放位置、BPM、轨道名加粗时；`juce::Font::bold` 标志） |
 
 - 文字全部抗锯齿渲染（JUCE 默认开启），保证高密度界面下文字清晰（见 §10.7）
-- **禁止文本水平压缩**：`MixotypeLookAndFeel` 构造时调用 `juce::Font::setDefaultMinimumHorizontalScaleFactor(1.0f)`——JUCE 默认 0.7 会把超宽文本水平压缩（"被压窄"），规范强制 1.0：超宽文字以自然宽度渲染、尾部干净截断（DAW 标准行为）
+- **禁止文本水平压缩**：`MixotypeLookAndFeel` 构造时调用 `juce::Font::setDefaultMinimumHorizontalScaleFactor(1.0f)`——JUCE 默认 0.7 会把超宽文本水平压缩（"被压窄"），规范强制 1.0：超宽文字以自然宽度渲染、尾部干净截断（DAW 标准行为）。**按钮文字同样禁止压缩/缩小字号**（`drawButtonText` 以最小缩放 1.0 单行绘制），显示不下以**省略号**截断（§8.8）——解决方式是缩短文案而非缩小字体
 - 按钮字体按文字分派（`getTextButtonFont`）：`Play/Pause/Stop/Loop/All/Vendor/Type` → 14px；其余（含轨道头 "+" 加号按钮）→ 15px
-- ComboBox 文字：`getComboBoxFont` → 14px（轨道名/参数名含中文时仍由内嵌字体渲染）
+- ComboBox 文字：`getComboBoxFont` → 15px（轨道名/参数名含中文时仍由内嵌字体渲染）
 - 弹窗菜单：`getPopupMenuFont` → 15px
 
 ---
@@ -219,9 +219,9 @@
 |------|-----|
 | 结构 | 左侧 14×14 方框 + 右侧标签文字（间距 8px），行内垂直居中 |
 | 方框 | 3px 圆角（`--radius-md`）；未勾选 `--bg-surface` 填充 + `--border-default` 边框；勾选 `--accent` 填充 + 白色对勾（两段折线，1.8px 描边） |
-| 文字 | 等宽 15px 左对齐；未勾选 `--text-secondary`，勾选 `--text-primary` |
+| 文字 | 等宽 16px 左对齐；未勾选 `--text-secondary`，勾选 `--text-primary` |
 | 交互 | 同 ToggleButton（点击切换勾选态） |
-| 使用处 | 新建工程对话框的拷贝策略（§8.5）；自动化参数选择器的行内复选沿用 §8.5 同规格绘制 |
+| 使用处 | 新建工程对话框的拷贝策略（§8.5）；音频设置弹窗的通道/MIDI 复选列表行（§8.4）；自动化参数选择器的行内复选沿用同规格绘制 |
 
 样式分派：`MixotypeLookAndFeel::drawToggleButton` 对命名（`setName`）为 `"CheckBox"` 的 ToggleButton 绘制此样式，其余走 §5.2 功能色分派。
 
@@ -233,7 +233,7 @@
 | 圆角 | 3px |
 | 内边距 | 4px 8px |
 | 背景/边框 | `--bg-surface` + 1px `--border-default` |
-| 文字 | `--text-primary`，等宽 14px |
+| 文字 | `--text-primary`，等宽 15px |
 | 箭头 | 右侧 10px 区域，6×4px chevron，`--text-secondary` |
 
 **下拉菜单**：背景 `--bg-elevated`；选中项 `--accent-muted`；文字 `--text-primary`；字体等宽 13px。
@@ -592,11 +592,13 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 元素 | 规范 |
 |------|------|
 | 窗口 | **自定义风格窗体 ChromeWindow**（§5.13）标题 "Audio Settings"、640×520、可调整大小（无右下角缩放手柄） |
-| 面板内边距 | 20px（`--space-5`） |
-| 状态栏 | `--bg-surface` 底、3px 圆角（标签外扩 8×4px）、等宽 15px Bold；内容：采样率/缓冲/输出延迟/输入延迟 |
-| 设备选择 | JUCE `AudioDeviceSelectorComponent`（内嵌，样式随全局 LAF） |
+| 内容底 | `--bg-elevated`（表单页统一，§8.8） |
+| 状态栏 | `--bg-surface` 底、3px 圆角（标签外扩 8×4px）、等宽 **16px** Bold `--text-primary`；内容：采样率/缓冲/输出延迟/输入延迟（紧凑单行文案，完整数值见表单各行） |
+| 设备表单 | **自研表单行**（§8.8 统一规范，替代 JUCE `AudioDeviceSelectorComponent`）：设备类型（仅存在多个后端时）/ 输出设备 + "Test" 按钮 / 输入设备 + 实时输入电平表 / 活动输出·输入通道复选列表（立体声对，§5.2b）/ "Show advanced settings..." 开关（展开采样率、缓冲两行与设备自带 Control Panel / Reset Device 按钮）/ 活动 MIDI 输入复选列表 |
+| 输入电平表 | 20Hz 轮询设备输入电平；`--bg-surface` 底 + `--state-success` 填充（`drawLevelMeter`，§9.2） |
+| 错误提示 | 设备打开/配置失败经 `MessageDialog::showWarning` 弹出（与全局弹窗一致） |
 
-> 未 1:1 复刻原型的表单行（该组件自带完整设备管理逻辑，保持原生组件避免破坏功能）。
+设备逻辑（枚举、配置应用、通道启用的 min/max 约束、MIDI 启用）自 JUCE 组件完整移植，行为不变；行布局与文字规格遵循 §8.8。
 
 ### 8.5 其他弹窗/浮层
 
@@ -608,8 +610,8 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 工具提示 | `--bg-elevated` 底 + `--border-default` 描边 |
 | 插件浮动窗口（PluginWindow） | **自定义风格窗体 ChromeWindow**（§5.13）：标题栏品牌字后显示插件名，可缩放（右下角手柄）；内容 = 插件 editor（resizeToFit，尺寸跟随插件 UI） |
 | 启动开屏页（StartupWindow） | 560×340、原生标题栏；控制台文本区等宽 15px、独立深底 `#101018`、无边框；逐行输出启动序列日志 |
-| 新建工程对话框（NewProjectDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 480×330；表单行 = 标签 110px（等宽 15px 次要色）+ 控件（TextEditor/ComboBox 15px）；工程名 TextEditor（§5.8）；位置 Label（surface 底、15px 文字）+ "Browse..." 按钮（目录 FileChooser）；采样率 ComboBox（44.1/48/88.2/96 kHz，预选当前设备率）；位深 ComboBox（16/24/32，默认 24）；拷贝策略 CheckBox（§5.2b "Copy imported audio into the project folder"，默认勾选）；底部 "Cancel" / "Create Project"（accent 选中态） |
-| 导出对话框（ExportDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 500×320；表单行 = 标签 110px（等宽 15px 次要色）+ 控件（TextEditor 15px）；输出文件 TextEditor + "Browse..."（*.wav 保存）；范围 ComboBox（Whole Project / Loop Region，无循环时禁用）；位深 ComboBox（默认工程位深）；采样率 ComboBox（首项 "Project (N Hz)" + 44.1/48/88.2/96 kHz，默认跟随工程）；底部 "Cancel" / "Export"。默认路径 `<工程目录>/Export/<工程名>.wav`（未保存工程 = 用户主目录） |
+| 新建工程对话框（NewProjectDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 480×330；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px/ComboBox 15px，§8.8）；工程名 TextEditor（§5.8）；位置 Label（surface 底、16px 文字）+ "Browse..." 按钮（目录 FileChooser）；采样率 ComboBox（44.1/48/88.2/96 kHz，预选当前设备率）；位深 ComboBox（16/24/32，默认 24）；拷贝策略 CheckBox（§5.2b "Copy imported audio into the project"，默认勾选）；底部 "Cancel" / "Create"（accent 选中态） |
+| 导出对话框（ExportDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 500×320；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px，§8.8）；输出文件 TextEditor + "Browse..."（*.wav 保存）；范围 ComboBox（Whole Project / Loop Region，无循环时禁用）；位深 ComboBox（默认工程位深）；采样率 ComboBox（首项 "Project (N Hz)" + 44.1/48/88.2/96 kHz，默认跟随工程）；底部 "Cancel" / "Export"。默认路径 `<工程目录>/Export/<工程名>.wav`（未保存工程 = 用户主目录） |
 
 ### 8.6 轨道色派生（TrackColor）
 
@@ -630,6 +632,22 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 
 欢迎页全部文字为英文（与产品定位一致——AI 与开发者友好）。进入/退出：`MainContent::updateLayoutForProjectState` 依据 `ProjectManager::isProjectOpen()` 整体切换面板可见性；无工程时窗口标题仅 "Mixotype"（无工程名/脏标记）。实现位置 `src/UI/Windows/WelcomePage.{h,cpp}`。
 
+### 8.8 表单页统一规范（Form-Page Standard）
+
+"一系列信息与控件"型页面——**新建工程对话框、导出对话框、音频设置弹窗**——共用同一套行布局与文字规范；后续新增此类页面一律遵循：
+
+| 条款 | 规范 |
+|------|------|
+| 页面骨架 | ChromeWindow（§5.13）；内容底 `--bg-elevated`；内边距 20px（`--space-5`） |
+| 表单行结构 | 左标签列（**124px**）+ 8px（`--space-2`）间距 + 右控件列；行高 **28px**、控件高 **24px** 垂直居中、行距 8px |
+| 行标签 | 等宽 **16px**（`--text-md`）、`--text-primary`、**左对齐**（centredLeft）、行内垂直居中、不换行超宽截断 |
+| 控件内部文字 | 等宽、`--text-primary`、左对齐、禁止水平压缩（§3.3）：TextEditor 16px；ComboBox 15px（§5.3）；复选钮 16px（§5.2b） |
+| 控件底 | `--bg-surface` + 1px `--border-default` + 3px 圆角（按 §5 各控件规格） |
+| 信息/状态栏（如有） | `--bg-surface` 底、3px 圆角、等宽 16px Bold、`--text-primary` |
+| 操作按钮 | 对话框右下角右对齐：次要动作常态按钮 + 主动作 accent 常驻选中态；**按钮文字禁止缩小字号/压缩**（`drawButtonText` 最小缩放 1.0 单行绘制，§3.3）——显示不下以省略号截断，解决方式是缩短文案 |
+
+实现：共享辅助与常量在 `UiHelpers.h`（`styleFormLabel` / `layoutFormRow` / `formLabelWidth` / `formRowHeight`），三个页面统一引用；特殊行（按钮/电平表与控件共享控件列、复选列表）按同列常量手动布局。
+
 ---
 
 ## 9. 代码实现映射
@@ -646,9 +664,10 @@ void drawButtonBackground(...)          // TextButton 四状态 + 边框
 void drawToggleButton(...)              // 开关：功能色按文字分派（M/S/B/其他）
 void drawComboBox(...)                  // 下拉框 + 右侧窄箭头
 void positionComboBoxText(...)          // 文字让开箭头区
-juce::Font getComboBoxFont(...)         // 等宽 14px
+juce::Font getComboBoxFont(...)         // 等宽 15px
 void drawLinearSlider(...)              // 推子/横向滑杆（4px 轨道 + accent 填充 + 12px 滑块）
 void drawRotarySlider(...)              // 旋钮
+void drawLevelMeter(...)                // 音频设置输入电平表（§8.4：surface 底 + stateSuccess 填充）
 bool areScrollbarButtonsVisible()       // false（无箭头按钮）
 int getMinimumScrollbarThumbSize(...)   // 4px
 void drawScrollbar(...)                 // 滑槽/滑块透明度状态
@@ -665,8 +684,9 @@ void paintToolbarBackground(...)        // 面板底 + 底部 1px 分割线（�
 void paintToolbarButtonBackground(...)  // 空实现——模块整体非按钮（isBeingUsedAsAButton=false），控件各自绘制状态背景
 
 // 字体（§3）
-juce::Font getTextButtonFont(...)       // 按文字分派 13/14/15px
+juce::Font getTextButtonFont(...)       // 按文字分派 14/15px
 juce::Font getPopupMenuFont()           // 等宽 15px
+void drawButtonText(...)                // 按钮文字：最小缩放 1.0 单行（禁止压缩/缩小字号），超宽省略号截断（§3.3/§8.8）
 
 // 自定义窗体标题栏（§5.13）
 void drawDocumentWindowTitleBar(...)    // 面板底 + 底部 1px 分割线 + 产品图标（setIcon 传入）+ 主题色 "Mixotype" + 窗口名
@@ -698,6 +718,7 @@ add_custom_command(TARGET Mixotype POST_BUILD
 - [ ] 颜色/间距/字号引用 LAF 常量，无魔法数值
 - [ ] 控件状态（常态/悬停/按下/选中）符合 §2.6
 - [ ] 布局尺寸遵循 §6（含栅格 4px 倍数）
+- [ ] 表单页（信息+控件型页面）遵循 §8.8（标签列 110px / 行高 28px / 左对齐标签，走 UiHelpers）
 - [ ] 长文本不压缩、截断显示（§3.3）
 - [ ] 中文文本渲染正常（内嵌字体覆盖）
 - [ ] 高 DPI 下比例一致（相对布局而非固定像素堆叠）

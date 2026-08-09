@@ -1,27 +1,21 @@
 #include "ExportDialog.h"
 #include "MessageDialog.h"
 #include "../MixotypeLookAndFeel.h"
-
-namespace
-{
-    constexpr int rowHeight = 28;
-    constexpr int labelWidth = 110;
-}
+#include "../UiHelpers.h"
 
 //==============================================================================
-// Form content (the DocumentWindow's content component).
+// Form content (the DocumentWindow's content component). Row layout follows
+// the form-page standard (UiDesign.md §8.8) via UiHelpers.
 
 ExportDialog::Form::Form(ExportDialog& ownerRef)
     : owner(ownerRef)
 {
     // --- Output file row ---
     fileLabel.setText("Output File", juce::dontSendNotification);
-    fileLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
-    fileLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
-    fileLabel.setJustificationType(juce::Justification::centredLeft);
+    UiHelpers::styleFormLabel(fileLabel);
     addAndMakeVisible(fileLabel);
 
-    fileEditor.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
+    fileEditor.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontMd)); // §8.8
     fileEditor.setText(owner.defaultPath.getFullPathName());
     addAndMakeVisible(fileEditor);
 
@@ -31,9 +25,7 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
 
     // --- Range row ---
     rangeLabel.setText("Range", juce::dontSendNotification);
-    rangeLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
-    rangeLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
-    rangeLabel.setJustificationType(juce::Justification::centredLeft);
+    UiHelpers::styleFormLabel(rangeLabel);
     addAndMakeVisible(rangeLabel);
 
     rangeBox.addItem("Whole Project", 1);
@@ -45,9 +37,7 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
 
     // --- Bit depth row ---
     bitDepthLabel.setText("Bit Depth", juce::dontSendNotification);
-    bitDepthLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
-    bitDepthLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
-    bitDepthLabel.setJustificationType(juce::Justification::centredLeft);
+    UiHelpers::styleFormLabel(bitDepthLabel);
     addAndMakeVisible(bitDepthLabel);
 
     bitDepthBox.addItem("16-bit", 16);
@@ -60,9 +50,7 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
 
     // --- Sample rate row ---
     sampleRateLabel.setText("Sample Rate", juce::dontSendNotification);
-    sampleRateLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
-    sampleRateLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
-    sampleRateLabel.setJustificationType(juce::Justification::centredLeft);
+    UiHelpers::styleFormLabel(sampleRateLabel);
     addAndMakeVisible(sampleRateLabel);
 
     // First item = follow the project sample rate (id 0), then fixed rates.
@@ -93,26 +81,18 @@ void ExportDialog::Form::resized()
     const auto area = getLocalBounds().reduced(MixotypeLookAndFeel::space5,
                                                MixotypeLookAndFeel::space5);
     int y = area.getY();
-    const auto row = [&](juce::Component& label, juce::Component& control)
-    {
-        label.setBounds(area.getX(), y, labelWidth, rowHeight);
-        control.setBounds(area.getX() + labelWidth + MixotypeLookAndFeel::space2,
-                          y + 2, area.getWidth() - labelWidth - MixotypeLookAndFeel::space2,
-                          rowHeight - 4);
-        y += rowHeight + MixotypeLookAndFeel::space2;
-    };
 
     // File: editor + browse button share the control column.
-    fileLabel.setBounds(area.getX(), y, labelWidth, rowHeight);
-    fileEditor.setBounds(area.getX() + labelWidth + MixotypeLookAndFeel::space2,
-                         y + 2, area.getWidth() - labelWidth - MixotypeLookAndFeel::space2 - 92,
-                         rowHeight - 4);
-    browseButton.setBounds(area.getRight() - 84, y, 84, rowHeight - 4);
-    y += rowHeight + MixotypeLookAndFeel::space2;
+    fileLabel.setBounds(area.getX(), y, UiHelpers::formLabelWidth, UiHelpers::formRowHeight);
+    fileEditor.setBounds(area.getX() + UiHelpers::formLabelWidth + MixotypeLookAndFeel::space2,
+                         y + 2, area.getWidth() - UiHelpers::formLabelWidth - MixotypeLookAndFeel::space2 - 92,
+                         UiHelpers::formRowHeight - 4);
+    browseButton.setBounds(area.getRight() - 84, y, 84, UiHelpers::formRowHeight - 4);
+    y += UiHelpers::formRowHeight + MixotypeLookAndFeel::space2;
 
-    row(rangeLabel, rangeBox);
-    row(bitDepthLabel, bitDepthBox);
-    row(sampleRateLabel, sampleRateBox);
+    y = UiHelpers::layoutFormRow(area, y, rangeLabel, rangeBox);
+    y = UiHelpers::layoutFormRow(area, y, bitDepthLabel, bitDepthBox);
+    y = UiHelpers::layoutFormRow(area, y, sampleRateLabel, sampleRateBox);
 
     const int buttonY = area.getBottom() - 30;
     cancelButton.setBounds(area.getRight() - 170, buttonY, 80, 28);

@@ -69,7 +69,7 @@ namespace
 
         g.setColour(button.getToggleState() ? MixotypeLookAndFeel::textColour
                                             : MixotypeLookAndFeel::textSecondary);
-        g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
+        g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontMd)); // form-page text (§8.8)
         g.drawText(button.getButtonText(), box.getRight() + 8, 0,
                    bounds.getWidth() - box.getRight() - 8, bounds.getHeight(),
                    juce::Justification::centredLeft);
@@ -344,8 +344,8 @@ void MixotypeLookAndFeel::positionComboBoxText(juce::ComboBox& box, juce::Label&
 
 juce::Font MixotypeLookAndFeel::getComboBoxFont(juce::ComboBox&)
 {
-    // Drop-down text (track/parameter names, may contain CJK): monospace 12px (spec §5.3)
-    return monoFont(fontSm);
+    // Drop-down text (track/parameter names, may contain CJK): monospace 15px (spec §5.3)
+    return monoFont(fontBase);
 }
 
 void MixotypeLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
@@ -417,6 +417,23 @@ void MixotypeLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int 
     g.setColour(textColour);
     g.drawLine(centre.x, centre.y, centre.x + radius * 0.6f * std::cos(angle),
                centre.y + radius * 0.6f * std::sin(angle), 2.0f);
+}
+
+void MixotypeLookAndFeel::drawLevelMeter(juce::Graphics& g, int width, int height, float level)
+{
+    // Audio-settings input meter (UiDesign.md §8.4): the JUCE default paints
+    // an off-palette green gradient; this renders the design colours instead
+    // (surface track + success-green fill, the §2.3 "ready" semantic).
+    const auto bounds = juce::Rectangle<int>(0, 0, width, height).reduced(1).toFloat();
+    g.setColour(surfaceColour);
+    g.fillRoundedRectangle(bounds, radiusSm);
+
+    const auto fillWidth = jlimit(0.0f, 1.0f, level) * bounds.getWidth();
+    if (fillWidth > 0.5f)
+    {
+        g.setColour(stateSuccess);
+        g.fillRoundedRectangle(bounds.withWidth(fillWidth), radiusSm);
+    }
 }
 
 bool MixotypeLookAndFeel::areScrollbarButtonsVisible()
@@ -562,6 +579,26 @@ juce::Font MixotypeLookAndFeel::getTextButtonFont(juce::TextButton& button, int)
 juce::Font MixotypeLookAndFeel::getPopupMenuFont()
 {
     return monoFont(fontBase);
+}
+
+void MixotypeLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& button,
+                                         bool, bool)
+{
+    // No horizontal compression and no font shrinking (UiDesign.md §8.8): the
+    // stock LookAndFeel_V2 implementation lets drawFittedText squeeze the
+    // text down to 70% to fit narrow buttons ("Create Project" in an 84px
+    // button ends up visually shrunk). Drawing with a minimum scale of 1.0
+    // renders over-wide texts at their natural width, truncated with an
+    // ellipsis — the fix is a shorter button text, not a smaller font.
+    const auto font = getTextButtonFont(button, button.getHeight());
+    g.setFont(font);
+    g.setColour(button.findColour(button.getToggleState() ? juce::TextButton::textColourOnId
+                                                          : juce::TextButton::textColourOffId)
+                    .withMultipliedAlpha(button.isEnabled() ? 1.0f : 0.5f));
+    g.drawFittedText(button.getButtonText(), button.getLocalBounds(),
+                     juce::Justification::centred,
+                     jmax(1, (int) (button.getHeight() / font.getHeight())),
+                     1.0f);
 }
 
 //==============================================================================

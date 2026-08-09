@@ -1,43 +1,34 @@
 #include "NewProjectDialog.h"
 #include "MessageDialog.h"
 #include "../MixotypeLookAndFeel.h"
-
-namespace
-{
-    // A form row: label on the left, control on the right (see Form::resized).
-    constexpr int rowHeight = 28;
-    constexpr int labelWidth = 110;
-}
+#include "../UiHelpers.h"
 
 //==============================================================================
 // Form content (the DocumentWindow's content component: sits below the title
-// bar, owns the widgets and their layout).
+// bar, owns the widgets and their layout). Row layout follows the form-page
+// standard (UiDesign.md §8.8) via UiHelpers.
 
 NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
     : owner(ownerRef)
 {
     // --- Name row ---
     nameLabel.setText("Project Name", juce::dontSendNotification);
-    nameLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
-    nameLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
-    nameLabel.setJustificationType(juce::Justification::centredLeft);
+    UiHelpers::styleFormLabel(nameLabel);
     addAndMakeVisible(nameLabel);
 
-    nameEditor.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
+    nameEditor.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontMd)); // §8.8
     nameEditor.setText("Untitled Project");
     nameEditor.setSelectAllWhenFocused(true);
     addAndMakeVisible(nameEditor);
 
     // --- Location row ---
     locationLabel.setText("Location", juce::dontSendNotification);
-    locationLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
-    locationLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
-    locationLabel.setJustificationType(juce::Justification::centredLeft);
+    UiHelpers::styleFormLabel(locationLabel);
     addAndMakeVisible(locationLabel);
 
     locationDir = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
     locationDisplay.setText(locationDir.getFullPathName(), juce::dontSendNotification);
-    locationDisplay.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
+    locationDisplay.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontMd)); // §8.8
     locationDisplay.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textColour);
     locationDisplay.setColour(juce::Label::backgroundColourId, MixotypeLookAndFeel::surfaceColour);
     locationDisplay.setJustificationType(juce::Justification::centredLeft);
@@ -50,9 +41,7 @@ NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
 
     // --- Sample rate row ---
     sampleRateLabel.setText("Sample Rate", juce::dontSendNotification);
-    sampleRateLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
-    sampleRateLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
-    sampleRateLabel.setJustificationType(juce::Justification::centredLeft);
+    UiHelpers::styleFormLabel(sampleRateLabel);
     addAndMakeVisible(sampleRateLabel);
 
     static const double rates[] = { 44100.0, 48000.0, 88200.0, 96000.0 };
@@ -68,9 +57,7 @@ NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
 
     // --- Bit depth row ---
     bitDepthLabel.setText("Bit Depth", juce::dontSendNotification);
-    bitDepthLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
-    bitDepthLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
-    bitDepthLabel.setJustificationType(juce::Justification::centredLeft);
+    UiHelpers::styleFormLabel(bitDepthLabel);
     addAndMakeVisible(bitDepthLabel);
 
     bitDepthBox.addItem("16-bit", 16);
@@ -81,8 +68,9 @@ NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
 
     // --- Copy-audio policy (default on: project stays self-contained) ---
     // Named "CheckBox" to opt into the checkbox style (UiDesign.md §5.2b).
+    // The label is short enough for the control column at 17px (§8.8).
     copyAudioToggle.setName("CheckBox");
-    copyAudioToggle.setButtonText("Copy imported audio into the project folder");
+    copyAudioToggle.setButtonText("Copy imported audio into the project");
     copyAudioToggle.setToggleState(true, juce::dontSendNotification);
     copyAudioToggle.setTooltip("When enabled, importing a file copies the ORIGINAL audio "
                                "into the project's Audio/ folder (the resampled audio is "
@@ -94,7 +82,9 @@ NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
     cancelButton.onClick = [this] { owner.confirmOrCancel(false); };
     addAndMakeVisible(cancelButton);
 
-    createButton.setButtonText("Create Project");
+    // "Create" rather than "Create Project": short enough to fit the 84px
+    // button at natural width (button text never shrinks, §8.8).
+    createButton.setButtonText("Create");
     createButton.onClick = [this] { owner.confirmOrCancel(true); };
     addAndMakeVisible(createButton);
 }
@@ -109,33 +99,24 @@ void NewProjectDialog::Form::resized()
     const auto area = getLocalBounds().reduced(MixotypeLookAndFeel::space5,
                                                MixotypeLookAndFeel::space5);
     int y = area.getY();
-    const auto row = [&](juce::Component& label, juce::Component& control)
-    {
-        label.setBounds(area.getX(), y, labelWidth, rowHeight);
-        control.setBounds(area.getX() + labelWidth + MixotypeLookAndFeel::space2,
-                          y + 2, area.getWidth() - labelWidth - MixotypeLookAndFeel::space2,
-                          rowHeight - 4);
-        y += rowHeight + MixotypeLookAndFeel::space2;
-    };
-
-    row(nameLabel, nameEditor);
+    y = UiHelpers::layoutFormRow(area, y, nameLabel, nameEditor);
 
     // Location: path display + browse button share the control column.
-    locationLabel.setBounds(area.getX(), y, labelWidth, rowHeight);
-    locationDisplay.setBounds(area.getX() + labelWidth + MixotypeLookAndFeel::space2,
-                              y + 2, area.getWidth() - labelWidth - MixotypeLookAndFeel::space2 - 92,
-                              rowHeight - 4);
-    browseButton.setBounds(area.getRight() - 84, y, 84, rowHeight - 4);
-    y += rowHeight + MixotypeLookAndFeel::space2;
+    locationLabel.setBounds(area.getX(), y, UiHelpers::formLabelWidth, UiHelpers::formRowHeight);
+    locationDisplay.setBounds(area.getX() + UiHelpers::formLabelWidth + MixotypeLookAndFeel::space2,
+                              y + 2, area.getWidth() - UiHelpers::formLabelWidth - MixotypeLookAndFeel::space2 - 92,
+                              UiHelpers::formRowHeight - 4);
+    browseButton.setBounds(area.getRight() - 84, y, 84, UiHelpers::formRowHeight - 4);
+    y += UiHelpers::formRowHeight + MixotypeLookAndFeel::space2;
 
-    row(sampleRateLabel, sampleRateBox);
-    row(bitDepthLabel, bitDepthBox);
+    y = UiHelpers::layoutFormRow(area, y, sampleRateLabel, sampleRateBox);
+    y = UiHelpers::layoutFormRow(area, y, bitDepthLabel, bitDepthBox);
 
     // Copy-audio toggle spans the control column (13px text like M/S buttons).
-    copyAudioToggle.setBounds(area.getX() + labelWidth + MixotypeLookAndFeel::space2,
-                              y, area.getWidth() - labelWidth - MixotypeLookAndFeel::space2,
-                              rowHeight);
-    y += rowHeight + MixotypeLookAndFeel::space2;
+    copyAudioToggle.setBounds(area.getX() + UiHelpers::formLabelWidth + MixotypeLookAndFeel::space2,
+                              y, area.getWidth() - UiHelpers::formLabelWidth - MixotypeLookAndFeel::space2,
+                              UiHelpers::formRowHeight);
+    y += UiHelpers::formRowHeight + MixotypeLookAndFeel::space2;
 
     // Buttons bottom-right.
     const int buttonY = area.getBottom() - 30;
