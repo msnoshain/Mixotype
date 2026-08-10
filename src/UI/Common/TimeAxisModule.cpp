@@ -12,6 +12,7 @@ namespace
     constexpr int slashW = 10;       // "/"
     constexpr int labelSnapW = 40;   // "Snap"
     constexpr int comboSnapW = 84;   // Snap drop-down
+    constexpr int snapNoneItemId = -1; // "<None>" item id (0 is dropped by JUCE ComboBox)
     constexpr int controlH = 24;     // controls uniformly 24px tall, vertically centred (6px padding top and bottom)
     constexpr int followW = 24;      // Follow square button 1:1
 
@@ -63,8 +64,10 @@ TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
     sigDenLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(sigDenLabel);
 
-    // Snap grid: off / 1/16 / 1/8 / 1/4 / 1/2 / bar
-    snapCombo.addItem("Snap: Off", 0);
+    // Snap grid: <None> / 1/16 / 1/8 / 1/4 / 1/2 / bar. JUCE ComboBox silently
+    // drops items with id 0, so the no-snap item uses id -1 and is translated
+    // back to snapDivisor 0 in the handler below.
+    snapCombo.addItem("<None>", snapNoneItemId);
     snapCombo.addItem("1/16", 16);
     snapCombo.addItem("1/8", 8);
     snapCombo.addItem("1/4", 4);
@@ -73,7 +76,8 @@ TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
     snapCombo.setSelectedId(4, juce::dontSendNotification); // default: 1/4 (matches the arrangement view)
     snapCombo.onChange = [this]
     {
-        if (onSnapChanged) onSnapChanged(snapCombo.getSelectedId());
+        if (onSnapChanged)
+            onSnapChanged(snapCombo.getSelectedId() == snapNoneItemId ? 0 : snapCombo.getSelectedId());
     };
     addAndMakeVisible(snapCombo);
     snapLabel.setText("Snap", juce::dontSendNotification);
