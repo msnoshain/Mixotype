@@ -1,7 +1,9 @@
 #pragma once
 #include <JuceHeader.h>
+#include <cmath>
 #include <functional>
 #include "../Audio/Engine.h"
+#include "../Audio/AutomationSystem.h"
 #include "../Utils/AudioCommandQueue.h"
 #include "MixotypeLookAndFeel.h"
 
@@ -67,5 +69,175 @@ namespace UiHelpers
                           y + 2, area.getWidth() - formLabelWidth - MixotypeLookAndFeel::space2,
                           formRowHeight - 4);
         return y + formRowHeight + MixotypeLookAndFeel::space2;
+    }
+
+    // ---- Value readout formatting & parsing (UiDesign.md §8.2) ----
+    // Shared by the mixer pan/fader readouts and the automation envelope
+    // editor's drag tip / point value box, so both show identical text and
+    // accept identical input.
+
+    // Pan readout text (UiDesign.md §8.2): "C" at centre, otherwise the side
+    // letter plus the rounded percent ("L34", "R84").
+    inline juce::String formatPanValue(float pan)
+    {
+        const int pct = (int) std::lround(std::fabs(pan) * 100.0f);
+        if (pct == 0)
+            return "C";
+        return (pan < 0.0f ? "L" : "R") + juce::String(pct);
+    }
+
+    // Fader readout text: dB value with an explicit sign, one decimal only
+    // when needed ("0dB", "-5dB", "-5.3dB", "+6dB"); "-inf" at full silence.
+    // The display floor is -70 dB, the fader's bottom segment floor.
+    inline juce::String formatFaderValue(float gain)
+    {
+        if (gain <= 1e-6f)
+            return "-inf";
+        const float db = juce::jmax(-70.0f, juce::jmin(6.0f, 20.0f * std::log10(gain)));
+        juce::String text;
+        const float whole = std::round(db);
+        if (db > 0.0f)
+            text = "+";
+        if (std::fabs(db - whole) < 0.05f)
+            text += juce::String((int) whole);
+        else
+            text += juce::String(db, 1);
+        return text + "dB";
+    }
+
+    // Parse a fader readout edit: a bare number or a number with an optional
+    // "dB" suffix, case-insensitive and space-insensitive ("-5", "5dB",
+    // "3.5 db"); values clamp to the fader range [+6 dB .. -70 dB], and
+    // "-inf" / "+inf" map to silence / full boost. Returns false (no change)
+    // on malformed input.
+    inline bool parseFaderInput(const juce::String& raw, float& gain)
+    {
+        auto text = raw.trim().toUpperCase();
+        text = text.removeCharacters(" \t");
+        if (text.endsWith("DB"))
+            text = text.dropLastCharacters(2);
+        if (text == "-INF")
+        {
+            gain = 0.0f;
+            return true;
+        }
+        if (text == "INF" || text == "+INF")
+        {
+            gain = 2.0f;
+            return true;
+        }
+        if (text.isEmpty() || !text.containsAnyOf("0123456789")
+            || !text.containsOnly("+-0123456789.eE"))
+            return false;
+        const float db = juce::jlimit(-70.0f, 6.0f, text.getFloatValue());
+        gain = db <= -70.0f ? 0.0f : std::pow(10.0f, db / 20.0f);
+        return true;
+    }
+
+    // Parse a pan readout edit: "C" for centre, or the side letter plus a
+    // percent ("L34", "r 84"), case-insensitive, spaces ignored, clamped to
+    // ±100%. Returns false (no change) on malformed input.
+    inline bool parsePanInput(const juce::String& raw, float& pan)
+    {
+        auto text = raw.trim().toUpperCase();
+        text = text.removeCharacters(" \t");
+        if (text == "C" || text == "0")
+        {
+            pan = 0.0f;
+            return true;
+        }
+        float sign;
+        if (text.startsWith("L"))
+        {
+            sign = -1.0f;
+            text = text.substring(1);
+        }
+        else if (text.startsWith("R"))
+        {
+            sign = 1.0f;
+            text = text.substring(1);
+        }
+        else
+        {
+            return false;
+        }
+        if (text.isEmpty() || !text.containsAnyOf("0123456789")
+            || !text.containsOnly("+-0123456789.eE"))
+            return false;
+        pan = sign * juce::jlimit(0.0f, 100.0f, text.getFloatValue()) / 100.0f;
+        return true;
+    }
+
+    // True for the mute-like automation params ("mute" and "send:<i>:mute"):
+    // a two-state curve (value >= 0.5 = on).
+    inline bool isMuteAutomationParam(const juce::String& paramId)
+    {
+        return paramId == "mute" || (paramId.startsWith("send:") && paramId.endsWith(":mute"));
+    }
+
+    // Readout text for one automation curve value (UiDesign.md §8.1). Volume
+    // params reuse the fader dB format (curve value 0.5 = 0 dB, 1.0 = +6 dB),
+    // pan the L/R/C format (curve value 0.5 = centre); mute shows On/Off and
+    // every other param (plugin / post-fader / send-mute) a rounded percent.
+    inline juce::String formatAutomationValue(const juce::String& paramId, float value)
+    {
+        if (isVolumeAutomationParam(paramId))
+            return formatFaderValue(value * 2.0f);
+        if (paramId == "pan")
+            return formatPanValue(value * 2.0f - 1.0f);
+        if (isMuteAutomationParam(paramId))
+            return value >= 0.5f ? "On" : "Off";
+        return juce::String(juce::jlimit(0, 100, (int) std::lround(value * 100.0f))) + "%";
+    }
+
+    // Parses a typed automation readout back into the curve value (0..1),
+    // the inverse of formatAutomationValue with the same input rules as the
+    // mixer readouts (UiDesign.md §8.2): volume takes dB ("-5.3", "5dB",
+    // "-inf"), pan takes L/R/C ("L34", "C"), mute On/Off/0/1, other params a
+    // percent (0-100, "%" optional). Returns false (no change) on malformed
+    // input.
+    inline bool parseAutomationValue(const juce::String& paramId, const juce::String& raw,
+                                     float& value)
+    {
+        if (isVolumeAutomationParam(paramId))
+        {
+            float gain;
+            if (!parseFaderInput(raw, gain))
+                return false;
+            value = gain / 2.0f;
+            return true;
+        }
+        if (paramId == "pan")
+        {
+            float pan;
+            if (!parsePanInput(raw, pan))
+                return false;
+            value = (pan + 1.0f) / 2.0f;
+            return true;
+        }
+        if (isMuteAutomationParam(paramId))
+        {
+            const auto text = raw.trim().toLowerCase();
+            if (text == "on" || text == "1")
+            {
+                value = 1.0f;
+                return true;
+            }
+            if (text == "off" || text == "0")
+            {
+                value = 0.0f;
+                return true;
+            }
+            return false;
+        }
+        auto text = raw.trim().toUpperCase();
+        text = text.removeCharacters(" \t");
+        if (text.endsWith("%"))
+            text = text.dropLastCharacters(1);
+        if (text.isEmpty() || !text.containsAnyOf("0123456789")
+            || !text.containsOnly("+-0123456789.eE"))
+            return false;
+        value = juce::jlimit(0.0f, 100.0f, text.getFloatValue()) / 100.0f;
+        return true;
     }
 }

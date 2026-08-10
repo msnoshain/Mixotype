@@ -7,6 +7,7 @@
 // itself in MixerPanel.cpp.
 #include "MixerPanel.h"
 #include "../MixotypeLookAndFeel.h"
+#include "../UiHelpers.h"
 #include "../../Utils/GainConversions.h"
 
 namespace
@@ -191,97 +192,6 @@ namespace
         owner.addAndMakeVisible(viewport);
     }
 
-    // Pan readout text (UiDesign.md §8.2): "C" at centre, otherwise the side
-    // letter plus the rounded percent ("L34", "R84").
-    juce::String formatPanValue(float pan)
-    {
-        const int pct = (int) std::lround(std::fabs(pan) * 100.0f);
-        if (pct == 0)
-            return "C";
-        return (pan < 0.0f ? "L" : "R") + juce::String(pct);
-    }
-
-    // Fader readout text: dB value with an explicit sign, one decimal only
-    // when needed ("0dB", "-5dB", "-5.3dB", "+6dB"); "-inf" at full silence.
-    // The display floor is -70 dB, the fader's bottom segment floor.
-    juce::String formatFaderValue(float gain)
-    {
-        if (gain <= 1e-6f)
-            return "-inf";
-        const float db = juce::jmax(-70.0f, juce::jmin(6.0f, 20.0f * std::log10(gain)));
-        juce::String text;
-        const float whole = std::round(db);
-        if (db > 0.0f)
-            text = "+";
-        if (std::fabs(db - whole) < 0.05f)
-            text += juce::String((int) whole);
-        else
-            text += juce::String(db, 1);
-        return text + "dB";
-    }
-
-    // Parse a fader readout edit: a bare number or a number with an optional
-    // "dB" suffix, case-insensitive and space-insensitive ("-5", "5dB",
-    // "3.5 db"); values clamp to the fader range [+6 dB .. -70 dB], and
-    // "-inf" / "+inf" map to silence / full boost. Returns false (no change)
-    // on malformed input.
-    bool parseFaderInput(const juce::String& raw, float& gain)
-    {
-        auto text = raw.trim().toUpperCase();
-        text = text.removeCharacters(" \t");
-        if (text.endsWith("DB"))
-            text = text.dropLastCharacters(2);
-        if (text == "-INF")
-        {
-            gain = 0.0f;
-            return true;
-        }
-        if (text == "INF" || text == "+INF")
-        {
-            gain = 2.0f;
-            return true;
-        }
-        if (text.isEmpty() || !text.containsAnyOf("0123456789")
-            || !text.containsOnly("+-0123456789.eE"))
-            return false;
-        const float db = juce::jlimit(-70.0f, 6.0f, text.getFloatValue());
-        gain = db <= -70.0f ? 0.0f : std::pow(10.0f, db / 20.0f);
-        return true;
-    }
-
-    // Parse a pan readout edit: "C" for centre, or the side letter plus a
-    // percent ("L34", "r 84"), case-insensitive, spaces ignored, clamped to
-    // ±100%. Returns false (no change) on malformed input.
-    bool parsePanInput(const juce::String& raw, float& pan)
-    {
-        auto text = raw.trim().toUpperCase();
-        text = text.removeCharacters(" \t");
-        if (text == "C" || text == "0")
-        {
-            pan = 0.0f;
-            return true;
-        }
-        float sign;
-        if (text.startsWith("L"))
-        {
-            sign = -1.0f;
-            text = text.substring(1);
-        }
-        else if (text.startsWith("R"))
-        {
-            sign = 1.0f;
-            text = text.substring(1);
-        }
-        else
-        {
-            return false;
-        }
-        if (text.isEmpty() || !text.containsAnyOf("0123456789")
-            || !text.containsOnly("+-0123456789.eE"))
-            return false;
-        pan = sign * juce::jlimit(0.0f, 100.0f, text.getFloatValue()) / 100.0f;
-        return true;
-    }
 }
 
 // Shared fader + pan setup for both strip types (track strips / master):
@@ -339,12 +249,12 @@ void MixerPanel::setupFaderAndPan(juce::Component& owner, ProjectManager& projec
         [getTrack]
         {
             auto* t = getTrack();
-            return t != nullptr ? formatPanValue(t->getPan()) : juce::String("C");
+            return t != nullptr ? UiHelpers::formatPanValue(t->getPan()) : juce::String("C");
         },
         [&projectManager, getTrack](const juce::String& text)
         {
             float pan;
-            if (!parsePanInput(text, pan))
+            if (!UiHelpers::parsePanInput(text, pan))
                 return false;
             ProjectManager::UndoScope scope(projectManager);
             if (auto* t = getTrack())
@@ -357,12 +267,12 @@ void MixerPanel::setupFaderAndPan(juce::Component& owner, ProjectManager& projec
         [getTrack]
         {
             auto* t = getTrack();
-            return t != nullptr ? formatFaderValue(t->getVolume()) : juce::String("-inf");
+            return t != nullptr ? UiHelpers::formatFaderValue(t->getVolume()) : juce::String("-inf");
         },
         [&projectManager, getTrack](const juce::String& text)
         {
             float gain;
-            if (!parseFaderInput(text, gain))
+            if (!UiHelpers::parseFaderInput(text, gain))
                 return false;
             ProjectManager::UndoScope scope(projectManager);
             if (auto* t = getTrack())
@@ -731,8 +641,8 @@ void MixerPanel::TrackStrip::updateFromTrack()
     // change through RPC, automation or a readout edit, so re-format the
     // text from the engine every tick (the overlay editor, a separate child,
     // is not disturbed).
-    panValueLabel.updateText(formatPanValue(track->getPan()));
-    faderValueLabel.updateText(formatFaderValue(track->getVolume()));
+    panValueLabel.updateText(UiHelpers::formatPanValue(track->getPan()));
+    faderValueLabel.updateText(UiHelpers::formatFaderValue(track->getVolume()));
 
     // Bypass state can change through other paths than the button itself
     // (the insert-slot right-click menu, RPC commands, the FX menu), so each
@@ -978,8 +888,8 @@ void MixerPanel::MasterStrip::refreshFromEngine()
     muteBtn.setToggleState(master->isMuted(), juce::dontSendNotification);
     soloBtn.setToggleState(master->isSoloed(), juce::dontSendNotification);
     // Value readouts are a projection of the engine (see updateFromTrack).
-    panValueLabel.updateText(formatPanValue(master->getPan()));
-    faderValueLabel.updateText(formatFaderValue(master->getVolume()));
+    panValueLabel.updateText(UiHelpers::formatPanValue(master->getPan()));
+    faderValueLabel.updateText(UiHelpers::formatFaderValue(master->getVolume()));
 
     // Bypass state can change through other paths than the button itself
     // (slot right-click menu, RPC commands, the FX menu), so each slot's

@@ -4,9 +4,11 @@
 #include "../../Audio/AutomationSystem.h"
 #include "../../App/ProjectManager.h"
 #include "../MixotypeLookAndFeel.h"
+#include "../RenameOverlay.h"
 #include "../../Utils/GainConversions.h"
 #include "../../Utils/ClipPeaks.h"
 #include <functional>
+#include <limits>
 #include <optional>
 
 // The arrangement view: one lane per track showing clip rectangles with
@@ -19,8 +21,11 @@
 //   - Ruler: click = seek, drag = select loop region, right-click = clear loop.
 //   - Clips: click to select, drag to move, drag edges to trim, right-click
 //     for a context menu (delete / duplicate / gain / fades), Delete to remove.
-//   - Automation: double-click to add a point, drag to move, right-click or
-//     Delete to remove (existing behaviour, now snap-aware).
+//   - Automation: double-click near the curve to add a point, drag to move
+//     (a floating readout follows the point while dragging; dragging cannot
+//     reorder points — the time stays between the neighbours), right-click a
+//     point to type its value (overlay text box, Enter/focus loss commits),
+//     Delete/Backspace removes the hovered point.
 //   - OS file drag & drop drops skeleton clips into the lane under the
 //     cursor immediately (loading icon; audio loads in the background, one
 //     file at a time); a new track (named after the file) is created when
@@ -166,6 +171,7 @@ private:
     struct HoverPoint
     {
         int trackId = -1;
+        int lane = -1; // lane index the point was hovered in (screen geometry)
         juce::String paramId;
         int pointIndex = -1;
         double time = 0.0;
@@ -180,6 +186,11 @@ private:
         int pointIndex = -1;
         double time = 0.0;
         float value = 0.0f;
+        // The drag cannot reorder points: the time is clamped to the gap
+        // between the neighbours captured at drag start (inclusive of the
+        // point's own start time, so the clamp never jumps the point).
+        double minTime = 0.0;
+        double maxTime = std::numeric_limits<double>::max();
     };
     std::unique_ptr<AutomationDragState> automationDrag;
 
@@ -221,6 +232,10 @@ private:
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ValueEditorWindow)
     };
     std::unique_ptr<ValueEditorWindow> valueEditor;
+
+    // Overlay text box for typing an automation point's value (right-click
+    // on a point; Enter / focus loss commits, same as the rename overlays).
+    RenameOverlay automationValueEditor;
 
     // Geometry helpers
     juce::Rectangle<int> contentRect() const;
@@ -319,6 +334,16 @@ private:
     void startAutomationDrag(const HoverPoint& point);
     void updateAutomationDrag(const juce::MouseEvent& e);
     void commitAutomationDrag();
+    // Opens the overlay value box over the point (right-click on a point).
+    void startAutomationValueEdit(const HoverPoint& point);
+    // The on-screen envelope polyline for a curve, shared by the drawing
+    // code and the double-click "near the curve" hit test so the insertable
+    // zone is exactly the painted line (flat lead-in / tail-out outside the
+    // first and last point, segments clipped to the viewport).
+    std::vector<juce::Point<float>> envelopeVertices(int lane,
+                                                     const std::vector<AutomationPoint>& points,
+                                                     const juce::String& paramId,
+                                                     float viewWidth) const;
 
     void startClipDrag(int trackId, int clipIndex, bool onLeft, bool onRight, float mouseX);
     void updateClipDrag(const juce::MouseEvent& e);

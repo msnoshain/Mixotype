@@ -4,6 +4,7 @@
 // stays focused on state, layout and interaction dispatch.
 #include "ArrangementView.h"
 #include "../MixotypeLookAndFeel.h"
+#include "../UiHelpers.h"
 #include <algorithm>
 #include <cmath>
 
@@ -412,58 +413,17 @@ void ArrangementView::drawAutomation(juce::Graphics& g, Track& track, int lane,
     // straight screen segments are exactly the interpolation the engine
     // applies — sampling a value-space interpolation through the nonlinear
     // volume mapping would bow the segments into curves. Outside the first
-    // and last point the line stays flat (interpolation clamps there).
-    juce::Path line;
-    bool started = false;
-    const auto addToPath = [&line, &started](float x, float y)
-    {
-        if (!started) { line.startNewSubPath(x, y); started = true; }
-        else line.lineTo(x, y);
-    };
-
+    // and last point the line stays flat (interpolation clamps there). The
+    // vertices come from envelopeVertices, shared with the double-click hit
+    // test, so the insertable zone is exactly the painted line.
     const float viewWidth = (float) content.getWidth();
-    if (!points.empty())
+    juce::Path line;
+    const auto vertices = envelopeVertices(lane, points, paramId, viewWidth);
+    if (!vertices.empty())
     {
-        // Flat lead-in from the viewport edge to the first point.
-        const float xFirst = sampleToX((juce::int64) points.front().time);
-        const float yFirst = yForValue(lane, points.front().value, paramId);
-        if (xFirst > 0.0f)
-            addToPath(0.0f, yFirst);
-
-        for (int i = 0; i + 1 < (int) points.size(); ++i)
-        {
-            float x0 = sampleToX((juce::int64) points[i].time);
-            float y0 = yForValue(lane, points[i].value, paramId);
-            float x1 = sampleToX((juce::int64) points[i + 1].time);
-            float y1 = yForValue(lane, points[i + 1].value, paramId);
-
-            if (x1 <= x0)        continue; // degenerate (duplicate-time) pair
-            if (x1 <= 0.0f)      continue; // segment entirely left of the viewport
-            if (x0 >= viewWidth) break;    // the rest lies right of the viewport
-
-            // Clip to the viewport, sliding y along the segment.
-            if (x0 < 0.0f)
-            {
-                y0 += (0.0f - x0) / (x1 - x0) * (y1 - y0);
-                x0 = 0.0f;
-            }
-            if (x1 > viewWidth)
-            {
-                y1 = y0 + (viewWidth - x0) / (x1 - x0) * (y1 - y0);
-                x1 = viewWidth;
-            }
-            addToPath(x0, y0);
-            addToPath(x1, y1);
-        }
-
-        // Flat tail-out from the last point to the viewport edge.
-        const float xLast = sampleToX((juce::int64) points.back().time);
-        const float yLast = yForValue(lane, points.back().value, paramId);
-        if (xLast < viewWidth)
-        {
-            addToPath(juce::jmax(0.0f, xLast), yLast);
-            addToPath(viewWidth, yLast);
-        }
+        line.startNewSubPath(vertices.front());
+        for (int i = 1; i < (int) vertices.size(); ++i)
+            line.lineTo(vertices[i]);
     }
 
     g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.8f));
@@ -489,6 +449,87 @@ void ArrangementView::drawAutomation(juce::Graphics& g, Track& track, int lane,
         g.setColour(MixotypeLookAndFeel::textColour);
         g.drawEllipse(pointRect, 1.0f);
     }
+
+    // Drag readout: while a point is being dragged, a small floating box
+    // next to it shows the parameter's value in the mixer readout format
+    // (UiDesign.md §8.2; tooltip style: elevated background + default
+    // border, §8.5). Drawn last so it sits above the envelope.
+    if (automationDrag != nullptr && automationDrag->trackId == track.getId()
+        && automationDrag->paramId == paramId)
+    {
+        const float px = sampleToX((juce::int64) automationDrag->time);
+        const float py = yForValue(lane, automationDrag->value, paramId);
+        const auto text = UiHelpers::formatAutomationValue(paramId, automationDrag->value);
+        const auto font = MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs);
+        auto tip = juce::Rectangle<float>(px + 10.0f, py - 22.0f,
+                                          juce::GlyphArrangement::getStringWidth(font, text) + 14.0f,
+                                          18.0f);
+        tip = tip.getIntersection(juce::Rectangle<float>(content.getX(), content.getY(),
+                                                         content.getWidth(), content.getHeight()));
+        g.setColour(MixotypeLookAndFeel::elevatedColour);
+        g.fillRoundedRectangle(tip, MixotypeLookAndFeel::radiusSm);
+        g.setColour(MixotypeLookAndFeel::borderColour);
+        g.drawRoundedRectangle(tip, MixotypeLookAndFeel::radiusSm, 1.0f);
+        g.setColour(MixotypeLookAndFeel::textSecondary);
+        g.setFont(font);
+        g.drawText(text, tip, juce::Justification::centred);
+    }
+}
+
+std::vector<juce::Point<float>> ArrangementView::envelopeVertices(
+    int lane, const std::vector<AutomationPoint>& points,
+    const juce::String& paramId, float viewWidth) const
+{
+    // The painted envelope polyline, exactly as drawAutomation strokes it:
+    // flat lead-in from the viewport edge to the first point (when it is on
+    // screen), the point-to-point segments clipped to the viewport, and a
+    // flat tail-out from the last point to the viewport edge. Y is the
+    // parameter-specific mapping (dB for volume), so the vertices ARE the
+    // engine's interpolation sampled at the point times.
+    std::vector<juce::Point<float>> vertices;
+    if (points.empty())
+        return vertices;
+
+    const float xFirst = sampleToX((juce::int64) points.front().time);
+    const float yFirst = yForValue(lane, points.front().value, paramId);
+    if (xFirst > 0.0f)
+        vertices.emplace_back(0.0f, yFirst);
+
+    for (int i = 0; i + 1 < (int) points.size(); ++i)
+    {
+        float x0 = sampleToX((juce::int64) points[i].time);
+        float y0 = yForValue(lane, points[i].value, paramId);
+        float x1 = sampleToX((juce::int64) points[i + 1].time);
+        float y1 = yForValue(lane, points[i + 1].value, paramId);
+
+        if (x1 <= x0)        continue; // degenerate (duplicate-time) pair
+        if (x1 <= 0.0f)      continue; // segment entirely left of the viewport
+        if (x0 >= viewWidth) break;    // the rest lies right of the viewport
+
+        // Clip to the viewport, sliding y along the segment.
+        if (x0 < 0.0f)
+        {
+            y0 += (0.0f - x0) / (x1 - x0) * (y1 - y0);
+            x0 = 0.0f;
+        }
+        if (x1 > viewWidth)
+        {
+            y1 = y0 + (viewWidth - x0) / (x1 - x0) * (y1 - y0);
+            x1 = viewWidth;
+        }
+        vertices.emplace_back(x0, y0);
+        vertices.emplace_back(x1, y1);
+    }
+
+    // Flat tail-out from the last point to the viewport edge.
+    const float xLast = sampleToX((juce::int64) points.back().time);
+    const float yLast = yForValue(lane, points.back().value, paramId);
+    if (xLast < viewWidth)
+    {
+        vertices.emplace_back(juce::jmax(0.0f, xLast), yLast);
+        vertices.emplace_back(viewWidth, yLast);
+    }
+    return vertices;
 }
 
 void ArrangementView::drawLoopRegion(juce::Graphics& g, juce::Rectangle<int> content)

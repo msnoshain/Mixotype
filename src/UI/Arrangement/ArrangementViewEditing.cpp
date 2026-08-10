@@ -96,15 +96,13 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
     // not start a clip drag.
     if (hover != nullptr)
     {
+        // Left-drag moves the point; right-click opens the value text box
+        // (typing a readout, Enter / focus loss commits). The delete path is
+        // the Delete/Backspace key on a hovered point.
         if (e.mods.isRightButtonDown())
-        {
-            ProjectManager::UndoScope scope(projectManager);
-            enqueueAutomationRemovePoint(hover->trackId, hover->paramId, hover->pointIndex);
-        }
+            startAutomationValueEdit(*hover);
         else
-        {
             startAutomationDrag(*hover);
-        }
         return;
     }
 
