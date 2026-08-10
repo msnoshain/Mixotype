@@ -125,7 +125,7 @@ src/
 │   │   ├── MixerStrips.cpp       # TrackStrip/MasterStrip：构建、布局、引擎状态同步、FX 菜单
 │   │   └── MixerStripComponents.cpp # 槽位组件：insert/send 槽、加号按钮、分割条与拖拽
 │   ├── TrackList/                # 左侧轨道列表
-│   │   ├── TrackPanel.h/cpp      # 轨道列表（悬浮表头：行与 lane 对齐、垂直滚动同步、rowsHost 容器裁剪滑出行；三行式轨道头：名称 / M-S toggle（与混音台绑定引擎 mute/solo）/ 自动化下拉框 + 加号按钮）
+│   │   ├── TrackPanel.h/cpp      # 轨道列表（悬浮表头：行与 lane 对齐、垂直滚动同步、rowsHost 容器裁剪滑出行；分级显示轨道头：名称永远显示 / M-S toggle（与混音台绑定引擎 mute/solo）行高 <60px 隐藏 / 自动化下拉框 + 加号按钮行高 <92px 隐藏；行间 border 拖拽逐轨调高）
 │   │   └── ColorPicker.h/cpp     # 轨道颜色选择
 │   ├── Browser/                  # 插件浏览器
 │   │   └── PluginBrowser.h/cpp   # 插件浏览器（三模式 + 搜索）

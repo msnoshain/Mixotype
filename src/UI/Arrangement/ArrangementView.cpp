@@ -56,7 +56,18 @@ ArrangementView::~ArrangementView() { stopTimer(); }
 
 int ArrangementView::laneForY(float y) const
 {
-    return (int) ((y - rulerHeight + verticalScroll) / laneHeight);
+    // Cumulative lane heights (per-track overrides): binary search the lane
+    // tops. Positions above the first lane read as lane 0; beyond the last
+    // lane the result is the track count ("a new track is appended there",
+    // used by the drop preview).
+    const double pos = (double) y - rulerHeight + verticalScroll;
+    if (laneTops.empty() || pos < 0.0)
+        return 0;
+    const double totalH = laneTops.back() + laneHeights.back();
+    if (pos >= totalH)
+        return (int) laneTops.size();
+    return (int) (std::upper_bound(laneTops.begin(), laneTops.end(), pos)
+                  - laneTops.begin()) - 1;
 }
 
 Track* ArrangementView::trackForLane(int lane) const
@@ -109,8 +120,9 @@ juce::int64 ArrangementView::projectEnd() const
 
 juce::Rectangle<int> ArrangementView::laneRectFor(int lane, juce::Rectangle<int> content) const
 {
-    return juce::Rectangle<int>(0, rulerHeight + (int) (lane * laneHeight) - (int) verticalScroll,
-                                content.getWidth(), (int) laneHeight);
+    return juce::Rectangle<int>(0, rulerHeight + (int) std::round(laneTopAt(lane))
+                                    - (int) verticalScroll,
+                                content.getWidth(), (int) std::round(laneHeightAt(lane)));
 }
 
 bool ArrangementView::findClipAt(juce::Point<float> pos, int& clipIndexOut,
@@ -243,7 +255,67 @@ void ArrangementView::setLaneHeight(double height)
         return;
     // Keep the top-most visible lane anchored (same math as
     // zoomTrackHeightAround).
-    zoomTrackHeightAround(height / laneHeight, juce::jmax(0, (int) (verticalScroll / laneHeight)));
+    zoomTrackHeightAround(height / laneHeight, laneForY((float) (rulerHeight + 1)));
+}
+
+void ArrangementView::setLaneHeightOverride(int trackId, double height)
+{
+    // Border drag in the track panel: the requested absolute height becomes
+    // a factor of the uniform base, so the Height slider / wheel zoom scale
+    // every track and keep the per-track differences. Clamped to the
+    // lane-height range.
+    const double factor = juce::jlimit(minLaneHeight / laneHeight, maxLaneHeight / laneHeight,
+                                       height / laneHeight);
+    laneHeightFactors[trackId] = factor;
+    rebuildLaneHeights();
+    resized(); // re-syncs the scrollbar ranges (content height changed)
+    repaint();
+}
+
+void ArrangementView::rebuildLaneHeights()
+{
+    const auto tracks = engine.getAllTracks();
+
+    // Track add/remove: prune the factors of deleted tracks (they would
+    // otherwise accumulate forever) and extend to the new lane count.
+    bool orderChanged = cachedTrackIds.size() != tracks.size();
+    if (!orderChanged)
+        for (int i = 0; i < (int) tracks.size(); ++i)
+            if (cachedTrackIds[(size_t) i] != tracks[i]->getId())
+            {
+                orderChanged = true;
+                break;
+            }
+    if (orderChanged)
+    {
+        cachedTrackIds.clear();
+        cachedTrackIds.reserve(tracks.size());
+        for (auto* t : tracks)
+            cachedTrackIds.push_back(t->getId());
+        for (auto it = laneHeightFactors.begin(); it != laneHeightFactors.end();)
+        {
+            bool alive = false;
+            for (auto* t : tracks)
+                if (t->getId() == it->first) { alive = true; break; }
+            if (alive)
+                ++it;
+            else
+                it = laneHeightFactors.erase(it);
+        }
+    }
+
+    // Effective per-lane heights + cumulative content-space tops.
+    laneHeights.resize(tracks.size());
+    laneTops.resize(tracks.size());
+    double top = 0.0;
+    for (int i = 0; i < (int) tracks.size(); ++i)
+    {
+        laneTops[(size_t) i] = top;
+        const auto it = laneHeightFactors.find(tracks[i]->getId());
+        laneHeights[(size_t) i] = laneHeight
+            * (it != laneHeightFactors.end() ? it->second : 1.0);
+        top += laneHeights[(size_t) i];
+    }
 }
 
 //==============================================================================
@@ -258,9 +330,25 @@ void ArrangementView::paint(juce::Graphics& g)
     drawRuler(g, content);
 
     const auto tracks = engine.getAllTracks();
-    const int firstLane = juce::jmax(0, (int) (verticalScroll / laneHeight));
-    const int lastLane = juce::jmin((int) tracks.size() - 1,
-        (int) ((verticalScroll + content.getHeight() - rulerHeight) / laneHeight) + 1);
+    // Visible lane range: walk the cumulative lane tops (per-track heights
+    // make the old division impossible); lanes fully above the view are
+    // skipped, the first lane past the view bottom ends the walk. The walk
+    // is bounded by BOTH arrays: right after a track removal the rebuilt
+    // lane tops (next timer tick) can still be one track ahead of `tracks`.
+    const double viewBottom = verticalScroll
+        + (double) (content.getHeight() - rulerHeight);
+    const int laneCount = juce::jmin((int) laneTops.size(), (int) tracks.size());
+    int firstLane = laneCount, lastLane = -1;
+    for (int lane = 0; lane < laneCount; ++lane)
+    {
+        if (laneTops[(size_t) lane] + laneHeights[(size_t) lane] <= verticalScroll)
+            continue;
+        if (laneTops[(size_t) lane] >= viewBottom)
+            break;
+        if (firstLane == laneCount)
+            firstLane = lane;
+        lastLane = lane;
+    }
 
     // Clip the lanes below the ruler: a partially scrolled lane would
     // otherwise extend into the ruler area and cover it (the lanes are drawn
@@ -437,8 +525,9 @@ void ArrangementView::updateScrollbars()
     // Vertical: lane content height vs. the lanes viewport. Kept visible
     // whenever there is view room (like the horizontal bar) so the thumb is
     // always shown; with little content the thumb fills the bar.
-    const auto tracks = engine.getAllTracks();
-    const double contentH = (double) tracks.size() * laneHeight;
+    rebuildLaneHeights(); // lane add/remove or border-drag heights change
+    const double contentH = laneTops.empty() ? 0.0
+                                             : laneTops.back() + laneHeights.back();
     const double viewH = (double) (content.getHeight() - rulerHeight);
 
     vScrollBar.setVisible(viewH > 0.0);
@@ -466,6 +555,8 @@ void ArrangementView::zoomToFit()
     {
         const double viewH = contentRect().getHeight() - rulerHeight;
         laneHeight = juce::jlimit(minLaneHeight, maxLaneHeight, viewH / (double) tracks.size());
+        // Fit = uniform: clear the per-track adjustments.
+        laneHeightFactors.clear();
     }
     resized(); // re-syncs the scrollbars
     repaint();
@@ -483,10 +574,14 @@ void ArrangementView::zoomTrackHeightAround(double factor, int anchorLane)
     const double newLaneHeight = juce::jlimit(minLaneHeight, maxLaneHeight, laneHeight * factor);
     if (newLaneHeight == laneHeight)
         return;
-    const double oldTop = rulerHeight + anchorLane * laneHeight - verticalScroll;
+    // Uniform zoom: scale the base height only — the per-track factors keep
+    // the relative differences, so border-dragged tracks stay tuned across
+    // zooms. The anchor lane's screen position is preserved.
+    const double oldTop = laneTopAt(anchorLane);
     laneHeight = newLaneHeight;
-    verticalScroll = juce::jmax(0.0,
-        verticalScroll + (rulerHeight + anchorLane * laneHeight - verticalScroll) - oldTop);
+    rebuildLaneHeights();
+    const double newTop = laneTopAt(anchorLane);
+    verticalScroll = juce::jmax(0.0, verticalScroll + (newTop - oldTop));
     resized(); // re-syncs the scrollbars
     repaint();
 }

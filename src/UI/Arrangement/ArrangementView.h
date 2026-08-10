@@ -10,6 +10,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <unordered_map>
 
 // The arrangement view: one lane per track showing clip rectangles with
 // waveform thumbnails, the automation envelope for the selected parameter,
@@ -73,8 +74,17 @@ public:
     void zoomToFit();
     void zoomHorizontal(double factor);
 
-    // The lane height (track panel rows align to it).
-    double getLaneHeight() const { return laneHeight; }
+    // Lane geometry (track panel rows align to it): lane i corresponds to
+    // track i in engine order. Heights may differ per track (border drag in
+    // the track header, UiDesign.md §6.4): the effective height of a lane is
+    // the uniform base (Height slider / wheel zoom) times the track's factor.
+    double getLaneHeightAt(int lane) const { return laneHeightAt(lane); }
+    // Content-space top of a lane (below the ruler, unscrolled).
+    double getLaneTopAt(int lane) const { return laneTopAt(lane); }
+    // Sets the effective height of one track (border drag between two rows
+    // in the track panel); stored as a factor of the uniform base, clamped
+    // to the lane-height range.
+    void setLaneHeightOverride(int trackId, double height);
 
     // Scroll/zoom state consumed by the track panel so its rows stay glued
     // to the lanes (frozen-column look).
@@ -107,7 +117,10 @@ private:
     static constexpr int heightStripWidth = MixotypeLookAndFeel::heightStripWidth; // right strip: height slider + v-scrollbar
     static constexpr int zoomSliderWidth = 180;  // fixed width of the timeline zoom slider (§6.5)
     static constexpr int heightSliderHeight = 100; // fixed height of the track-height slider (§6.5)
-    static constexpr double minLaneHeight = 40.0;
+    // Min = the track name row (28px: 4px top margin + 24px text box,
+    // UiDesign.md §6.4): the name is the last control that hides when a
+    // track shrinks.
+    static constexpr double minLaneHeight = 28.0;
     static constexpr double maxLaneHeight = 320.0;
     // Zoom limits (samples per pixel); the strip slider uses the same range.
     static constexpr double minSamplesPerPixel = 50.0;
@@ -132,7 +145,16 @@ private:
     // View state
     double samplesPerPixel = 1000.0;
     juce::int64 viewStart = 0;
+    // Lane-height model: a uniform base (Height slider / Ctrl+Shift+wheel /
+    // zoom-to-fit) plus per-track factors (border drag in the track panel,
+    // setLaneHeightOverride). The effective per-lane heights and cumulative
+    // content-space tops below are rebuilt into laneHeights/laneTops from the
+    // base + factors + current track order, so geometry lookups stay O(1).
     double laneHeight = 100.0;
+    std::unordered_map<int, double> laneHeightFactors;
+    std::vector<double> laneHeights;
+    std::vector<double> laneTops;
+    std::vector<int> cachedTrackIds;   // last-synced track order (rebuild-on-change)
     double verticalScroll = 0.0;
     int snapDivisor = 4; // note divisor (0 = off); default 1/4, matching the transport bar
     bool followPlayhead = false;
@@ -262,7 +284,7 @@ private:
     // Y position of a lane's top edge (scroll-aware).
     float laneTopY(int lane) const
     {
-        return (float) (rulerHeight + lane * laneHeight - verticalScroll);
+        return (float) (rulerHeight + laneTopAt(lane) - verticalScroll);
     }
     // Automation value (0..1) for a y coordinate inside a lane; the single
     // source of truth for double-click adds and drags. Volume params use the
@@ -272,7 +294,7 @@ private:
     // other param maps its normalized value linearly onto the lane.
     float valueForY(int lane, float y, const juce::String& paramId) const
     {
-        const float usableH = (float) laneHeight - automationMargin * 2.0f;
+        const float usableH = (float) laneHeightAt(lane) - automationMargin * 2.0f;
         const float norm = juce::jlimit(0.0f, 1.0f,
             1.0f - (y - laneTopY(lane) - automationMargin) / usableH);
         return isVolumeAutomationParam(paramId) ? normalizedToGain(norm) / 2.0f : norm;
@@ -283,9 +305,22 @@ private:
     // for every other param.
     float yForValue(int lane, float v, const juce::String& paramId) const
     {
-        const float usableH = (float) laneHeight - automationMargin * 2.0f;
+        const float usableH = (float) laneHeightAt(lane) - automationMargin * 2.0f;
         const float mapped = isVolumeAutomationParam(paramId) ? gainToNormalized(v * 2.0f) : v;
         return laneTopY(lane) + automationMargin + (1.0f - mapped) * usableH;
+    }
+    // Effective height / content-space top of a lane; out-of-range lanes
+    // (stale track panel rows just after a track add/remove) fall back to
+    // the uniform base / 0 instead of reading past the arrays.
+    double laneHeightAt(int lane) const
+    {
+        return (lane >= 0 && lane < (int) laneHeights.size())
+            ? laneHeights[(size_t) lane] : laneHeight;
+    }
+    double laneTopAt(int lane) const
+    {
+        return (lane >= 0 && lane < (int) laneTops.size())
+            ? laneTops[(size_t) lane] : 0.0;
     }
     // Copies the clip at (trackId, clipIndex); false when it does not exist.
     bool getClip(int trackId, int clipIndex, Clip& out) const;
@@ -302,6 +337,10 @@ private:
     // Zoom controls
     void setSamplesPerPixel(double spp); // centre-anchored, clamped (strip slider)
     void setLaneHeight(double height);   // top-lane anchored (strip slider)
+    // Recomputes laneHeights/laneTops from the base + factors + current
+    // track order; prunes factors of deleted tracks (see rebuild-on-change
+    // in updateScrollbars).
+    void rebuildLaneHeights();
     // Zooms around an arbitrary anchor x (wheel / menu); clamped + repaints.
     void setSamplesPerPixelAround(double spp, float anchorX);
     // Track-height zoom keeping the lane under `anchorLane` fixed on screen.

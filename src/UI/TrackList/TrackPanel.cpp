@@ -292,31 +292,34 @@ void TrackPanel::layoutRows()
 {
     auto area = getLocalBounds();
 
-    const double laneH = arrangementView != nullptr ? arrangementView->getLaneHeight() : 100.0;
     const double vScroll = arrangementView != nullptr ? arrangementView->getVerticalScroll() : 0.0;
-    const double headerH = arrangementView != nullptr ? (double) arrangementView->getRulerHeight() : 26.0;
+    const int headerH = arrangementView != nullptr ? arrangementView->getRulerHeight() : 26;
 
     // The header (drawn by paint) is fixed; rows scroll only inside rowsHost
     // below it, so they can never cover the header.
-    rowsHost.setBounds(0, (int) headerH, area.getWidth(),
-                       area.getHeight() - (int) headerH);
+    rowsHost.setBounds(0, headerH, area.getWidth(), area.getHeight() - headerH);
 
     const double visibleBottom = (double) rowsHost.getHeight();
 
-    // Rows are absolute positions (lane * laneHeight - scroll) so they track
-    // the lanes. Each row keeps its full lane height — the widgets inside
-    // stay fixed within the row and only slide out of view (clipped by
-    // rowsHost's buffered image) when the row itself does.
+    // Rows are absolute positions tracking the lanes (row i ↔ lane i, both
+    // in engine order). Each row keeps its full lane height — which may
+    // differ per track (border drag in the header, UiDesign.md §6.4) — and
+    // the widgets inside stay fixed within the row, only sliding out of view
+    // (clipped by rowsHost's buffered image) when the row itself does.
+    cachedHeights.resize(rows.size());
     for (int i = 0; i < (int) rows.size(); ++i)
     {
         auto* row = rows[i].get();
-        const double rowTop = (double) i * laneH - vScroll;
+        const double laneH = arrangementView != nullptr ? arrangementView->getLaneHeightAt(i) : 100.0;
+        const double rowTop = arrangementView != nullptr
+            ? arrangementView->getLaneTopAt(i) - vScroll
+            : (double) i * 100.0 - vScroll;
         const bool visible = rowTop < visibleBottom && rowTop + laneH > 0.0;
         row->setVisible(visible);
         row->setBounds(0, (int) std::round(rowTop), rowsHost.getWidth(), (int) std::round(laneH));
+        cachedHeights[i] = laneH;
     }
 
-    cachedLaneHeight = laneH;
     cachedVerticalScroll = vScroll;
 }
 
@@ -334,11 +337,24 @@ void TrackPanel::timerCallback()
                          [](const auto& row) { return row->trackId; }))
         rebuildRows();
 
-    // Re-layout when the arrangement view's lane height or vertical scroll
-    // moved (wheel, scrollbar drag, zoom) so the rows stay glued to the lanes.
-    if (arrangementView != nullptr
-        && (arrangementView->getLaneHeight() != cachedLaneHeight
-            || arrangementView->getVerticalScroll() != cachedVerticalScroll))
+    // Re-layout when the arrangement view's vertical scroll moved or any
+    // lane height changed (border drag in the header, Height slider, wheel
+    // zoom) so the rows stay glued to the lanes. Per-lane heights make a
+    // single scalar cache insufficient.
+    bool layoutChanged = false;
+    if (arrangementView != nullptr)
+    {
+        if (arrangementView->getVerticalScroll() != cachedVerticalScroll)
+            layoutChanged = true;
+        const int n = juce::jmin((int) cachedHeights.size(), (int) rows.size());
+        for (int i = 0; i < n; ++i)
+            if (arrangementView->getLaneHeightAt(i) != cachedHeights[i])
+            {
+                layoutChanged = true;
+                break;
+            }
+    }
+    if (layoutChanged)
         layoutRows();
 
     repaint();
@@ -357,9 +373,11 @@ void TrackPanel::timerCallback()
 void TrackPanel::rebuildRows()
 {
     rows.clear();
-    for (auto* track : engine.getAllTracks())
+    const auto tracks = engine.getAllTracks();
+    for (int i = 0; i < (int) tracks.size(); ++i)
     {
-        auto row = std::make_unique<TrackRow>(track->getId(), *this);
+        auto row = std::make_unique<TrackRow>(tracks[i]->getId(), *this);
+        row->rowIndex = i;
         rowsHost.addAndMakeVisible(row.get());
         rows.push_back(std::move(row));
     }
@@ -478,60 +496,68 @@ void TrackPanel::TrackRow::paint(juce::Graphics& g)
 
 void TrackPanel::TrackRow::resized()
 {
-    // Three-row header (UiDesign.md §6.4): a 24px name row (colour-bar hit
-    // zone | track name), a 24px M/S row (32×24 toggles, the mixer's §5.2
-    // size) and a 24px combo row (automation combo + compact "+" add button),
-    // with 8px gaps between the rows; all three rows are left-aligned at the
-    // same 4px inset. Row height = lane height (40-320px); below 92px it
-    // falls back to a centred compact layout (name + add button + combo, no
-    // M/S) so the rows never overlap. Row-internal heights follow the font
-    // scale (UiDesign.md §3.2).
+    // Progressive-disclosure header (UiDesign.md §6.4): the controls stack
+    // at the top of the row — name row, M/S row (32×24 toggles, the mixer's
+    // §5.2 size), automation combo row (combo + compact "+" add button) —
+    // with 8px gaps, all left-aligned at the same 4px inset. The gates are
+    // checked against the FULL row height (before any row is removed). The
+    // track name never hides: the combo row disappears below 92px, the M/S
+    // row below 60px, and the minimum row height is the name row itself
+    // (28px), so the widgets can never overlap at any lane height.
     auto area = getLocalBounds();
     area.removeFromLeft(colourBarHitZone);
 
-    if (area.getHeight() >= 92)
+    const bool showMs = area.getHeight() >= minMSHeight;
+    const bool showCombo = area.getHeight() >= minFullHeight;
+
+    // Name row: a 28px block — 4px top margin, then the 24px text box (the
+    // text would otherwise hug the row's top edge); full width, 4px inset
+    // each side (left edge of the colour-bar hit zone).
+    auto nameRow = area.removeFromTop(nameRowHeight);
+    nameLabel.setBounds(nameRow.reduced(MixotypeLookAndFeel::space1, 0)
+                            .removeFromTop(nameTextHeight));
+
+    // M/S row: 32×24 toggles (UiDesign.md §5.2, same size as the mixer
+    // strips' buttons), left-aligned with an 8px gap between them. Hidden
+    // below 60px — the mixer strips still control mute/solo there.
+    if (showMs)
     {
-        auto nameRow = area.removeFromTop(24);
-        area.removeFromTop(MixotypeLookAndFeel::space2);    // 8px row gap
-        auto msRow = area.removeFromTop(24);
-        area.removeFromTop(MixotypeLookAndFeel::space2);    // 8px row gap
-        auto comboRow = area.removeFromTop(24);
-
-        // Name row: full width, 4px inset each side (left edge of the
-        // colour-bar hit zone).
-        nameLabel.setBounds(nameRow.reduced(MixotypeLookAndFeel::space1, 0));
-
-        // M/S row: 32×24 toggles (UiDesign.md §5.2, same size as the mixer
-        // strips' buttons), left-aligned with an 8px gap between them.
+        area.removeFromTop(MixotypeLookAndFeel::space2);
+        auto msRow = area.removeFromTop(msRowHeight);
         auto msArea = msRow.reduced(MixotypeLookAndFeel::space1, 0);
         muteBtn.setBounds(msArea.removeFromLeft(msBtnWidth));
         msArea.removeFromLeft(MixotypeLookAndFeel::space2);
         soloBtn.setBounds(msArea.removeFromLeft(msBtnWidth));
+        muteBtn.setVisible(true);
+        soloBtn.setVisible(true);
+    }
+    else
+    {
+        muteBtn.setVisible(false);
+        soloBtn.setVisible(false);
+    }
 
-        // Combo row: the automation combo spans the row width except the
-        // right-aligned "+" button (24px + 8px margin); the combo's left
-        // edge aligns with the rows above.
+    // Combo row: the automation combo spans the row width except the
+    // right-aligned "+" button (24px + 8px margin); the combo's left edge
+    // aligns with the rows above. Hidden below 92px — the selected curve
+    // stays active in the arrangement view either way.
+    if (showCombo)
+    {
+        area.removeFromTop(MixotypeLookAndFeel::space2);
+        auto comboRow = area.removeFromTop(comboRowHeight);
         auto comboArea = comboRow.reduced(MixotypeLookAndFeel::space1, 0);
         automationCombo.setBounds(comboArea.removeFromLeft(
             comboArea.getWidth() - (addBtnWidth + MixotypeLookAndFeel::space2)));
         addAutomationBtn.setBounds(comboArea.withSizeKeepingCentre(addBtnWidth, 22));
-
-        if (renameOverlay.isEditing())
-            renameOverlay.setBounds(nameLabel.getBounds());
-        return;
+        automationCombo.setVisible(true);
+        addAutomationBtn.setVisible(true);
+    }
+    else
+    {
+        automationCombo.setVisible(false);
+        addAutomationBtn.setVisible(false);
     }
 
-    // Short rows: centred compact layout (the widgets do not scale with the
-    // lane, so everything still fits at the minimum row height). The M/S
-    // buttons are omitted - the mixer strips still control mute/solo there.
-    auto block = area.withSizeKeepingCentre(area.getWidth(), 68);
-    block.removeFromRight(MixotypeLookAndFeel::space3); // breathing room
-    auto topStrip = block.removeFromTop(24);
-    addAutomationBtn.setBounds(topStrip.removeFromRight(addBtnWidth)
-                                   .withSizeKeepingCentre(addBtnWidth, 20));
-    nameLabel.setBounds(topStrip.reduced(4, 0));
-    block.removeFromTop(12);    // gap between the two lines
-    automationCombo.setBounds(block.removeFromTop(24));
     if (renameOverlay.isEditing())
         renameOverlay.setBounds(nameLabel.getBounds());
 }
@@ -597,6 +623,33 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
+    // Border drag (UiDesign.md §6.4): the top/bottom 4px of the row resize
+    // the track — dragging the bottom edge resizes THIS track, the top edge
+    // the track above (the border between the two rows; only row background
+    // and name-label events qualify — the name row sits at the top, so the
+    // label's forwarded coordinates map 1:1 onto the row's y range). The
+    // height follows the mouse in screen space (see mouseDrag). Consumes the
+    // click (a plain click in the zone does not select the row).
+    if (e.eventComponent == this || e.eventComponent == &nameLabel)
+    {
+        const int rowY = (e.eventComponent == this) ? e.getPosition().y
+                                                    : nameLabel.getY() + e.getPosition().y;
+        int resizeTrackId = -1;
+        if (rowY >= getHeight() - resizeZone)
+            resizeTrackId = trackId;                        // bottom edge
+        else if (rowY < resizeZone && rowIndex > 0)
+            resizeTrackId = owner.rows[rowIndex - 1]->trackId; // top edge: track above
+        if (resizeTrackId >= 0 && owner.arrangementView != nullptr)
+        {
+            const int targetLane = (resizeTrackId == trackId) ? rowIndex : rowIndex - 1;
+            resizeDrag = std::make_unique<ResizeDrag>(ResizeDrag{
+                resizeTrackId,
+                owner.arrangementView->getLaneHeightAt(targetLane),
+                e.getScreenY() });
+            return;
+        }
+    }
+
     // Clicking the swatch opens the colour picker (the change is delivered
     // asynchronously, so the undo action wraps the callback itself).
     // parentComponent is nullptr so the CallOutBox becomes a desktop window:
@@ -629,12 +682,60 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
     owner.repaintRows();
 }
 
+void TrackPanel::TrackRow::mouseDrag(const juce::MouseEvent& e)
+{
+    if (resizeDrag == nullptr || owner.arrangementView == nullptr)
+        return;
+
+    // The border follows the mouse: the resized track's height = the height
+    // at drag start + mouse travel (dragging down grows the track). The rows
+    // below shift with the border, so the mouse moves in screen space while
+    // the row's local y changes under it — hence the screen-space delta.
+    const double newHeight = resizeDrag->startHeight
+        + (double) (e.getScreenY() - resizeDrag->startScreenY);
+    owner.arrangementView->setLaneHeightOverride(resizeDrag->trackId, newHeight);
+    // Re-align the rows immediately (the 30 Hz timer would lag the drag).
+    owner.layoutRows();
+    owner.repaintRows();
+}
+
+void TrackPanel::TrackRow::mouseUp(const juce::MouseEvent&)
+{
+    resizeDrag.reset();
+}
+
+void TrackPanel::TrackRow::mouseMove(const juce::MouseEvent& e)
+{
+    // Resize cursor near the row's top/bottom borders — the border-drag
+    // affordance (transparent, cursor-only, like the panel-width handles).
+    // Only row background and name-label events qualify (the buttons and
+    // combo own their clicks, and the combo row's bottom edge can sit right
+    // on the resize zone at short rows).
+    bool nearBorder = false;
+    if (e.eventComponent == this || e.eventComponent == &nameLabel)
+    {
+        const int rowY = (e.eventComponent == this) ? e.getPosition().y
+                                                    : nameLabel.getY() + e.getPosition().y;
+        nearBorder = rowY < resizeZone || rowY >= getHeight() - resizeZone;
+    }
+    setMouseCursor(nearBorder ? juce::MouseCursor::UpDownResizeCursor
+                              : juce::MouseCursor::NormalCursor);
+}
+
+void TrackPanel::TrackRow::mouseExit(const juce::MouseEvent&)
+{
+    setMouseCursor(juce::MouseCursor::NormalCursor);
+}
+
 void TrackPanel::TrackRow::mouseDoubleClick(const juce::MouseEvent& e)
 {
     // The name label forwards its double-clicks here; double-clicks on the
     // row background right of the colour bar also rename. Events forwarded
     // from the widgets carry the WIDGET's coordinates, so they never count
-    // as a row click (the combo/button handle their own clicks).
+    // as a row click (the combo/button handle their own clicks). A double
+    // click that started a border drag must not open the rename overlay.
+    if (resizeDrag != nullptr)
+        return;
     if (e.eventComponent == &nameLabel
         || (e.eventComponent == this && e.getPosition().x >= colourBarHitZone))
         startRename();

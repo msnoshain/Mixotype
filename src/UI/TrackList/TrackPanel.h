@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "../../Audio/Engine.h"
 #include "../../App/ProjectManager.h"
+#include "../MixotypeLookAndFeel.h"
 #include "../RenameOverlay.h"
 #include <functional>
 
@@ -9,18 +10,21 @@ class AutomationDeleteWindow;
 class ArrangementView;
 
 // The track list on the left of the arrangement view: one row per track with
-// a colour bar (click to pick), a three-line header (track name, M/S buttons,
-// automation curve combo + add button), Right-clicking the list background
-// pops the add-track menu (Audio / Group); right-clicking a row pops the
-// track menu (delete track / delete automation curves). Clicking a row
-// selects the track (synced with the arrangement view via onTrackSelected).
-// The M/S buttons are projections of the engine state (synced at 30 Hz), the
-// same track mute/solo the mixer strips operate on.
+// a colour bar (click to pick) and a progressive-disclosure header (the
+// track name always; the M/S buttons below 56px rows; the automation curve
+// combo + add button below 88px rows — never overlapping, UiDesign.md §6.4).
+// Right-clicking the list background pops the add-track menu (Audio / Group);
+// right-clicking a row pops the track menu (delete track / delete automation
+// curves). Clicking a row selects the track (synced with the arrangement
+// view via onTrackSelected). The M/S buttons are projections of the engine
+// state (synced at 30 Hz), the same track mute/solo the mixer strips operate
+// on.
 //
 // The rows are laid out as a frozen column ("floating header"): each row is
-// exactly as tall as the corresponding lane in the arrangement view and
-// scrolls vertically in sync with it, while horizontal timeline scrolling
-// never moves this panel.
+// exactly as tall as the corresponding lane in the arrangement view (heights
+// may differ per track — the border between two rows drags to resize the
+// track above) and scrolls vertically in sync with it, while horizontal
+// timeline scrolling never moves this panel.
 class TrackPanel : public juce::Component,
                    public juce::Timer
 {
@@ -60,8 +64,11 @@ private:
     int selectedTrackId = -1;
 
     ArrangementView* arrangementView = nullptr;
-    double cachedLaneHeight = -1.0;     // last layout values; -1 forces the
-    double cachedVerticalScroll = -1.0; //   first layout
+    // Last layout values: per-row effective lane heights (rows align to the
+    // lanes, which may differ per track) and the vertical scroll; the timer
+    // re-lays out when either changed. Empty cache forces the first layout.
+    std::vector<double> cachedHeights;
+    double cachedVerticalScroll = -1.0;
     void layoutRows();
 
     // Holds the track rows below the header; buffered so rows that scroll
@@ -76,9 +83,17 @@ private:
         void paint(juce::Graphics& g) override;
         void resized() override;
         void mouseDown(const juce::MouseEvent& e) override;
+        void mouseDrag(const juce::MouseEvent& e) override;
+        void mouseUp(const juce::MouseEvent& e) override;
+        void mouseMove(const juce::MouseEvent& e) override;
+        void mouseExit(const juce::MouseEvent& e) override;
         void mouseDoubleClick(const juce::MouseEvent& e) override;
 
         int trackId;
+        // This row's index in the panel's rows (== the lane index in the
+        // arrangement view, both in engine order); the row above owns the
+        // track the top-edge border drag resizes.
+        int rowIndex = -1;
 
         // Refreshes the automation combo / M-S buttons from the track
         // (enabled/selected params, mute/solo); called by the panel's 30 Hz
@@ -107,6 +122,38 @@ private:
         // M/S toggle width (height fills the 24px row): matches the mixer
         // strip buttons (UiDesign.md §5.2, 32×24).
         static constexpr int msBtnWidth = 32;
+
+        // Progressive-disclosure layout (UiDesign.md §6.4): the controls
+        // stack at the top of the row — name row, 24px M/S row, 24px
+        // automation combo row with 8px gaps. The track name never hides; the
+        // automation combo row disappears below 92px and the M/S row below
+        // 60px, so the widgets can never overlap. The minimum row height is
+        // the name row itself.
+        static constexpr int nameTextHeight = 24;   // the track name text box
+        static constexpr int nameRowHeight = nameTextHeight + MixotypeLookAndFeel::space1; // 28: 4px top margin + text box
+        static constexpr int msRowHeight = 24;
+        static constexpr int comboRowHeight = 24;
+        static constexpr int minMSHeight = nameRowHeight + MixotypeLookAndFeel::space2
+                                           + msRowHeight;
+        static constexpr int minFullHeight = minMSHeight + MixotypeLookAndFeel::space2
+                                             + comboRowHeight;
+
+        // Border-drag grab zone at the row's top/bottom edge (4px, the same
+        // transparent cursor-only affordance as the panel-width handles):
+        // dragging the bottom edge resizes THIS track, the top edge the
+        // track above (UiDesign.md §6.4).
+        static constexpr int resizeZone = 4;
+
+        // Active border drag (track height resize). The height follows the
+        // mouse in SCREEN space: the rows below shift while the border is
+        // dragged, so the row's local y moves under the cursor.
+        struct ResizeDrag
+        {
+            int trackId = -1;
+            double startHeight = 0.0;
+            int startScreenY = 0;
+        };
+        std::unique_ptr<ResizeDrag> resizeDrag;
 
         // Last combo item set (enabled params) and last selection synced to
         // the track. Rebuild / re-sync only on change (see syncFromTrack).
