@@ -386,8 +386,23 @@ private:
     }
     double laneTopAt(int lane) const
     {
-        return (lane >= 0 && lane < (int) laneTops.size())
-            ? laneTops[(size_t) lane] : 0.0;
+        if (lane >= 0 && lane < (int) laneTops.size())
+            return laneTops[(size_t) lane];
+        // Lanes at/after the track count mean "a new track will be created
+        // there" (the drag-drop preview): extrapolate below the last lane at
+        // the uniform base height, or every new-track skeleton would snap to
+        // the top of the lane area and stack on the first track. Also covers
+        // the empty project (no lanes yet): the phantom lanes start at the
+        // top, one base height apart.
+        if (lane > 0)
+        {
+            const double lastTop = laneTops.empty() ? 0.0 : laneTops.back();
+            const double offset = laneTops.empty()
+                                      ? (double) lane
+                                      : (double) (lane - (int) laneTops.size() + 1);
+            return lastTop + offset * laneHeight;
+        }
+        return 0.0;
     }
     // Copies the clip at (trackId, clipIndex); false when it does not exist.
     bool getClip(int trackId, int clipIndex, Clip& out) const;
