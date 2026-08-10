@@ -487,7 +487,17 @@ int ProjectManager::importClip(int trackId, const juce::File& source,
     if (copyAudioOnImport && current.existsAsFile()
         && !source.isAChildOf(current.getParentDirectory()))
     {
-        if (audioFolder.createDirectory().wasOk())
+        // Same folder-creation race guard as processImport: clip.import may
+        // land while the drag-drop workers are creating Audio/ (or vice
+        // versa) - CreateDirectory fails with ERROR_ALREADY_EXISTS for the
+        // loser, so "the folder exists now" counts as success.
+        if (!audioFolder.isDirectory()
+            && !audioFolder.createDirectory().wasOk()
+            && !audioFolder.isDirectory())
+        {
+            MIXO_LOG("project: could not create " << audioFolder.getFullPathName());
+        }
+        else
         {
             auto dest = audioFolder.getChildFile(source.getFileName()).getNonexistentSibling();
             if (source.copyFileTo(dest))
@@ -739,17 +749,30 @@ void ProjectManager::processImport(const PendingImport& job)
     if (job.copyOnImport && job.copyAudio && job.destFile != juce::File{}
         && !job.source.isAChildOf(job.projectDir))
     {
-        if (job.audioFolder.createDirectory().wasOk())
+        // Copy to the reserved destination (the skeleton's filePath): the
+        // .mxp may already reference it, and re-running getNonexistentSibling
+        // here could pick a name different from the one the skeleton carries.
+        //
+        // The four workers race to create Audio/ on a fresh project: the
+        // winner's CreateDirectory succeeds, the losers get
+        // ERROR_ALREADY_EXISTS and JUCE reports failure. Treat "the folder
+        // exists now" as success - a silent skip left the clip's absolute
+        // source path in the .mxp and no copy in Audio/ (mixed relative/
+        // absolute paths after a multi-file drop).
+        if (!job.audioFolder.isDirectory()
+            && !job.audioFolder.createDirectory().wasOk()
+            && !job.audioFolder.isDirectory())
         {
-            // Copy to the reserved destination (the skeleton's filePath):
-            // the .mxp may already reference it, and re-running
-            // getNonexistentSibling here could pick a name different from
-            // the one the skeleton carries.
-            if (job.source.copyFileTo(job.destFile))
-                stored = job.destFile;
-            else
-                MIXO_LOG("project: could not copy " << job.source.getFileName()
-                        << " into " << job.audioFolder.getFullPathName());
+            MIXO_LOG("project: could not create " << job.audioFolder.getFullPathName());
+        }
+        else if (job.source.copyFileTo(job.destFile))
+        {
+            stored = job.destFile;
+        }
+        else
+        {
+            MIXO_LOG("project: could not copy " << job.source.getFileName()
+                    << " into " << job.audioFolder.getFullPathName());
         }
     }
     else if (job.copyOnImport)
