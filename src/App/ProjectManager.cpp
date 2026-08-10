@@ -4,6 +4,11 @@
 
 namespace
 {
+    // New projects start at this duration (the timeline's maximum range);
+    // the Preferences > Projects page edits the current project's duration
+    // afterwards (per-project, persisted in the .mxp).
+    constexpr double defaultNewProjectDurationSeconds = 300.0; // 5 minutes
+
     const juce::Identifier projectTag("MixotypeProject");
     const juce::Identifier transportTag("Transport");
     const juce::Identifier trackTag("Track");
@@ -79,6 +84,31 @@ juce::Result ProjectManager::switchDeviceToSampleRate(double targetRate)
     return juce::Result::ok();
 }
 
+void ProjectManager::setProjectDuration(juce::int64 samples)
+{
+    projectDuration = juce::jmax<juce::int64>(0, samples);
+    engine.setProjectDuration(projectDuration);
+    dirty = true;
+}
+
+void ProjectManager::setBitDepth(int bits)
+{
+    bitDepth = (bits == 16 || bits == 24 || bits == 32) ? bits : 32;
+    dirty = true;
+}
+
+juce::Result ProjectManager::setProjectSampleRate(double rate)
+{
+    if (rate <= 0.0)
+        return juce::Result::fail("Invalid sample rate");
+    const auto deviceResult = switchDeviceToSampleRate(rate);
+    if (deviceResult.failed())
+        return deviceResult;
+    projectSampleRate = rate;
+    dirty = true;
+    return juce::Result::ok();
+}
+
 juce::Result ProjectManager::newProject(double sampleRate, int bitDepth)
 {
     if (engine.isPlaying())
@@ -101,6 +131,11 @@ juce::Result ProjectManager::newProject(double sampleRate, int bitDepth)
     engine.setPosition(0);
     projectSampleRate = sampleRate > 0.0 ? sampleRate : engine.getEffectiveSampleRate();
     bitDepth = (bitDepth == 16 || bitDepth == 24) ? bitDepth : 32;
+    projectDuration = (juce::int64) (defaultNewProjectDurationSeconds
+                                     * engine.getEffectiveSampleRate());
+    // The engine stops the transport at the end of the timeline (duration +
+    // tail); keep its copy in step with the project state.
+    engine.setProjectDuration(projectDuration);
     {
         const juce::ScopedLock lock(currentFileLock);
         currentFile = juce::File();
@@ -139,6 +174,8 @@ void ProjectManager::closeProject()
     }
     projectName = "Mixotype Project";
     projectSampleRate = 0.0;
+    projectDuration = 0;
+    engine.setProjectDuration(0); // no project: no transport stop bound
     bitDepth = 32;
     undoStack.clear();
     redoStack.clear();
@@ -216,6 +253,13 @@ juce::Result ProjectManager::load(const juce::File& file)
     const auto applyEnd = juce::Time::getMillisecondCounter();
     if (result.wasOk())
     {
+        // Old files have no duration property: derive it from the restored
+        // clip extents (the timeline range must cover the clips).
+        if (projectDuration <= 0)
+        {
+            projectDuration = maxClipEnd();
+            engine.setProjectDuration(projectDuration);
+        }
         dirty = false;
         projectOpen = true;
         // Cast the deltas to int: juce::uint32 aliases juce_wchar, so String's
@@ -817,15 +861,20 @@ juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOpt
 
 //==============================================================================
 
-juce::int64 ProjectManager::calculateProjectLength() const
+juce::int64 ProjectManager::maxClipEnd() const
 {
     juce::int64 end = 0;
     for (auto* track : engine.getAllTracks())
-    {
-        for (const auto& clip : track->getClips())
+        track->forEachClip([&end](int, const Clip& clip)
+        {
             end = juce::jmax(end, clip.startTime + clip.length);
-    }
-    return end + static_cast<juce::int64>(engine.getSampleRate()) * 2; // 2 s tail
+        });
+    return end;
+}
+
+juce::int64 ProjectManager::calculateProjectLength() const
+{
+    return maxClipEnd() + static_cast<juce::int64>(engine.getSampleRate()) * 2; // 2 s tail
 }
 
 juce::ValueTree ProjectManager::buildProjectTree() const
@@ -836,6 +885,9 @@ juce::ValueTree ProjectManager::buildProjectTree() const
     root.setProperty("sampleRate", projectSampleRate > 0 ? projectSampleRate : engine.getEffectiveSampleRate(), nullptr);
     root.setProperty("bitDepth", bitDepth, nullptr);
     root.setProperty("copyAudioOnImport", copyAudioOnImport ? 1 : 0, nullptr);
+    // Effective duration: clips dragged beyond the set duration grow it, so
+    // the persisted property always covers the whole timeline.
+    root.setProperty("duration", juce::jmax(projectDuration, maxClipEnd()), nullptr);
 
     juce::ValueTree transport(transportTag);
     transport.setProperty("bpm", engine.getBPM(), nullptr);
@@ -1004,6 +1056,8 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
     }
 
     projectName = tree.getProperty("name", projectName).toString();
+    projectDuration = static_cast<juce::int64>(tree.getProperty("duration", 0));
+    engine.setProjectDuration(projectDuration); // transport stop bound follows undo/redo too
 
     const auto transport = tree.getChildWithName(transportTag);
     if (transport.isValid())

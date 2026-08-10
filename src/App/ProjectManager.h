@@ -62,6 +62,25 @@ public:
     bool getCopyAudioOnImport() const { return copyAudioOnImport; }
     void setCopyAudioOnImport(bool copy) { copyAudioOnImport = copy; }
 
+    // Project duration (samples): the timeline's maximum display range
+    // (Preferences > Projects edits the current project's value; persisted in
+    // the .mxp root, see ProjectFileFormat.md). 0 = not set (derive from the
+    // clip extents). Clips dragged beyond the duration grow it — the
+    // persisted value is always max(duration, clip extents) (see
+    // buildProjectTree). Setters mark the project dirty.
+    juce::int64 getProjectDuration() const { return projectDuration; }
+    void setProjectDuration(juce::int64 samples);
+
+    // Sets the project bit depth (16/24/32; anything else clamps to 32) and
+    // marks the project dirty (export default, persisted in the .mxp).
+    void setBitDepth(int bits);
+    // Sets the project sample rate and switches the audio device to it (the
+    // same path newProject/load take); failure leaves the metadata unchanged
+    // and returns the error.
+    juce::Result setProjectSampleRate(double rate);
+    // Marks the project dirty (a setting changed outside an undo action).
+    void markDirty() { dirty = true; }
+
     // Bounce options. Defaults: whole project (durationSamples < 0 = project
     // length + 2 s tail) rendered from position 0, project bit depth and
     // sample rate.
@@ -277,6 +296,8 @@ private:
     void pushUndoEntry(const juce::String& before, const juce::String& after);
     // max(clip.start + clip.length) + 2 s of tail, in samples.
     juce::int64 calculateProjectLength() const;
+    // max(clip.start + clip.length) across all tracks, in samples.
+    juce::int64 maxClipEnd() const;
     // Re-initialises the audio device at targetRate; ok when already there or
     // unsupported rates fall back gracefully.
     juce::Result switchDeviceToSampleRate(double targetRate);
@@ -291,6 +312,7 @@ private:
     juce::File currentFile;
     juce::String projectName = "Mixotype Project";
     double projectSampleRate = 0.0; // 0 = not set; getProjectSampleRate falls back
+    juce::int64 projectDuration = 0; // 0 = not set; timeline derives from clips
     int bitDepth = 32;
     bool copyAudioOnImport = true;
     bool dirty = false;

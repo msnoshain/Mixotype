@@ -199,6 +199,10 @@ public:
     // or track mutators. Use for hot UI paths (paint, hit-testing, drags).
     void forEachClip(const std::function<void(int index, const Clip& clip)>& fn) const;
     int getClipCount() const;
+    // The immutable clip snapshot for the audio thread (nullptr until the
+    // first swap). Audio thread safe: no lock, the list is never mutated
+    // after publication (retired copies go to the graveyard).
+    const ClipList* getAudioClips() const { return audioClips.load(std::memory_order_acquire); }
 
     // ---- Plugin chain (control threads) ----
     struct PluginEntry

@@ -168,6 +168,21 @@ public:
     juce::int64 getLoopStart() const { return loopStart.load(); }
     juce::int64 getLoopEnd() const { return loopEnd.load(); }
 
+    // Project duration (samples): the transport stops when the playhead
+    // reaches the end of the timeline (max(duration, last clip) +
+    // timelineTailSeconds of empty timeline), so playback never runs past
+    // the visible range. Pushed by ProjectManager whenever the project's
+    // duration changes (new/load/undo/settings); the audio thread derives
+    // the clip end from its immutable snapshot.
+    void setProjectDuration(juce::int64 samples)
+    {
+        projectDuration.store(juce::jmax<juce::int64>(0, samples), std::memory_order_relaxed);
+    }
+    juce::int64 getProjectDuration() const { return projectDuration.load(); }
+    // Empty-timeline tail after the project end: the display range and the
+    // transport stop bound (both use the same constant).
+    static constexpr int timelineTailSeconds = 60;
+
     // Time signature (used by the ruler / snap grid)
     void setTimeSignature(int numerator, int denominator);
     int getTimeSignatureNum() const { return timeSigNum.load(); }
@@ -176,9 +191,13 @@ public:
     // Latency (device latency + graph latency compensation)
     int getLatencySamples() const;
 
-    double getSampleRate() const { return sampleRate; }
+    double getSampleRate() const { return sampleRate.load(); }
     // Sample rate with the 44100 Hz pre-device fallback (UI time conversion).
-    double getEffectiveSampleRate() const { return sampleRate > 0 ? sampleRate : 44100.0; }
+    double getEffectiveSampleRate() const
+    {
+        const double rate = sampleRate.load();
+        return rate > 0 ? rate : 44100.0;
+    }
     int getBlockSize() const { return blockSize; }
 
     // Audio output monitoring. The monitor is written from the audio thread
@@ -316,11 +335,17 @@ private:
     std::atomic<juce::int64> loopStart{0};
     std::atomic<juce::int64> loopEnd{0};
 
+    // Project duration (samples): the transport stop bound (see
+    // setProjectDuration). 0 = not set (no stop bound).
+    std::atomic<juce::int64> projectDuration{0};
+
     // Time signature (numerator / denominator, e.g. 4/4)
     std::atomic<int> timeSigNum{4};
     std::atomic<int> timeSigDen{4};
 
-    double sampleRate = 44100.0;
+    // Atomic: written on the message thread at device (re)start, read by the
+    // audio thread per block (the timeline-tail conversion).
+    std::atomic<double> sampleRate{44100.0};
     int blockSize = 512;
 
     // Pre-allocated on the message thread; only viewed from the audio thread.

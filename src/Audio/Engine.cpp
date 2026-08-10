@@ -231,7 +231,7 @@ juce::Result Engine::renderToFile(const juce::File& file, juce::int64 numSamples
     if (playing.load())
         return juce::Result::fail("Stop transport before rendering");
 
-    const double rate = sampleRate > 0 ? sampleRate : 44100.0;
+    const double rate = sampleRate.load() > 0 ? sampleRate.load() : 44100.0;
     const int numChannels = juce::jmax(1, juce::jmax(graph.getTotalNumInputChannels(),
                                                      graph.getTotalNumOutputChannels()));
     const int renderBlockSize = juce::jmax(64, blockSize);
@@ -358,6 +358,33 @@ void Engine::audioDeviceIOCallbackWithContext(
                     && position.load(std::memory_order_relaxed) >= loopEndVal)
                     position.store(loopStart.load(std::memory_order_relaxed),
                                    std::memory_order_relaxed);
+            }
+
+            // Stop at the end of the timeline: the visible range ends at the
+            // project end (duration or last clip — whichever is later) plus a
+            // one-minute tail (Engine::timelineTailSeconds), so the playhead
+            // must not run past it. Derived from the immutable snapshot +
+            // the pushed project duration, so clip edits need no sync. Never
+            // call stop() here: it resets the position and logs, both
+            // forbidden on the audio thread — two atomic stores suffice.
+            juce::int64 timelineEnd = projectDuration.load(std::memory_order_relaxed);
+            if (auto* array = audioTrackArray.load(std::memory_order_acquire))
+                for (auto* track : array->tracks)
+                    if (const auto* list = track->getAudioClips())
+                        for (const auto& clip : list->clips)
+                            timelineEnd = juce::jmax(timelineEnd,
+                                                     clip.startTime + clip.length);
+            if (timelineEnd > 0)
+            {
+                timelineEnd += (juce::int64) (getEffectiveSampleRate()
+                                              * timelineTailSeconds);
+                const auto pos = position.load(std::memory_order_relaxed);
+                if (pos >= timelineEnd)
+                {
+                    // Freeze the playhead at the end (not reset to 0).
+                    position.store(timelineEnd, std::memory_order_relaxed);
+                    playing.store(false, std::memory_order_relaxed);
+                }
             }
         }
 

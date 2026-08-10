@@ -135,13 +135,26 @@ juce::int64 ArrangementView::snapTime(juce::int64 sample) const
 
 juce::int64 ArrangementView::projectEnd() const
 {
-    juce::int64 end = 0;
+    // The timeline's maximum range: the project duration (a project property,
+    // Preferences > Projects) or the last clip end, whichever is later —
+    // clips dragged beyond the duration grow the range.
+    juce::int64 end = projectManager.getProjectDuration();
     for (auto* track : engine.getAllTracks())
         track->forEachClip([&end](int, const Clip& clip)
         {
             end = juce::jmax(end, clip.startTime + clip.length);
         });
     return end;
+}
+
+juce::int64 ArrangementView::timelineEnd() const
+{
+    // The horizontal range ceiling: the project end (duration or last clip,
+    // whichever is later) plus a one-minute tail of empty timeline — the
+    // same bound the engine uses to stop the transport
+    // (Engine::timelineTailSeconds), so playback never runs past the range.
+    return projectEnd() + (juce::int64) (engine.getEffectiveSampleRate()
+                                         * Engine::timelineTailSeconds);
 }
 
 juce::Rectangle<int> ArrangementView::laneRectFor(int lane, juce::Rectangle<int> content) const
@@ -247,9 +260,18 @@ void ArrangementView::timerCallback()
     projectManager.scanAndEnqueueLoadingClips();
 
     // Keep the strip sliders in step with wheel/menu zooming (skip while the
-    // user is dragging them).
+    // user is dragging them). The zoom slider's range is dynamic: 0 = sample
+    // level, 100% = the project duration fills the viewport (zoomFitSpp). The
+    // skew midpoint stays inside the range (a fixed 3200 would sit outside a
+    // short project's range and trip NormalisableRange's debug assertions).
     if (!zoomSliderDragging)
+    {
+        zoomSlider.setRange(minSamplesPerPixel, juce::jmax(minSamplesPerPixel, maxZoomSpp()),
+                            1.0);
+        zoomSlider.setSkewFactorFromMidPoint(
+            juce::jmin(3200.0, maxZoomSpp() * 0.5));
         zoomSlider.setValue(samplesPerPixel, juce::dontSendNotification);
+    }
     if (!heightSliderDragging)
         heightSlider.setValue(waveformZoom, juce::dontSendNotification);
     // The preset dropdown follows the base height (nearest preset) so it
@@ -270,7 +292,7 @@ void ArrangementView::setSamplesPerPixel(double spp)
 
 void ArrangementView::setSamplesPerPixelAround(double spp, float anchorX)
 {
-    const double clamped = juce::jlimit(minSamplesPerPixel, maxSamplesPerPixel, spp);
+    const double clamped = juce::jlimit(minSamplesPerPixel, maxZoomSpp(), spp);
     if (clamped == samplesPerPixel)
         return;
     // Keep the sample under anchorX fixed on screen
@@ -561,9 +583,12 @@ void ArrangementView::scrollBarMoved(juce::ScrollBar* bar, double newRangeStart)
 void ArrangementView::updateScrollbars()
 {
     const auto content = contentRect();
-    const juce::int64 maxEnd = juce::jmax<juce::int64>(
-        projectEnd(),
-        (juce::int64) (engine.getEffectiveSampleRate() * minTimelineSeconds));
+    const juce::int64 maxEnd = timelineEnd();
+    // The zoom slider's 100% position: the whole timeline end fits the
+    // viewport exactly (samples per pixel). Recomputed every tick so the
+    // slider range tracks the project duration and the viewport width.
+    zoomFitSpp = content.getWidth() > 0 ? (double) maxEnd / content.getWidth()
+                                        : minSamplesPerPixel;
 
     // Horizontal: standard JUCE semantics — the total range is the full
     // content [0, maxEnd] and the visible range is the viewport
@@ -606,12 +631,10 @@ void ArrangementView::updateScrollbars()
 void ArrangementView::zoomToFit()
 {
     const auto tracks = engine.getAllTracks();
-    juce::int64 maxEnd = projectEnd();
-    if (maxEnd <= 0)
-        maxEnd = (juce::int64) (engine.getEffectiveSampleRate() * minTimelineSeconds);
-
-    samplesPerPixel = juce::jlimit(minSamplesPerPixel, maxSamplesPerPixel,
-                                   (double) maxEnd / contentRect().getWidth());
+    // Same fit the zoom slider's 100% position represents: the timeline end
+    // fills the viewport exactly.
+    zoomFitSpp = (double) timelineEnd() / contentRect().getWidth();
+    samplesPerPixel = juce::jlimit(minSamplesPerPixel, maxZoomSpp(), zoomFitSpp);
     viewStart = 0;
     verticalScroll = 0;
     if (!tracks.empty())

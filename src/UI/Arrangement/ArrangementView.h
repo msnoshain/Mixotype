@@ -100,9 +100,13 @@ public:
     // Snaps a sample position to the current grid (identity when snap is off).
     juce::int64 snapTime(juce::int64 sample) const;
 
-    // End of the project: max(clip start + length), used for the horizontal
-    // scroll range, zoom-to-fit and the End key.
+    // End of the project: max(project duration, clip start + length), used
+    // for the horizontal scroll range, zoom-to-fit and the End key.
     juce::int64 projectEnd() const;
+    // The horizontal range ceiling: the project end plus a one-minute tail
+    // (Engine::timelineTailSeconds) — the same bound the transport stops at
+    // (the h-scrollbar and zoom-to-fit use it).
+    juce::int64 timelineEnd() const;
 
     // Loads a file and places a clip on the given track at the given time
     // (snapped). Returns the new clip index, or -1 on failure. The caller is
@@ -130,7 +134,11 @@ private:
     static constexpr double automationLaneHeight = 92.0;
     static constexpr double largeLaneHeight = 208.0;
     // Zoom limits (samples per pixel); the strip slider uses the same range.
-    static constexpr double minSamplesPerPixel = 50.0;
+    // Minimum = sample-level zoom (1 sample per pixel, slider at 0); the
+    // maximum is dynamic — the value that fits the whole project duration in
+    // the viewport (slider at 100%, see updateScrollbars). maxSamplesPerPixel
+    // is only the pre-layout fallback until zoomFitSpp is computed.
+    static constexpr double minSamplesPerPixel = 1.0;
     static constexpr double maxSamplesPerPixel = 200000.0;
     // Waveform vertical zoom range (right height strip slider, §6.5): the
     // slider zooms the waveform inside clips on the vertical axis; the
@@ -139,7 +147,6 @@ private:
     static constexpr double maxWaveformZoom = 4.0;
     static constexpr double wheelZoomFactor = 1.1;   // Ctrl+wheel / Ctrl+Shift+wheel
     static constexpr double minClipLength = 64;      // clips never trim below this
-    static constexpr double minTimelineSeconds = 60; // minimum h-scroll / zoom-to-fit range
     static constexpr float pointHitTolerance = 7.0f; // automation point / clip-edge grab radius
     static constexpr float clipEdgeHitTolerance = 3.0f; // clip body hit zone beyond the edges
     static constexpr float automationMargin = 8.0f;  // envelope inset inside a lane
@@ -158,6 +165,10 @@ private:
     // View state
     double samplesPerPixel = 1000.0;
     juce::int64 viewStart = 0;
+    // Slider 100% = the whole project duration fits the viewport (samples per
+    // pixel). Recomputed by updateScrollbars from the timeline end and the
+    // viewport width; 0 until the first layout.
+    double zoomFitSpp = 0.0;
     // Lane-height model: a uniform base (Ctrl+Shift+wheel / zoom-to-fit)
     // plus per-track factors (border drag in the track panel,
     // setLaneHeightOverride). The effective per-lane heights and cumulative
@@ -375,6 +386,10 @@ private:
     void zoomTrackHeightAround(double factor, int anchorLane);
 
     void updateScrollbars();
+    // The zoom ceiling in samples per pixel — the slider's 100% position:
+    // the project-fit value once computed, the fixed fallback before the
+    // first layout.
+    double maxZoomSpp() const { return zoomFitSpp > 0.0 ? zoomFitSpp : maxSamplesPerPixel; }
     // Writes a scrollbar position through the bar (which clamps to its range)
     // and reads the clamped value back into the member.
     void setHScroll(double start);
