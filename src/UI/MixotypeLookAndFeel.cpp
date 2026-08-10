@@ -436,6 +436,26 @@ void MixotypeLookAndFeel::drawLevelMeter(juce::Graphics& g, int width, int heigh
     }
 }
 
+void MixotypeLookAndFeel::drawProgressBar(juce::Graphics& g, juce::ProgressBar&,
+                                          int width, int height,
+                                          double progress, const juce::String&)
+{
+    // Progress dialogs (UiDesign.md §5.13d): the JUCE default paints a
+    // gradient outside the palette; this renders the design colours instead
+    // (surface track + accent fill, the same fill idiom as the sliders §5.4).
+    // Only the linear style is used; the text lives in the dialog's own label.
+    const auto bounds = juce::Rectangle<float>(0.0f, 0.0f, (float) width, (float) height);
+    g.setColour(surfaceColour);
+    g.fillRoundedRectangle(bounds, radiusMd);
+
+    const double clamped = jlimit(0.0, 1.0, progress);
+    if (clamped > 0.0)
+    {
+        g.setColour(accentColour.withAlpha(0.9f));
+        g.fillRoundedRectangle(bounds.withWidth((float) (width * clamped)), radiusMd);
+    }
+}
+
 bool MixotypeLookAndFeel::areScrollbarButtonsVisible()
 {
     // §5.6: no up/down or left/right arrow buttons

@@ -165,6 +165,8 @@ public:
                           float sliderPosProportional, float rotaryStartAngle,
                           float rotaryEndAngle, juce::Slider& slider) override;
     void drawLevelMeter(juce::Graphics& g, int width, int height, float level) override; // input meter (UiDesign.md §8.4)
+    void drawProgressBar(juce::Graphics&, juce::ProgressBar&, int width, int height,
+                         double progress, const juce::String& textToShow) override; // §5.13d progress dialogs
     bool areScrollbarButtonsVisible() override;
     int getMinimumScrollbarThumbSize(juce::ScrollBar&) override;
     void drawScrollbar(juce::Graphics& g, juce::ScrollBar& scrollbar,

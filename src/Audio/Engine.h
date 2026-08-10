@@ -4,6 +4,7 @@
 #include "AutomationSystem.h"
 #include "../Utils/AudioCommandQueue.h"
 #include "../Utils/LevelDetector.h"
+#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -193,8 +194,12 @@ public:
 
     // Offline render of the current project state to a WAV file.
     // numSamples is the total length to render; the transport position is
-    // advanced during rendering and automation is applied.
-    juce::Result renderToFile(const juce::File& file, juce::int64 numSamples);
+    // advanced during rendering and automation is applied. `progress` (if
+    // given) is called from the rendering thread once per block with the
+    // fraction 0..1; it must be cheap (no UI work — callAsync to the message
+    // thread when driving a progress window).
+    juce::Result renderToFile(const juce::File& file, juce::int64 numSamples,
+                              const std::function<void(double)>& progress = {});
 
     // AudioIODeviceCallback
     void audioDeviceIOCallbackWithContext(const float* const* inputChannelData,

@@ -29,7 +29,7 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 - **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 78 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域、`project.getLoadStatus` 后台加载状态查询）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/静音经 `Track::setSendVolume/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
 - **音频监听**：lock-free 环形缓冲，AI 进程可实时读取主输出
 - **工程管理**：**工程目录模式**（`Name/Name.mxp` + `Audio/` 原始素材副本 + `Cache/` SRC 缓存）保存/加载（含 loop/拍号/片段淡化）、**基于快照的 Undo/Redo**、未保存提示、音频导入（**自动 SRC 到播放采样率**；拖放导入为**骨架 clip + 后台 worker 并行加载**，见 §4.3）/导出（范围/位深/采样率可选）、**新建工程对话框**（采样率/位深/拷贝策略）与**自动设备采样率切换**
-- **UI**（结构概览；全部视觉/控件规格以 [UiDesign.md](UiDesign.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（辅助色计算派生，UiDesign.md §9.4）；主界面分区与各面板规格见 UiDesign.md §6。独立窗体为自定义风格 ChromeWindow 家族（非原生标题栏 DocumentWindow：音频设置/新建工程/导出/消息对话框/删除自动化曲线窗口），插件编辑器与混音台浮动窗口为真实顶层窗口 PluginWindow/MixerWindow（始终置顶、不进任务栏、未处理按键转发主窗体），规格见 UiDesign.md §5.13/§5.13b/§5.13c。全 UI 使用 MiSans 字体、产品图标 `logo.png` 双通道分发（exe 平台图标经 CMake `ICON_BIG` 配置期生成 + UI 绘制用运行目录副本惰性加载），均为运行目录资源文件、缺失回退，见 UiDesign.md §3.1/§7.4。核心交互：启动开屏页（`StartupSequence` 状态机：音频设备→引擎→插件扫描）、双状态主界面（欢迎页/DAW 面板）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入——骨架 clip 异步加载）、混音台（固定 94px 轨道条、insert/send 分割条）、轨道列表、插件浏览器、走带栏、全局快捷键
+- **UI**（结构概览；全部视觉/控件规格以 [UiDesign.md](UiDesign.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（辅助色计算派生，UiDesign.md §9.4）；主界面分区与各面板规格见 UiDesign.md §6。独立窗体为自定义风格 ChromeWindow 家族（非原生标题栏 DocumentWindow：音频设置/新建工程/导出/消息对话框/删除自动化曲线窗口），插件编辑器与混音台浮动窗口为真实顶层窗口 PluginWindow/MixerWindow（始终置顶、不进任务栏、未处理按键转发主窗体），进度对话框 ProgressDialog 为无关闭按钮的模态变体（工程打开加载插件/导出时显示进度），规格见 UiDesign.md §5.13/§5.13b/§5.13c/§5.13d。全 UI 使用 MiSans 字体、产品图标 `logo.png` 双通道分发（exe 平台图标经 CMake `ICON_BIG` 配置期生成 + UI 绘制用运行目录副本惰性加载），均为运行目录资源文件、缺失回退，见 UiDesign.md §3.1/§7.4。核心交互：启动开屏页（`StartupSequence` 状态机：音频设备→引擎→插件扫描）、双状态主界面（欢迎页/DAW 面板）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入——骨架 clip 异步加载）、混音台（固定 94px 轨道条、insert/send 分割条）、轨道列表、插件浏览器、走带栏、全局快捷键
 
 ### 1.2 构建
 
@@ -338,9 +338,10 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 
 ### 4.10 离线渲染
 
-- `Engine::renderToFile(file, numSamples)`：要求传输停止；置 `rendering` 原子标志（`play()` 拒绝、音频回调跳过处理；**回调同时跳过命令 drain**——渲染线程自己驱动 updateAutomation，并发 drain 会竞争曲线 map）；循环 `updateAutomation + graph.processBlock` 并推进 position（自动化生效）；WAV float32 写出（播放采样率）。
+- `Engine::renderToFile(file, numSamples, progress)`：要求传输停止；置 `rendering` 原子标志（`play()` 拒绝、音频回调跳过处理；**回调同时跳过命令 drain**——渲染线程自己驱动 updateAutomation，并发 drain 会竞争曲线 map）；循环 `updateAutomation + graph.processBlock` 并推进 position（自动化生效）；WAV float32 写出（播放采样率）。`progress` 为可选回调，每 block 从渲染线程调用（0..1，必须廉价——UI 侧经 callAsync 转发）。
 - 时长由 `ProjectManager::calculateProjectLength()` 计算（最后片段结束 + 2s 尾音）。
-- `ProjectManager::exportAudio`（导出选项：范围 = 全工程/循环区、位深 = 16/24/32、采样率 = 工程/自定义）：先渲染到同目录临时 WAV（播放采样率 float32），目标率/位深不同时读回经 SRC（与导入同一 Lagrange 插值路径）按目标位深重写（JUCE 16/24-bit 写出自带 dither），成功即替换目标文件。**全工程导出从位置 0 开始渲染；循环区导出从 loopStart 开始**。目标目录自动创建（UI 默认 `<工程目录>/Export/`）。
+- `ProjectManager::exportAudio`（导出选项：范围 = 全工程/循环区、位深 = 16/24/32、采样率 = 工程/自定义）：先渲染到同目录临时 WAV（播放采样率 float32），目标率/位深不同时读回经 SRC（与导入同一 Lagrange 插值路径）按目标位深重写（JUCE 16/24-bit 写出自带 dither），成功即替换目标文件。**全工程导出从位置 0 开始渲染；循环区导出从 loopStart 开始**。目标目录自动创建（UI 默认 `<工程目录>/Export/`）。`progress` 可选回调报告 0..1（渲染段 0..95%、重编码收尾 100%）。
+- **UI 导出在工作线程执行**（`MainContent::ExportThread`，消息线程保持响应、模态进度窗口得以动画）：渲染进度经 callAsync 节流（~12 次/秒）更新 `ProgressDialog`，完成/失败回调同样经 callAsync（SafePointer 守卫退出竞态）；`MainContent` 析构 join 导出线程（退出等待导出完成）。RPC 的 `project.export` 仍同步执行（无进度窗口）。
 
 ### 4.11 工程文件
 

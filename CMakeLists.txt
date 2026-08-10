@@ -78,6 +78,7 @@ target_sources(Mixotype PRIVATE
     src/UI/Windows/ChromeWindowBase.cpp
     src/UI/Windows/ChromeWindow.cpp
     src/UI/Windows/MessageDialog.cpp
+    src/UI/Windows/ProgressDialog.cpp
     src/UI/Windows/PluginWindow.cpp
     src/UI/Windows/MixerWindow.cpp
     src/UI/Windows/AudioSettingsPanel.cpp

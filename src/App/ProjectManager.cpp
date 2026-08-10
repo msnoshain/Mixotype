@@ -666,7 +666,8 @@ void ProjectManager::processImport(const PendingImport& job)
     });
 }
 
-juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOptions& options)
+juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOptions& options,
+                                         const std::function<void(double)>& progress)
 {
     if (engine.isPlaying())
         return juce::Result::fail("Stop transport before rendering");
@@ -705,7 +706,13 @@ juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOpt
     const juce::File renderTemp = file.getSiblingFile(
         file.getFileNameWithoutExtension() + ".render.wav");
     engine.setPosition(renderStart);
-    const auto renderResult = engine.renderToFile(renderTemp, numSamples);
+    // The render dominates the export time; report it as 0..95% and let the
+    // re-encode below finish at 100%.
+    const auto renderResult = engine.renderToFile(
+        renderTemp, numSamples,
+        progress != nullptr
+            ? std::function<void(double)>([&progress](double p) { progress(0.95 * p); })
+            : std::function<void(double)>{});
     if (renderResult.failed())
     {
         renderTemp.deleteFile();
@@ -717,6 +724,8 @@ juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOpt
     {
         file.deleteFile(); // moveFileTo does not overwrite an existing target
         renderTemp.moveFileTo(file);
+        if (progress != nullptr)
+            progress(1.0);
         MIXO_LOG("project: exported " << file.getFullPathName()
                  << " (" << numSamples << " samples @ " << (int) juce::roundToInt(outRate) << " Hz, " << outBits << "-bit)");
         return juce::Result::ok();
@@ -799,6 +808,8 @@ juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOpt
     writer.reset();
     renderTemp.deleteFile();
 
+    if (progress != nullptr)
+        progress(1.0);
     MIXO_LOG("project: exported " << file.getFullPathName()
              << " (" << outLength << " samples @ " << (int) juce::roundToInt(outRate) << " Hz, " << outBits << "-bit)");
     return juce::Result::ok();

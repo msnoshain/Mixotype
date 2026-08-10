@@ -12,6 +12,7 @@
 #include "Windows/NewProjectDialog.h"
 #include "Windows/ExportDialog.h"
 #include "Windows/MixerWindow.h"
+#include "Windows/ProgressDialog.h"
 #include "Windows/WelcomePage.h"
 
 // The main window content: menu bar, tool bar, track panel, arrangement view,
@@ -97,6 +98,10 @@ private:
     std::unique_ptr<juce::DocumentWindow> settingsWindow;
     std::unique_ptr<NewProjectDialog> newProjectDialog; // non-null while open
     std::unique_ptr<ExportDialog> exportDialog;         // non-null while open
+    // Runs an offline export off the message thread (the modal progress
+    // window needs the message loop to animate). Joined in the destructor
+    // before this object's dependencies (engine / projectManager) die.
+    std::unique_ptr<juce::Thread> exportThread;         // non-null while an export runs
     // The floating mixer window (UiDesign.md §5.13c). Declared after
     // mixerPanel so it is destroyed before the panel it hosts.
     std::unique_ptr<MixerWindow> mixerWindow; // non-null while the mixer floats
@@ -182,6 +187,11 @@ private:
     // a project close (welcome state) closes the window first.
     bool mixerFloating = false;
     void floatMixerWindow();
+
+    // Total restored-plugin skeletons at the moment the plugin-load progress
+    // window opened (see timerCallback): the denominator of the load progress.
+    // 0 = no load in progress. Reset when the last skeleton is ready.
+    int pluginLoadTotal = 0;
     // Closes the floating mixer window (reparents the panel back into this
     // layout). `hidePanel` also hides the mixer — the window's close button
     // and the transport-bar toggle take this path (true); the dock button

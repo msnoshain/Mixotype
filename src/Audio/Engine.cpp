@@ -225,7 +225,8 @@ bool Engine::applyCommand(const AudioCommand& cmd)
 //==============================================================================
 // Offline render
 
-juce::Result Engine::renderToFile(const juce::File& file, juce::int64 numSamples)
+juce::Result Engine::renderToFile(const juce::File& file, juce::int64 numSamples,
+                                  const std::function<void(double)>& progress)
 {
     if (playing.load())
         return juce::Result::fail("Stop transport before rendering");
@@ -272,6 +273,9 @@ juce::Result Engine::renderToFile(const juce::File& file, juce::int64 numSamples
 
         position.fetch_add(n);
         rendered += n;
+
+        if (progress != nullptr)
+            progress(rendered / (double) numSamples);
     }
 
     rendering.store(false);

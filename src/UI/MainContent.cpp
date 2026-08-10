@@ -2,8 +2,70 @@
 #include "Windows/AudioSettingsPanel.h"
 #include "Windows/ChromeWindow.h"
 #include "Windows/MessageDialog.h"
+#include "Windows/ProgressDialog.h"
 #include "MixotypeLookAndFeel.h"
 #include "../Utils/AppLogger.h"
+
+namespace
+{
+    // Runs an offline export on a worker thread: the render dominates the
+    // export time and would freeze the message thread for seconds, which
+    // would also freeze the modal progress window (no repaints, no timer
+    // callbacks). The progress window is updated through callAsync
+    // (throttled — the render reports once per block, 12 updates/second is
+    // plenty); the completion callback runs on the message thread the same
+    // way. Owned by MainContent, which joins the thread in its destructor
+    // before engine / projectManager are destroyed.
+    class ExportThread : public juce::Thread
+    {
+    public:
+        ExportThread(ProjectManager& manager, const juce::File& targetFile,
+                     const ProjectManager::ExportOptions& options,
+                     std::function<void(juce::Result)> onFinished)
+            : juce::Thread("Audio Export"),
+              manager(manager),
+              targetFile(targetFile),
+              options(options),
+              finished(std::move(onFinished))
+        {
+        }
+
+        void run() override
+        {
+            const auto result = manager.exportAudio(targetFile, options,
+                [this](double progress)
+                {
+                    // Called on this thread once per rendered block. The
+                    // throttle state lives here, so the queued lambdas capture
+                    // only the progress value — never this object (a callback
+                    // still queued when the app quits must not dangle).
+                    const auto now = juce::Time::getMillisecondCounter();
+                    if (now - lastProgressUpdate.load() < 80)
+                        return;
+                    lastProgressUpdate.store(now);
+                    juce::MessageManager::callAsync([progress]
+                    {
+                        ProgressDialog::update("Export", "Exporting audio...", progress);
+                    });
+                });
+
+            // Completion on the message thread; the callback carries its own
+            // SafePointer to the owner, so it is a no-op after a quit that
+            // happened mid-export (see the lambda passed from MainContent).
+            juce::MessageManager::callAsync([finished = std::move(finished), result]() mutable
+            {
+                finished(result);
+            });
+        }
+
+    private:
+        ProjectManager& manager;
+        juce::File targetFile;
+        ProjectManager::ExportOptions options;
+        std::function<void(juce::Result)> finished;
+        std::atomic<juce::uint32> lastProgressUpdate{0};
+    };
+}
 
 MainContent::MainContent(juce::AudioDeviceManager& dm,
                          Engine& e,
@@ -142,6 +204,13 @@ MainContent::~MainContent()
 {
     removeKeyListener(this);
     stopTimer();
+
+    // Join a still-running export before this object's dependencies (engine /
+    // projectManager) are destroyed: quitting while exporting waits for the
+    // export to finish — the same behaviour as when the render used to run
+    // synchronously on the message thread.
+    if (exportThread != nullptr)
+        exportThread->stopThread(-1);
 }
 
 juce::StringArray MainContent::getMenuBarNames()
@@ -308,6 +377,36 @@ void MainContent::resized()
 
 void MainContent::timerCallback()
 {
+    // Restored plugin skeletons are instantiated one per 30 Hz arrangement
+    // scan tick (ProjectManager::processNextPendingPlugin); keep the modal
+    // progress window visible while any remain and close it when the last one
+    // is ready (or the project is gone). The total is captured on first sight
+    // — every restored plugin is still a skeleton right after a load.
+    constexpr auto title = "Loading Plugins";
+    const int pending = projectManager.isProjectOpen()
+                            ? projectManager.getPendingPluginCount() : 0;
+    if (pending > 0)
+    {
+        if (pluginLoadTotal == 0)
+            pluginLoadTotal = pending; // first sight: every restored plugin is still a skeleton
+        // Idempotent (same title keeps the open window) and re-opens the
+        // window if another operation replaced or closed it meanwhile.
+        ProgressDialog::show(title, "Loading plugins...");
+        const double progress = juce::jlimit(
+            0.0, 1.0, (double) (pluginLoadTotal - pending) / juce::jmax(1, pluginLoadTotal));
+        ProgressDialog::update(title,
+                               "Loading plugins (" + juce::String(pluginLoadTotal - pending)
+                                   + "/" + juce::String(pluginLoadTotal) + ")",
+                               progress);
+    }
+    else
+    {
+        pluginLoadTotal = 0;
+        // Title-scoped: never dismiss a window this controller did not open
+        // (e.g. the export progress window, which is open at the same time).
+        ProgressDialog::dismiss(title);
+    }
+
     if (projectManager.isProjectOpen())
     {
         // Keep the track panel selection in sync with the arrangement view
@@ -623,12 +722,32 @@ void MainContent::exportAudioAction()
         [this](const juce::File& target, const ProjectManager::ExportOptions& options)
         {
             engine.stop(); // the offline render must start from a stopped transport
-            const auto error = projectManager.exportAudio(target, options);
-            if (error.failed())
-                showError(error);
-            else
-                MIXO_LOG("project: exported " << target.getFullPathName());
-            juce::MessageManager::callAsync([this] { exportDialog.reset(); });
+
+            // The render runs on a worker thread so the message thread keeps
+            // dispatching: the modal progress window animates and the app
+            // stays responsive to RPC. Progress updates and the completion
+            // come back via callAsync; the SafePointer in the completion
+            // callback guards a quit that happens mid-export (the destructor
+            // joins the worker, see above).
+            ProgressDialog::show("Export", "Exporting audio...");
+            // Hoisted to a local: `this` inside the nested lambda's capture
+            // initialiser resolves to the enclosing lambda's closure, not to
+            // MainContent (MSVC C2440), so the SafePointer is built here.
+            const auto ownerPtr = juce::Component::SafePointer<MainContent>(this);
+            exportThread = std::make_unique<ExportThread>(
+                projectManager, target, options,
+                [owner = ownerPtr, target](juce::Result error)
+                {
+                    if (owner == nullptr)
+                        return; // the app quit while the export was running
+                    if (error.failed())
+                        owner->showError(error);
+                    else
+                        MIXO_LOG("project: exported " << target.getFullPathName());
+                    ProgressDialog::dismiss();
+                    owner->exportDialog.reset();
+                });
+            exportThread->startThread();
         });
 }
 
