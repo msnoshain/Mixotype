@@ -71,6 +71,13 @@ public:
     // 1 = whole bar, 0 = off.
     void setSnap(int noteDivisor) { snapDivisor = juce::jlimit(0, 16, noteDivisor); repaint(); }
 
+    // Ruler timebase: bars (bar numbers + beat ticks) or time (mm:ss ticks).
+    // Fixed by the toolbar's Timebase dropdown (TimeAxisModule) — the ruler
+    // never auto-switches with the zoom level.
+    enum class Timebase { Bars, Time };
+    void setTimebase(Timebase tb) { timebase = tb; repaint(); }
+    Timebase getTimebase() const { return timebase; }
+
     void zoomToFit();
     void zoomHorizontal(double factor);
 
@@ -186,6 +193,7 @@ private:
     double verticalScroll = 0.0;
     int snapDivisor = 4; // note divisor (0 = off); default 1/4, matching the transport bar
     bool followPlayhead = false;
+    Timebase timebase = Timebase::Bars; // ruler timebase (toolbar dropdown)
 
     int selectedTrackId = -1;
 

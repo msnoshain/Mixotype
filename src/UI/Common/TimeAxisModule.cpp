@@ -7,6 +7,8 @@ namespace
     // Module width = sum of control widths + group spacings (UiDesign.md §6.8 sizes; JUCE
     // Toolbar lays items out adjacent without gaps, so the total width is what
     // getToolbarItemSizes returns)
+    constexpr int labelTimebaseW = 70; // "Timebase" (scales with the enlarged font sizes)
+    constexpr int comboTimebaseW = 64; // Bars/Time drop-down
     constexpr int labelSigW = 70;    // "Time Sig" (scales with the enlarged font sizes)
     constexpr int comboSmallW = 40;  // numerator/denominator drop-downs
     constexpr int slashW = 10;       // "/"
@@ -15,24 +17,51 @@ namespace
     constexpr int snapNoneItemId = -1; // "<None>" item id (0 is dropped by JUCE ComboBox)
     constexpr int controlH = 24;     // controls uniformly 24px tall, vertically centred (6px padding top and bottom)
     constexpr int followW = 24;      // Follow square button 1:1
+    constexpr int barsItemId = 1;    // timebase combo: bars mode
+    constexpr int timeItemId = 2;    // timebase combo: time mode
 
-    constexpr int moduleWidth = labelSigW + comboSmallW + slashW + comboSmallW
+    constexpr int moduleWidth = labelTimebaseW + comboTimebaseW
+                                + MixotypeLookAndFeel::space6
+                                + labelSigW + comboSmallW + slashW + comboSmallW
                                 + MixotypeLookAndFeel::space6
                                 + labelSnapW + comboSnapW
                                 + MixotypeLookAndFeel::space6
-                                + followW; // 70+40+10+40+24+40+84+24+24 = 356
+                                + followW; // 70+64+24+70+40+10+40+24+40+84+24+24 = 514
 }
 
 TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
                                std::function<void(int)> onSnap,
                                std::function<void(bool)> onFollow,
-                               std::function<bool()> queryFollow)
+                               std::function<bool()> queryFollow,
+                               std::function<void(ArrangementView::Timebase)> onTimebase,
+                               std::function<ArrangementView::Timebase()> queryTimebase)
     : juce::ToolbarItemComponent(itemId, "Time Axis", false),
       engine(e), projectManager(pm),
       onSnapChanged(std::move(onSnap)),
       onFollowChanged(std::move(onFollow)),
-      queryFollowPlayhead(std::move(queryFollow))
+      queryFollowPlayhead(std::move(queryFollow)),
+      onTimebaseChanged(std::move(onTimebase)),
+      queryTimebase(std::move(queryTimebase))
 {
+    // Ruler timebase: bars (bar numbers) or time (mm:ss) — the arrangement
+    // view's ruler mode, projected back on the timer (§2.4).
+    timebaseCombo.addItem("Bars", barsItemId);
+    timebaseCombo.addItem("Time", timeItemId);
+    timebaseCombo.setSelectedId(barsItemId, juce::dontSendNotification);
+    timebaseCombo.onChange = [this]
+    {
+        if (onTimebaseChanged)
+            onTimebaseChanged(timebaseCombo.getSelectedId() == timeItemId
+                                  ? ArrangementView::Timebase::Time
+                                  : ArrangementView::Timebase::Bars);
+    };
+    addAndMakeVisible(timebaseCombo);
+    timebaseLabel.setText("Timebase", juce::dontSendNotification);
+    timebaseLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .sig-label
+    timebaseLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
+    timebaseLabel.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(timebaseLabel);
+
     // Time signature - both combos share one handler
     const auto applyTimeSignature = [this]
     {
@@ -163,7 +192,10 @@ void TimeAxisModule::contentAreaChanged(const juce::Rectangle<int>&)
         return rect;
     };
 
-    // Time Sig | Snap | Follow
+    // Timebase | Time Sig | Snap | Follow
+    timebaseLabel.setBounds(r2.removeFromLeft(labelTimebaseW)); // "Timebase" (scales with the enlarged font sizes)
+    timebaseCombo.setBounds(ctrlRect(comboTimebaseW));
+    r2.removeFromLeft(MixotypeLookAndFeel::space6);
     sigNumLabel.setBounds(r2.removeFromLeft(labelSigW)); // "Time Sig" at 14px ≈ 67px (scales with the enlarged font sizes)
     sigNumCombo.setBounds(ctrlRect(comboSmallW));        // prototype .sig-select 36px
     sigDenLabel.setBounds(r2.removeFromLeft(slashW));
@@ -187,4 +219,8 @@ void TimeAxisModule::timerCallback()
 
     if (queryFollowPlayhead)
         followBtn.setToggleState(queryFollowPlayhead(), juce::dontSendNotification);
+
+    if (queryTimebase)
+        timebaseCombo.setSelectedId(queryTimebase() == ArrangementView::Timebase::Time
+                                        ? timeItemId : barsItemId, juce::dontSendNotification);
 }

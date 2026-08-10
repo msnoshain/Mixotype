@@ -431,7 +431,7 @@
 ┌─────────────────────────────────────────────────────────────┐
 │ Menu Bar (28px 固定高度)                                      │
 ├─────────────────────────────────────────────────────────────┤
-│ Tool Bar (36px 固定高度：Time Sig | Snap | Follow)             │
+│ Tool Bar (36px 固定高度：Timebase | Time Sig | Snap | Follow)   │
 ├──────────────┬──────────────────────────────┬───────────────┤
 │ Track Panel  │    Arrangement View          │ Plugin Browser│
 │ (可拖拽宽度  │    (双向拉伸)                  │ (可拖拽宽度)  │
@@ -565,8 +565,9 @@ Pan 示数行 20px
 
 单行、左对齐，总高 36px（`toolBarHeight`），控件 24px 高、垂直居中（上下各 6px 边距）。模块总宽 = 内部控件宽 + 组间距 24px（`--space-6`）之和（JUCE Toolbar item 为无间距相邻布局）。
 
-当前唯一模块——**时间轴设置**（`TimeAxisModule`，`src/UI/Common/TimeAxisModule.h/cpp`；30Hz Timer 轮询引擎拍号与 Follow 状态，控件是引擎状态的投影）：
+当前唯一模块——**时间轴设置**（`TimeAxisModule`，`src/UI/Common/TimeAxisModule.h/cpp`；30Hz Timer 轮询引擎拍号、Follow 与编排视图时基状态，控件是引擎/视图状态的投影）：
 
+- Timebase：标签 70px + 下拉 64px（**Bars / Time**——编排视图标尺的固定时基，切换即改标尺显示，见 §8.1）
 - Time Sig：标签 70px + 分子下拉 40px + "/" 10px + 分母下拉 40px
 - Snap：标签 40px + 下拉 84px
 - Follow：图示按钮 `→|`（右向箭头 + 竖线，画布 11×12 填充），**24×24px 方形 toggle**（激活 `--accent`、`--text-on-accent`），悬停提示 "Follow Playhead"
@@ -640,7 +641,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 片段 | 上下各缩进 8px、2px 圆角、填充 `colors.waveform` 90%（轨道色派生）、边框白色 8%；选中态 2px `--accent` 边框 |
 | 加载中片段（骨架） | 同片段样式（填充色块，**不绘波形**）；中心绘制**旋转弧形加载图标**（白色 85%、2px、250° 弧、18px 直径，随 30Hz 重绘旋转）。异步导入完成的瞬间换入真实数据与波形 |
 | 波形 | 逐列竖线、`colors.waveformLine`（主色加饱和派生，不透明度 100%，见 §8.6）；高度可经右侧 Height 滑块纵轴缩放（1x–4x，见 §6.5） |
-| 标尺 | 面板底；小节数字等宽 14px 次要色 + 底部 12px `--text-tertiary` 刻度线；拍线 6px `--border-subtle`；时间刻度（秒）同样式 |
+| 标尺 | 面板底；**时基固定**——由工具栏 Timebase 下拉框（§6.8）在 Bars / Time 间选择，不随缩放自动切换，模式内做密度自适应。Bars 模式：小节数字等宽 14px 次要色 + 底部 12px `--text-tertiary` 主刻度；**标签降频**——小节间距 < 40px 时数字按 2 的幂步进（间距保持 ≥ 40px，永不重叠），未标数字的小节画 6px `--text-tertiary` 短刻度（小节间距 < 8px 时短刻度隐藏，避免糊成实块）；拍线 6px `--border-subtle`（拍宽 < 16px 时隐藏）。Time 模式：mm:ss 时间刻度，步进取 1/2/5×10ᵏ 系中使标签间距 ≥ ~80px 的最小档（1s 起，覆盖到 24h），同样式 |
 | 标尺循环区 | 顶部 4px `--accent` 60% 条 + 两端 1px `--accent` 边界线 |
 | Lane 循环区 | `--accent` 6% 填充 + 50% 边界线 |
 | 播放头 | **1px `--state-error`** + 顶部 9×8 三角帽（状态红，非主题色） |

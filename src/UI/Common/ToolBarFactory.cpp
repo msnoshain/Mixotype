@@ -24,7 +24,8 @@ juce::ToolbarItemComponent* ToolBarFactory::createItem(int itemId)
     {
         case timeAxisModule:
             return new TimeAxisModule(itemId, engine, projectManager,
-                                      onSnapChanged, onFollowChanged, queryFollowPlayhead);
+                                      onSnapChanged, onFollowChanged, queryFollowPlayhead,
+                                      onTimebaseChanged, queryTimebase);
         default:
             jassertfalse; // unregistered module ID (should never get here)
             return nullptr;

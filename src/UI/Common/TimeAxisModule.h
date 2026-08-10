@@ -2,11 +2,12 @@
 #include <JuceHeader.h>
 #include "../../Audio/Engine.h"
 #include "../../App/ProjectManager.h"
+#include "../Arrangement/ArrangementView.h"
 #include <functional>
 
 // Timeline settings module (one of the modules loadable into the toolbar, registered with
-// juce::Toolbar via ToolBarFactory): three control groups — Time Sig
-// (numerator/denominator) + Snap + Follow; layout spec see UiDesign.md §6.8.
+// juce::Toolbar via ToolBarFactory): four control groups — Timebase (bars/time)
+// + Time Sig (numerator/denominator) + Snap + Follow; layout spec see UiDesign.md §6.8.
 //
 // The module is a ToolbarItemComponent subclass with `isBeingUsedAsAButton = false` — as a
 // whole it is not a button and does not respond to clicks; its inner controls interact on
@@ -33,7 +34,9 @@ public:
     TimeAxisModule(int itemId, Engine& engine, ProjectManager& projectManager,
                    std::function<void(int)> onSnapChanged,
                    std::function<void(bool)> onFollowChanged,
-                   std::function<bool()> queryFollowPlayhead);
+                   std::function<bool()> queryFollowPlayhead,
+                   std::function<void(ArrangementView::Timebase)> onTimebaseChanged,
+                   std::function<ArrangementView::Timebase()> queryTimebase);
     ~TimeAxisModule() override;
 
     // ToolbarItemComponent (width = sum of the inner controls, fixed size)
@@ -52,8 +55,12 @@ private:
     std::function<void(int)> onSnapChanged;
     std::function<void(bool)> onFollowChanged;
     std::function<bool()> queryFollowPlayhead;
+    std::function<void(ArrangementView::Timebase)> onTimebaseChanged;
+    std::function<ArrangementView::Timebase()> queryTimebase;
 
     // ---- timeline settings content ----
+    juce::Label timebaseLabel{"Timebase"};
+    juce::ComboBox timebaseCombo;
     juce::Label sigNumLabel{"Num"};
     juce::Label sigDenLabel{"Den"};
     juce::ComboBox sigNumCombo;

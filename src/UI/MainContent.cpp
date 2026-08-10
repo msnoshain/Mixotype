@@ -148,6 +148,11 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
         arrangementView.setFollowPlayhead(follow);
     };
     toolBarFactory.queryFollowPlayhead = [this] { return arrangementView.isFollowingPlayhead(); };
+    toolBarFactory.onTimebaseChanged = [this](ArrangementView::Timebase timebase)
+    {
+        arrangementView.setTimebase(timebase);
+    };
+    toolBarFactory.queryTimebase = [this] { return arrangementView.getTimebase(); };
 
     // Toolbar: modules registered via the factory (layout persistence can later be saved
     // through toolbar.toString()).

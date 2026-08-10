@@ -26,28 +26,41 @@ void ArrangementView::drawRuler(juce::Graphics& g, juce::Rectangle<int> content)
     const double beatsPerBar = 4.0 * num / den; // in quarter-note beats
     const double barSamples = beatsPerBar * beatSamples;
 
-    if (barSamples / samplesPerPixel >= 40.0)
+    if (timebase == Timebase::Bars)
     {
         // Bar numbers with beat ticks inside. Iterate bar INDEXES (not
         // accumulated sample times): bar n starts at n * barSamples, so the
         // number always equals index + 1 - the old "increment per drawn bar"
         // labelling drifted by one once the first bar scrolled out of view
         // (its label was skipped, so the second bar inherited "1").
+        //
+        // Density control when zoomed out (fixed timebase = the mode never
+        // switches, so the ruler must adapt within it): the bar labels step
+        // by powers of two to keep adjacent labels >= 40px apart (the same
+        // spacing as the old bars/time auto-switch threshold), so numbers
+        // never overlap. Unlabelled bars keep a short 6px tick; when bars
+        // are narrower than 8px even those are dropped — a solid block of
+        // lines would just blur into noise.
+        const double barWidth = barSamples / samplesPerPixel;
+        int labelStep = 1;
+        while ((double) labelStep * barWidth < 40.0)
+            labelStep *= 2;
+
         const bool showBeats = beatSamples / samplesPerPixel >= 16.0;
+        const bool showShortTicks = barWidth >= 8.0;
         const double rightEdgeSample = xToSample((float) content.getWidth());
         const juce::int64 firstBarIdx = juce::jmax<juce::int64>(0,
             (juce::int64) (viewStart / barSamples));
         const juce::int64 lastBarIdx = juce::jmax<juce::int64>(firstBarIdx,
             (juce::int64) (rightEdgeSample / barSamples) + 1);
 
-        for (juce::int64 barIdx = firstBarIdx; barIdx <= lastBarIdx; ++barIdx)
+        // Labelled main ticks: every labelStep-th bar gets a number + 12px
+        // tick, only when its line is inside the view.
+        for (juce::int64 barIdx = ((firstBarIdx + labelStep - 1) / labelStep) * labelStep;
+             barIdx <= lastBarIdx; barIdx += labelStep)
         {
             const juce::int64 t = (juce::int64) ((double) barIdx * barSamples);
             const float x = sampleToX(t);
-
-            // Bar tick + label only when the bar line is inside the view; the
-            // beats are still drawn for a partially visible bar at the left
-            // edge (they must not vanish with their bar's label).
             if (x >= 0.0f && x <= (float) content.getWidth())
             {
                 // Bar: number (mono 12px, secondary colour) + 12px tick at the bottom (prototype .ruler-mark.bar)
@@ -58,28 +71,58 @@ void ArrangementView::drawRuler(juce::Graphics& g, juce::Rectangle<int> content)
                 g.setColour(MixotypeLookAndFeel::textTertiary);
                 g.fillRect(x, (float) (rulerHeight - 12), 1.0f, 12.0f);
             }
+        }
 
-            if (showBeats)
+        // Secondary ticks: beat ticks (only while beats are wide enough) and
+        // short ticks for unlabelled bars (only while bars are wide enough).
+        // The beats of a partially visible bar at the left edge are still
+        // drawn — they must not vanish with their bar's label.
+        if (showBeats || (labelStep > 1 && showShortTicks))
+        {
+            for (juce::int64 barIdx = firstBarIdx; barIdx <= lastBarIdx; ++barIdx)
             {
-                // Beat ticks: 6px short tick at the bottom (prototype .ruler-mark.beat)
-                g.setColour(MixotypeLookAndFeel::borderSubtle);
-                for (int b = 1; b < (int) beatsPerBar; ++b)
+                const juce::int64 t = (juce::int64) ((double) barIdx * barSamples);
+                if (showBeats)
                 {
-                    const float bx = sampleToX(t + (juce::int64) (b * beatSamples));
-                    if (bx > 0.0f && bx < (float) content.getWidth())
-                        g.fillRect(bx, (float) (rulerHeight - 6), 1.0f, 6.0f);
+                    // Beat ticks: 6px short tick at the bottom (prototype .ruler-mark.beat)
+                    g.setColour(MixotypeLookAndFeel::borderSubtle);
+                    for (int b = 1; b < (int) beatsPerBar; ++b)
+                    {
+                        const float bx = sampleToX(t + (juce::int64) (b * beatSamples));
+                        if (bx > 0.0f && bx < (float) content.getWidth())
+                            g.fillRect(bx, (float) (rulerHeight - 6), 1.0f, 6.0f);
+                    }
+                }
+                if (labelStep > 1 && barIdx % labelStep != 0)
+                {
+                    const float x = sampleToX(t);
+                    if (x >= 0.0f && x <= (float) content.getWidth())
+                    {
+                        g.setColour(MixotypeLookAndFeel::textTertiary);
+                        g.fillRect(x, (float) (rulerHeight - 6), 1.0f, 6.0f);
+                    }
                 }
             }
         }
     }
     else
     {
-        // Time ticks (mm:ss) when bars would be too dense
+        // Time ticks (mm:ss). Pick the smallest 1/2/5×10^k step whose
+        // spacing stays >= ~80px at the current zoom, so the labels never
+        // overlap when zoomed out (a largest-step-below-target selection
+        // could crowd labels together between table steps).
         const double desiredSecs = 90.0 * samplesPerPixel / sampleRate;
-        const double stepSecs[] = { 1, 5, 10, 30, 60, 300, 600, 1800, 3600, 7200 };
-        double tickSecs = stepSecs[0];
+        const double stepSecs[] = { 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900,
+                                    1800, 3600, 7200, 14400, 21600, 43200, 86400 };
+        double tickSecs = 86400.0; // fallback: the largest step (beyond any reachable zoom)
         for (double s : stepSecs)
-            if (s < desiredSecs) tickSecs = s;
+        {
+            if (s >= 0.9 * desiredSecs)
+            {
+                tickSecs = s;
+                break;
+            }
+        }
 
         const double tickSamples = tickSecs * sampleRate;
         // Floor so the tick at the left edge of the view is included.

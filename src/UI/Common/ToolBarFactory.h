@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "../../Audio/Engine.h"
 #include "../../App/ProjectManager.h"
+#include "../Arrangement/ArrangementView.h"
 #include <functional>
 
 // Toolbar module factory: registers every available module with juce::Toolbar (the standard
@@ -32,6 +33,8 @@ public:
     std::function<void(int)> onSnapChanged;
     std::function<void(bool)> onFollowChanged;
     std::function<bool()> queryFollowPlayhead;
+    std::function<void(ArrangementView::Timebase)> onTimebaseChanged;
+    std::function<ArrangementView::Timebase()> queryTimebase;
 
 private:
     Engine& engine;
