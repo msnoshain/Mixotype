@@ -87,13 +87,15 @@ public:
           onCloseCb(std::move(onClose)),
           model(buildAutomationParamRows(trackId_, engine_, paramIds))
     {
-        // Tall-and-narrow: the content is a list, so it wants vertical room.
+        // Content area is 492px tall: the window is 320x520 total (UiDesign.md
+        // §8.5) minus the 26px title bar and 1px borders, so the list must
+        // leave room for the button row below it.
         // NOTE: setContentOwned(..., true) resizes the window to the content
         // component's CURRENT size, so the panel must be sized BEFORE it is
         // set (a 0x0 panel would collapse the window); the setSize after
         // setContentOwned is a belt-and-braces override.
         auto* panel = new DeleteWindowPanel();
-        panel->setSize(320, 520);
+        panel->setSize(320, 492);
 
         auto* hint = new juce::Label({}, "Select the automation curves to delete:");
         hint->setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
@@ -107,14 +109,14 @@ public:
         listBox.setRowHeight(24);
         listBox.setColour(juce::ListBox::backgroundColourId, MixotypeLookAndFeel::panelColour);
         listBox.setColour(juce::ListBox::textColourId, MixotypeLookAndFeel::textColour);
-        listBox.setBounds(8, 32, 304, 438);
+        listBox.setBounds(8, 32, 304, 410);
         panel->addAndMakeVisible(listBox);
 
-        deleteBtn.setBounds(8, 480, 140, 26);
+        deleteBtn.setBounds(8, 452, 140, 26);
         deleteBtn.onClick = [this] { deleteSelected(); };
         panel->addAndMakeVisible(deleteBtn);
 
-        closeBtn.setBounds(156, 480, 70, 26);
+        closeBtn.setBounds(156, 452, 70, 26);
         closeBtn.onClick = [this] { dismiss(); };
         panel->addAndMakeVisible(closeBtn);
 
