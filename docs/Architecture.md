@@ -351,6 +351,8 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 
 `load()` 可运行在 UI 消息线程（菜单打开）或 **RPC 线程**（`project.load`）。RPC 路径下消息线程未被占用，30Hz 片段扫描会在 `applyProjectTree` 执行期间并发启动（入队骨架、实例化插件），因此 `currentFile` 在 `applyProjectTree` **之前**发布并经 `currentFileLock` 保护、`pendingPlugins` 队列与 `importQueue` 同用锁——扫描早启动反而让加载与工程恢复并行（打开总耗时不变）。
 
+**视图状态（随 .mxp 持久化，格式见 ProjectFileFormat.md §2/§4）**：播放位置在加载路径恢复（引擎原子写，任意线程安全；撤销/重做不移动播放头）；时间轴缩放与轨道高度经 `ProjectManager::viewStateBuilder/viewStateApplier` 回调与 UI 交换——保存时 `viewStateBuilder` 可能运行在 RPC 线程，编排视图用 30Hz 定时器镜像到**加锁快照**供其读取；加载时 `viewStateApplier` 经 `callAsync` 延迟到消息线程应用（并校验加载的文件仍是当前工程，防过期应用）。视图状态**不在撤销快照内**（`buildProjectTree` 只含引擎状态）。
+
 **工程目录模式**：`.mxp` 位于工程目录根，`Audio/` 存**原始素材副本**（导入时按工程设置 `copyAudioOnImport` 决定是否拷贝，拷贝时 clip 保存**相对路径** `Audio/xxx.wav`，否则绝对路径），`Cache/` 存 SRC 重采样缓存（文件名 = 源路径+大小+mtime 的 FNV-1a 哈希 + `@目标采样率.wav`；命中直接读、损坏/缺失自动重转；源文件变更自动失效——哈希含 mtime），`Peak/` 存**波形峰值缓存**（`ClipPeaks` 三级 min/max 金字塔，块 256/4096/65536 采样，`<hash>@<率>.pk`，键与 SRC 缓存相同；编排视图按当前缩放选最粗且块 ≤ 1 像素的层级，每像素列读 1–16 个 min/max 块；加载/导入时读缓存或从已载缓冲计算并写盘，撤销恢复同路径复用）。
 
 **采样率模型**：clip 播放以**设备（播放）采样率为准**（引擎对样本 buffer 1:1 索引），因此导入/加载的音频一律 SRC 到**当前设备采样率**（4 点 Lagrange 插值，控制线程一次性离线转换；JUCE 9 的 `GenericInterpolator::process` 第 4 参数是输出样本数、返回消耗的输入数，`speedRatio = 源采样率/目标采样率`）。工程采样率是**元数据**：新建时设置、加载时自动尝试 `AudioDeviceManager::setAudioDeviceSetup` 切换设备到工程采样率（失败仅记日志，clip 仍按实际设备率 SRC，播放速度正确）。无 `sampleRate` 属性的工程文件以当前设备采样率为准。

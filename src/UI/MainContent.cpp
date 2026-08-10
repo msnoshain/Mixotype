@@ -139,6 +139,27 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
     {
         arrangementView.selectTrack(trackId);
     };
+
+    // Project view state (.mxp): the arrangement view's timeline zoom and
+    // lane heights ride along in the project file so a saved project reopens
+    // with the same view (ProjectFileFormat.md §2/§4). The builder may run on
+    // an RPC thread (project.save) — the view serves it from a locked
+    // snapshot; the applier runs on the message thread and is skipped when
+    // the loaded file is no longer the current project (a newer load or new
+    // project took over meanwhile).
+    projectManager.viewStateBuilder = [this](juce::ValueTree& root)
+    {
+        arrangementView.writeViewState(root);
+    };
+    projectManager.viewStateApplier =
+        [this](const juce::ValueTree& root, const juce::File& loadedFile)
+    {
+        juce::MessageManager::callAsync([this, root, loadedFile]
+        {
+            if (projectManager.getCurrentFile() == loadedFile)
+                arrangementView.applyViewState(root);
+        });
+    };
     toolBarFactory.onSnapChanged = [this](int snap)
     {
         arrangementView.setSnap(snap);
@@ -209,6 +230,13 @@ MainContent::~MainContent()
 {
     removeKeyListener(this);
     stopTimer();
+
+    // Drop the view-state callbacks before this object dies: ProjectManager
+    // outlives MainContent (owned by the app), so an RPC project.save still
+    // in flight during shutdown must not fire into a half-destroyed UI (the
+    // same "never fire into a half-destroyed app" rule as shutdown()).
+    projectManager.viewStateBuilder = nullptr;
+    projectManager.viewStateApplier = nullptr;
 
     // Join a still-running export before this object's dependencies (engine /
     // projectManager) are destroyed: quitting while exporting waits for the

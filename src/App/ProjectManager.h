@@ -217,6 +217,22 @@ public:
     // Applies a snapshot. Requires stopped transport (same constraint as load).
     juce::Result restoreStateXml(const juce::String& xml);
 
+    // ---- View state (.mxp only, deliberately NOT in undo snapshots) ----
+    // The timeline zoom scale and the per-track lane heights are UI state
+    // persisted in the .mxp so a saved project reopens with the same view
+    // (ProjectFileFormat.md §2/§4). The host UI (MainContent) registers these
+    // callbacks; without them (headless) the view state is omitted from save
+    // and ignored on load.
+    //   viewStateBuilder — annotates the project tree built by save() with
+    //     the view state. May run on any thread (RPC project.save); the
+    //     arrangement view serves it from a locked snapshot.
+    //   viewStateApplier — called after a successful load() with the loaded
+    //     tree and file, so the UI can apply the view state on the message
+    //     thread (and skip it when a newer project took over meanwhile).
+    std::function<void(juce::ValueTree& root)> viewStateBuilder;
+    std::function<void(const juce::ValueTree& root, const juce::File& loadedFile)>
+        viewStateApplier;
+
 private:
     // One queued background import: the skeleton clip's position plus the
     // policy/folders/rate captured at enqueue time (the project may change

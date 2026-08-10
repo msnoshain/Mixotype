@@ -190,7 +190,12 @@ void ProjectManager::closeProject()
 
 juce::Result ProjectManager::save(const juce::File& file)
 {
-    const auto tree = buildProjectTree();
+    auto tree = buildProjectTree();
+    // The view state (timeline zoom, lane heights) rides along in the .mxp
+    // but is NOT part of undo snapshots: buildProjectTree stays engine-only
+    // (see viewStateBuilder in the header).
+    if (viewStateBuilder != nullptr)
+        viewStateBuilder(tree);
     if (file.replaceWithText(tree.toXmlString()))
     {
         {
@@ -260,6 +265,18 @@ juce::Result ProjectManager::load(const juce::File& file)
             projectDuration = maxClipEnd();
             engine.setProjectDuration(projectDuration);
         }
+        // Restore the playhead position saved in the Transport element. This
+        // lives here (not in applyProjectTree) on purpose: undo/redo restore
+        // through applyProjectTree and must not move the playhead.
+        const auto transport = tree.getChildWithName(transportTag);
+        if (transport.isValid())
+            engine.setPosition(static_cast<juce::int64>(transport.getProperty("position", 0)));
+
+        // Hand the view state (zoom scale + lane heights) to the UI; it
+        // applies it on the message thread (deferred when this load ran on
+        // an RPC thread).
+        if (viewStateApplier != nullptr)
+            viewStateApplier(tree, file);
         dirty = false;
         projectOpen = true;
         // Cast the deltas to int: juce::uint32 aliases juce_wchar, so String's

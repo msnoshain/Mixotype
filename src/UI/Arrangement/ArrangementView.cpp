@@ -13,6 +13,13 @@
 #include "../MixotypeLookAndFeel.h"
 #include <algorithm>
 
+namespace
+{
+    // .mxp element identifier for per-track view state (ProjectFileFormat.md
+    // §4; the format's identifiers live in ProjectManager.cpp).
+    const juce::Identifier viewStateTrackTag("Track");
+}
+
 ArrangementView::ArrangementView(Engine& e, ProjectManager& pm) : engine(e), projectManager(pm)
 {
     setWantsKeyboardFocus(true);
@@ -280,14 +287,18 @@ void ArrangementView::timerCallback()
     if (heightPresetCombo.getSelectedId() != presetId)
         heightPresetCombo.setSelectedId(presetId, juce::dontSendNotification);
 
+    // Mirror the view state for project save (writeViewState can run on an
+    // RPC thread while this timer runs on the message thread).
+    mirrorViewState();
+
     repaint();
 }
 
-// Shared centre-anchored zoom (strip slider): delegates to the anchored
-// variant with the view centre as the anchor.
+// Shared non-pointer zoom (strip slider): anchors on the playhead when it is
+// visible, on the view centre otherwise (see zoomAnchorX).
 void ArrangementView::setSamplesPerPixel(double spp)
 {
-    setSamplesPerPixelAround(spp, (float) contentRect().getWidth() * 0.5f);
+    setSamplesPerPixelAround(spp, zoomAnchorX());
 }
 
 void ArrangementView::setSamplesPerPixelAround(double spp, float anchorX)
@@ -650,9 +661,20 @@ void ArrangementView::zoomToFit()
 
 void ArrangementView::zoomHorizontal(double factor)
 {
-    // Zoom around the view centre
-    setSamplesPerPixelAround(samplesPerPixel * factor,
-                             (float) contentRect().getWidth() * 0.5f);
+    // Zoom around the playhead (the view centre when it is off-screen)
+    setSamplesPerPixelAround(samplesPerPixel * factor, zoomAnchorX());
+}
+
+float ArrangementView::zoomAnchorX() const
+{
+    // Non-pointer timeline zoom (strip slider / menu Zoom In-Out) keeps the
+    // playhead fixed on screen; when it is outside the visible range, the
+    // view centre takes over (UiDesign.md §6.5). Ctrl+wheel zoom is exempt:
+    // it anchors on the mouse position the user points at.
+    const auto content = contentRect();
+    const float playheadX = sampleToX(engine.getPosition());
+    return (playheadX >= 0.0f && playheadX <= (float) content.getWidth())
+               ? playheadX : content.getWidth() * 0.5f;
 }
 
 void ArrangementView::zoomTrackHeightAround(double factor, int anchorLane)
@@ -670,4 +692,96 @@ void ArrangementView::zoomTrackHeightAround(double factor, int anchorLane)
     verticalScroll = juce::jmax(0.0, verticalScroll + (newTop - oldTop));
     resized(); // re-syncs the scrollbars
     repaint();
+}
+
+//==============================================================================
+// View state (.mxp persistence — see ProjectFileFormat.md §2/§4)
+
+void ArrangementView::mirrorViewState()
+{
+    const juce::ScopedLock lock(viewStateLock);
+    viewState.samplesPerPixel = samplesPerPixel;
+    viewState.laneHeight = laneHeight;
+    viewState.laneHeightsByTrack.clear();
+    const auto tracks = engine.getAllTracks();
+    viewState.laneHeightsByTrack.reserve(tracks.size());
+    for (int i = 0; i < (int) tracks.size() && i < (int) laneHeights.size(); ++i)
+        viewState.laneHeightsByTrack.emplace_back(tracks[(size_t) i]->getId(),
+                                                  laneHeights[(size_t) i]);
+}
+
+void ArrangementView::writeViewState(juce::ValueTree& root) const
+{
+    // The locked snapshot may be up to one timer tick old (30 Hz); that is
+    // fine for a project save. Per-track heights are the effective lane
+    // heights (base × factor); the base itself is stored on the root so a
+    // later Ctrl+Shift+wheel zoom scales from the same point as before.
+    const ViewStateSnapshot snap = [this]
+    {
+        const juce::ScopedLock lock(viewStateLock);
+        return viewState;
+    }();
+
+    root.setProperty("laneHeight", snap.laneHeight, nullptr);
+    root.setProperty("timelineZoom", snap.samplesPerPixel, nullptr);
+    for (auto trackNode : root) // by value: the handle shares the tree, so
+    {                            // setProperty on it writes the child
+        if (!trackNode.hasType(viewStateTrackTag))
+            continue;
+        const int id = static_cast<int>(trackNode.getProperty("id", -1));
+        for (const auto& entry : snap.laneHeightsByTrack)
+        {
+            if (entry.first == id)
+            {
+                trackNode.setProperty("height", entry.second, nullptr);
+                break;
+            }
+        }
+    }
+}
+
+void ArrangementView::applyViewState(const juce::ValueTree& root)
+{
+    // Message thread, after a project load (MainContent defers the call via
+    // callAsync when the load ran on an RPC thread). Missing attributes
+    // (older .mxp files) keep the current values.
+    laneHeight = juce::jlimit(minLaneHeight, maxLaneHeight,
+                              (double) root.getProperty("laneHeight", laneHeight));
+    laneHeightFactors.clear();
+    for (const auto& trackNode : root)
+    {
+        if (!trackNode.hasType(viewStateTrackTag))
+            continue;
+        const int id = static_cast<int>(trackNode.getProperty("id", -1));
+        if (id == Engine::masterTrackId)
+            continue; // no lane in the arrangement view
+        const double height = (double) trackNode.getProperty("height", 0.0);
+        if (height > 0.0)
+            laneHeightFactors[id] = juce::jlimit(minLaneHeight / laneHeight,
+                                                 maxLaneHeight / laneHeight,
+                                                 height / laneHeight);
+    }
+    rebuildLaneHeights();
+
+    // The zoom ceiling (slider 100% = the timeline fits the viewport) is
+    // stale from the previous project; recompute it for this timeline before
+    // clamping the saved zoom (same formula as updateScrollbars, like
+    // zoomToFit).
+    zoomFitSpp = contentRect().getWidth() > 0
+                     ? (double) timelineEnd() / contentRect().getWidth()
+                     : minSamplesPerPixel;
+    samplesPerPixel = juce::jlimit(minSamplesPerPixel, maxZoomSpp(),
+                                   (double) root.getProperty("timelineZoom", samplesPerPixel));
+    // Centre the view on the restored playhead (load() restores the position
+    // itself) so the saved position is visible right away.
+    viewStart = juce::jmax<juce::int64>(0,
+        engine.getPosition() - (juce::int64) (contentRect().getWidth() * 0.5
+                                              * samplesPerPixel));
+    updateScrollbars();
+    resized();
+    repaint();
+
+    // Keep the snapshot in step: a save right after opening would otherwise
+    // persist the previous project's view state.
+    mirrorViewState();
 }

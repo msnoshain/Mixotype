@@ -99,6 +99,17 @@ public:
     double getVerticalScroll() const { return verticalScroll; }
     static constexpr int getRulerHeight() { return rulerHeight; }
 
+    // View state persisted in the .mxp (ProjectFileFormat.md §2/§4): the
+    // timeline zoom scale (samples per pixel) and the lane heights (uniform
+    // base + per-track effective heights). NOT part of undo snapshots — undo
+    // restores engine state only. writeViewState may be called from any
+    // thread (RPC project.save), so it reads a locked snapshot that the 30 Hz
+    // timer mirrors from the live members; applyViewState runs on the message
+    // thread after a project load (deferred via callAsync by MainContent when
+    // the load ran on an RPC thread).
+    void writeViewState(juce::ValueTree& root) const;
+    void applyViewState(const juce::ValueTree& root);
+
     // Auto-follow: while enabled and playing, the view pans so the playhead
     // stays in view. Manual horizontal scrolling turns it off.
     void setFollowPlayhead(bool follow) { followPlayhead = follow; }
@@ -187,6 +198,21 @@ private:
     // centre; clamped to the clip bounds when drawn.
     double waveformZoom = minWaveformZoom;
     std::unordered_map<int, double> laneHeightFactors;
+
+    // Thread-safe snapshot of the view state for project save (see
+    // writeViewState): the message thread mirrors the live members here, and
+    // saves from any thread (UI menu or RPC project.save) copy it under the
+    // lock instead of racing the timer. laneHeightsByTrack holds the
+    // effective per-lane heights (base × factor) keyed by track id — the
+    // same data rebuildLaneHeights produces, in current track order.
+    struct ViewStateSnapshot
+    {
+        double samplesPerPixel = 1000.0;
+        double laneHeight = 100.0;
+        std::vector<std::pair<int, double>> laneHeightsByTrack;
+    };
+    mutable juce::CriticalSection viewStateLock;
+    ViewStateSnapshot viewState;
     std::vector<double> laneHeights;
     std::vector<double> laneTops;
     std::vector<int> cachedTrackIds;   // last-synced track order (rebuild-on-change)
@@ -376,7 +402,7 @@ private:
     std::vector<AutomationPoint> selectedCurvePoints(Track& track) const;
 
     // Zoom controls
-    void setSamplesPerPixel(double spp); // centre-anchored, clamped (strip slider)
+    void setSamplesPerPixel(double spp); // playhead/centre-anchored, clamped (strip slider)
     // Preset dropdown: index 0..4 -> minLaneHeight / msLaneHeight /
     // automationLaneHeight / largeLaneHeight / maxLaneHeight (absolute,
     // clearing per-track border adjustments).
@@ -392,6 +418,14 @@ private:
     void setSamplesPerPixelAround(double spp, float anchorX);
     // Track-height zoom keeping the lane under `anchorLane` fixed on screen.
     void zoomTrackHeightAround(double factor, int anchorLane);
+    // The horizontal anchor for non-pointer timeline zoom (strip slider /
+    // menu Zoom In-Out): the playhead when it is visible on screen, the view
+    // centre otherwise (UiDesign.md §6.5).
+    float zoomAnchorX() const;
+    // Mirrors the live zoom/lane-height members into the locked snapshot
+    // writeViewState reads (message thread: the 30 Hz timer, and right after
+    // applyViewState so a save right after opening sees the restored view).
+    void mirrorViewState();
 
     void updateScrollbars();
     // The zoom ceiling in samples per pixel — the slider's 100% position:

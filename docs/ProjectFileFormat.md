@@ -34,10 +34,10 @@
 新建工程（UI 对话框：名称/位置/采样率/位深/拷贝策略）即创建目录并保存空工程；未保存工程无目录，素材就地引用绝对路径。
 
 ```xml
-<MixotypeProject version="1.1" name="Untitled" sampleRate="48000" bitDepth="24" copyAudioOnImport="1" duration="26460000">
-    <Transport bpm="120" position="0"/>
+<MixotypeProject version="1.1" name="Untitled" sampleRate="48000" bitDepth="24" copyAudioOnImport="1" duration="26460000" laneHeight="100" timelineZoom="2000">
+    <Transport bpm="120" position="4410000"/>
     <Track id="0" name="Vocal" type="audio" volume="0.85" pan="-0.2"
-           muted="0" soloed="0" color="4278255360" sampleRate="48000">
+           muted="0" soloed="0" color="4278255360" sampleRate="48000" height="140">
         <Clip file="Audio/vocal.wav" start="0" length="441000" level="0.9"/>
         <Plugin id="VST3-xxx-..." bypassed="0" chain="pre">
             <Parameter index="0" value="0.5"/>
@@ -70,6 +70,8 @@
 | bitDepth | int | 否 | 工程位深 16/24/32（导出默认值；缺省 32） |
 | copyAudioOnImport | 0/1 | 否 | 导入时是否拷贝原始音频到 `Audio/`（缺省 1） |
 | duration | int64 | 否 | **工程时长（采样数）**：时间轴最大显示范围的基准（编排视图横向滚动/缩放到底 = max(本属性, 片段末) + 1 分钟尾部；播放到达该边界自动停止，见 UiDesign.md §6.5）。新建工程默认 5 分钟；Preferences > Projects 页编辑当前工程的值（分钟或 M:SS 输入）；保存时恒为 max(本属性, 片段末)（片段被拖到时长之外 → 时长跟随增长）；加载时缺省 0 = 从片段末推导（旧文件向后兼容） |
+| laneHeight | double | 否 | **轨道统一基高（像素）**：编排视图/轨道列表 lane 高度的均匀分量（Ctrl+Shift+滚轮缩放、zoom-to-fit 与预设下拉框调整的基高，见 UiDesign.md §6.4/§6.5）。保存时由 UI 视图状态写入；加载时恢复，缺省 = 保持当前 UI 值 |
+| timelineZoom | double | 否 | **时间轴缩放尺度（采样点/像素）**：编排视图横向缩放的当前值（缩放滑块/滚轮/菜单 Zoom 的 `samplesPerPixel`）。保存时由 UI 视图状态写入；加载时恢复（钳制在缩放范围内），缺省 = 保持当前 UI 值 |
 
 子元素顺序固定：`Transport`、`Track`*。
 
@@ -78,7 +80,7 @@
 | 属性 | 类型 | 说明 |
 |------|------|------|
 | bpm | double | 速度，默认 120.0 |
-| position | int64 | 保存时的播放位置（采样点），加载后不恢复（见 §6） |
+| position | int64 | 保存时的播放位置（采样点），加载后恢复（见 §6）；该属性随撤销快照存在，但撤销/重做不移动播放头（仅工程加载恢复） |
 | timeSigNum / timeSigDen | int | 拍号（分子/分母），默认 4/4 |
 | loopEnabled | 0/1 | 循环开关 |
 | loopStart / loopEnd | int64 | 循环区域（采样点）；end ≤ start 表示无区域 |
@@ -98,6 +100,7 @@
 | outputTarget | int | 输出路由目标：编组轨道 ID，`-1` 表示 master（默认），`-2` 表示 `<None>`（不输出）。仅 group 类型轨道可作为路由目标 |
 | automationParams | string | 已启用自动化参数列表，逗号分隔（UI 下拉框状态；曲线数据在 `Automation` 元素中）。缺省为空 |
 | automationSelected | string | 当前在编排视图显示的自动化 paramId；缺省/空 = `<None>`（不显示曲线） |
+| height | double | **轨道有效高度（像素，28–320）**：编排视图 lane/轨道列表行的实际高度（= 根属性 `laneHeight` 基高 × 单轨系数，border 拖拽调整值，见 UiDesign.md §6.4）。由 UI 视图状态写入；加载时恢复为基高的比例系数。缺省 = 基高（无单轨调整）。master 轨道（`id="-1"`）无 lane，不写此属性 |
 
 ### 4.1 Clip（音频片段）
 
@@ -153,7 +156,7 @@
 
 ## 6. 保存 / 加载语义
 
-- **保存**：从引擎状态实时读取（轨道参数、片段、插件实例状态、自动化曲线），不要求传输停止。clip `file` 保存为存储路径（§4.1）。
+- **保存**：从引擎状态实时读取（轨道参数、片段、插件实例状态、自动化曲线），不要求传输停止。clip `file` 保存为存储路径（§4.1）。**视图状态**（根属性 `laneHeight`/`timelineZoom` + 各轨 `height`，见 §2/§4）由 UI 经 `ProjectManager::viewStateBuilder` 回调写入——**不在撤销快照内**（快照 `buildProjectTree` 只含引擎状态：撤销/重做不移动播放头、不改变缩放与轨道高度）。无 UI 注册回调时（无界面环境）视图状态不写入。
 - **加载**：**必须先停止传输**（`transport.stop`）。加载流程：
   1. 读取工程元数据（`sampleRate`/`bitDepth`/`copyAudioOnImport`）
   2. 尝试把设备采样率切换到工程采样率（失败仅记日志，不中止）
@@ -163,6 +166,8 @@
   6. 重建插件链：按 `id` 从扫描列表实例化 → 恢复参数 → 恢复状态 → 旁路
   7. 恢复片段为**骨架 clip**（`Clip::loading`，长度取存档值 `length`——裁剪/超源片段保持原长度）——音频**不在此步骤加载**：后台导入线程随后逐个读取（存储路径相对 → 工程目录根解析）→ **经 `Cache/` 加载**（命中直接读；否则 SRC 到播放采样率并写缓存；源文件与缓存均缺失时移除该片段并记警告）→ 同步**读取 `Peak/` 波形峰值缓存**（命中直接读；否则从已载入缓冲计算并写回，供编排视图绘制波形）。消息线程不被音频 I/O 阻塞，打开后片段逐个就绪（加载图标 → 波形出现）；撤销/重做恢复经同一路径。
   8. 恢复自动化曲线（直接写入，因传输已停止）
+  9. 恢复 Transport `position`（播放位置）——仅在工程加载路径执行（撤销/重做不移动播放头）
+  10. 视图状态（缩放尺度/轨道高度）经 `viewStateApplier` 回调交给 UI 应用（RPC 加载路径下延迟到消息线程；加载的文件已不是当前工程时跳过）
 - 加载失败（文件损坏/插件缺失）：跳过缺失项并返回警告，不中止整个加载。
 - **导入**（UI 拖放/菜单、`clip.import`）：先按 `copyAudioOnImport` 决定是否拷贝**原始文件**到 `Audio/`（重名自动避让；已保存工程才拷贝，未保存就地引用），再 SRC 到播放采样率（缓存同 §7 语义）。
 
