@@ -122,6 +122,12 @@ private:
     // track shrinks.
     static constexpr double minLaneHeight = 28.0;
     static constexpr double maxLaneHeight = 320.0;
+    // Track-height preset dropdown targets (§6.5): the M/S row appears at
+    // >= 60px and the automation row at >= 92px (§6.4), so those are the
+    // "Small" / "Medium" presets; "Large" sits roughly between Medium and Max.
+    static constexpr double msLaneHeight = 60.0;
+    static constexpr double automationLaneHeight = 92.0;
+    static constexpr double largeLaneHeight = 208.0;
     // Zoom limits (samples per pixel); the strip slider uses the same range.
     static constexpr double minSamplesPerPixel = 50.0;
     static constexpr double maxSamplesPerPixel = 200000.0;
@@ -132,7 +138,8 @@ private:
     static constexpr float clipEdgeHitTolerance = 3.0f; // clip body hit zone beyond the edges
     static constexpr float automationMargin = 8.0f;  // envelope inset inside a lane
     static constexpr float followMargin = 0.8f;      // auto-follow: playhead must stay left of this
-    static constexpr int zoomStripLabelWidth = 48;   // "Zoom" label area (prototype .zoom-label 48px)
+    static constexpr int heightPresetComboWidth = 88;  // track-height preset dropdown (§6.5)
+    static constexpr int heightPresetComboHeight = 22; // ComboBox height (§5.3)
     static constexpr int heightStripLabelHeight = 34; // "Height" label area (prototype .height-label 34px)
 
     Engine& engine;
@@ -237,6 +244,11 @@ private:
     juce::Slider heightSlider;
     bool zoomSliderDragging = false;
     bool heightSliderDragging = false;
+    // Track-height preset dropdown (bottom-left corner, where the "Zoom"
+    // label used to sit): jumps all lanes to one absolute height (min /
+    // M-S row / automation row / ~mid / max, clearing per-track border
+    // adjustments); the selection follows the base height (nearest preset).
+    juce::ComboBox heightPresetCombo;
 
     // A small modal window editing one numeric value (clip gain, fade length).
     class ValueEditorWindow : public juce::DocumentWindow
@@ -337,6 +349,13 @@ private:
     // Zoom controls
     void setSamplesPerPixel(double spp); // centre-anchored, clamped (strip slider)
     void setLaneHeight(double height);   // top-lane anchored (strip slider)
+    // Preset dropdown: index 0..4 -> minLaneHeight / msLaneHeight /
+    // automationLaneHeight / largeLaneHeight / maxLaneHeight (absolute,
+    // clearing per-track border adjustments).
+    void applyHeightPreset(int index);
+    // Combo item id (1..5) of the preset nearest to a base height, so the
+    // dropdown tracks wheel/slider zooming on the timer.
+    static int nearestHeightPresetId(double height);
     // Recomputes laneHeights/laneTops from the base + factors + current
     // track order; prunes factors of deleted tracks (see rebuild-on-change
     // in updateScrollbars).

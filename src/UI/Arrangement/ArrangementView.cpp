@@ -39,6 +39,25 @@ ArrangementView::ArrangementView(Engine& e, ProjectManager& pm) : engine(e), pro
     zoomSlider.onDragEnd = [this] { zoomSliderDragging = false; };
     addAndMakeVisible(zoomSlider);
 
+    // Track-height preset dropdown (bottom-left, where the "Zoom" label
+    // used to sit): absolute preset heights, clearing per-track border
+    // adjustments (UiDesign.md §6.5).
+    heightPresetCombo.addItem("Min", 1);
+    heightPresetCombo.addItem("Small", 2);
+    heightPresetCombo.addItem("Medium", 3);
+    heightPresetCombo.addItem("Large", 4);
+    heightPresetCombo.addItem("Max", 5);
+    heightPresetCombo.setSelectedId(nearestHeightPresetId(laneHeight),
+                                    juce::dontSendNotification);
+    heightPresetCombo.onChange = [this]
+    {
+        const int id = heightPresetCombo.getSelectedId();
+        if (id >= 1 && id <= 5)
+            applyHeightPreset(id - 1);
+    };
+    heightPresetCombo.setTooltip("Track height preset");
+    addAndMakeVisible(heightPresetCombo);
+
     // Track-height strip (right, vertical)
     heightSlider.setSliderStyle(juce::Slider::LinearVertical);
     heightSlider.setRange(minLaneHeight, maxLaneHeight, 1.0);
@@ -78,9 +97,10 @@ Track* ArrangementView::trackForLane(int lane) const
 
 juce::Rectangle<int> ArrangementView::contentRect() const
 {
-    // The bottom strip holds the zoom slider + horizontal scrollbar and the
-    // right strip the height slider + vertical scrollbar, so the content
-    // rect is stable (independent of scrollbar visibility).
+    // The bottom strip holds the height-preset dropdown + zoom slider +
+    // horizontal scrollbar and the right strip the height slider + vertical
+    // scrollbar, so the content rect is stable (independent of scrollbar
+    // visibility).
     auto r = getLocalBounds();
     r.removeFromBottom(zoomStripHeight);
     r.removeFromRight(heightStripWidth);
@@ -152,17 +172,19 @@ bool ArrangementView::findClipAt(juce::Point<float> pos, int& clipIndexOut,
 
 void ArrangementView::resized()
 {
-    // Bottom strip: fixed-width timeline-zoom slider on the left, the
-    // horizontal scrollbar filling the remaining width. Right strip:
-    // track-height slider at the top, the vertical scrollbar filling the
-    // remaining height. The label areas at the left of the bottom strip and
-    // the top of the right strip keep the sliders clear of the labels.
-    zoomSlider.setBounds(zoomStripLabelWidth, getHeight() - zoomStripHeight,
+    // Bottom strip: track-height preset dropdown in the corner, the
+    // fixed-width timeline-zoom slider, the horizontal scrollbar filling
+    // the remaining width. Right strip: track-height slider at the top,
+    // the vertical scrollbar filling the remaining height.
+    heightPresetCombo.setBounds(0, getHeight() - zoomStripHeight
+                                     + (zoomStripHeight - heightPresetComboHeight) / 2,
+                                heightPresetComboWidth, heightPresetComboHeight);
+    zoomSlider.setBounds(heightPresetComboWidth, getHeight() - zoomStripHeight,
                          zoomSliderWidth, zoomStripHeight);
-    hScrollBar.setBounds(zoomStripLabelWidth + zoomSliderWidth,
+    hScrollBar.setBounds(heightPresetComboWidth + zoomSliderWidth,
                          getHeight() - zoomStripHeight
                              + (zoomStripHeight - scrollbarThickness) / 2,
-                         juce::jmax(0, getWidth() - zoomStripLabelWidth - zoomSliderWidth
+                         juce::jmax(0, getWidth() - heightPresetComboWidth - zoomSliderWidth
                                           - heightStripWidth),
                          scrollbarThickness);
     heightSlider.setBounds(getWidth() - heightStripWidth, heightStripLabelHeight,
@@ -224,6 +246,11 @@ void ArrangementView::timerCallback()
         zoomSlider.setValue(samplesPerPixel, juce::dontSendNotification);
     if (!heightSliderDragging)
         heightSlider.setValue(laneHeight, juce::dontSendNotification);
+    // The preset dropdown follows the base height (nearest preset) so it
+    // never shows a stale selection after wheel/slider zooming.
+    const int presetId = nearestHeightPresetId(laneHeight);
+    if (heightPresetCombo.getSelectedId() != presetId)
+        heightPresetCombo.setSelectedId(presetId, juce::dontSendNotification);
 
     repaint();
 }
@@ -256,6 +283,49 @@ void ArrangementView::setLaneHeight(double height)
     // Keep the top-most visible lane anchored (same math as
     // zoomTrackHeightAround).
     zoomTrackHeightAround(height / laneHeight, laneForY((float) (rulerHeight + 1)));
+}
+
+// Track-height preset dropdown (bottom-left corner): jumps every lane to one
+// absolute height. Unlike the slider (which scales the base and keeps the
+// per-track border adjustments), presets clear them — "Min" means every lane
+// at the minimum, zoom-to-fit style.
+void ArrangementView::applyHeightPreset(int index)
+{
+    double height;
+    switch (index)
+    {
+        case 0: height = minLaneHeight; break;
+        case 1: height = msLaneHeight; break;
+        case 2: height = automationLaneHeight; break;
+        case 3: height = largeLaneHeight; break;
+        case 4: height = maxLaneHeight; break;
+        default: return;
+    }
+    laneHeightFactors.clear();
+    zoomTrackHeightAround(height / laneHeight, laneForY((float) (rulerHeight + 1)));
+    // zoomTrackHeightAround early-returns when the height already matches;
+    // the rebuild still picks up the cleared factors in that case.
+    rebuildLaneHeights();
+    resized(); // re-syncs the scrollbars
+    repaint();
+}
+
+int ArrangementView::nearestHeightPresetId(double height)
+{
+    const double presets[] = { minLaneHeight, msLaneHeight, automationLaneHeight,
+                               largeLaneHeight, maxLaneHeight };
+    int best = 0;
+    double bestDist = std::abs(height - presets[0]);
+    for (int i = 1; i < 5; ++i)
+    {
+        const double dist = std::abs(height - presets[i]);
+        if (dist < bestDist)
+        {
+            bestDist = dist;
+            best = i;
+        }
+    }
+    return best + 1;
 }
 
 void ArrangementView::setLaneHeightOverride(int trackId, double height)
@@ -448,10 +518,8 @@ void ArrangementView::paint(juce::Graphics& g)
     g.fillRect(zoomStrip);
     g.setColour(MixotypeLookAndFeel::dividerColour);
     g.fillRect(0, zoomStrip.getY(), getWidth(), 1);
-    g.setColour(MixotypeLookAndFeel::textSecondary);
-    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
-    g.drawText("Zoom", 4, zoomStrip.getY() + (zoomStripHeight - 14) / 2,
-               zoomStripLabelWidth - 6, 14, juce::Justification::centredLeft);
+    // The corner of the strip holds the track-height preset dropdown
+    // (heightPresetCombo, a real child component) instead of a "Zoom" label.
 
     // Right height strip (prototype .right-strip): panel background + 1px divider line on the left
     const auto heightStrip = juce::Rectangle<int>(getWidth() - heightStripWidth, 0,
