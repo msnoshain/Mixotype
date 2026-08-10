@@ -58,13 +58,19 @@ ArrangementView::ArrangementView(Engine& e, ProjectManager& pm) : engine(e), pro
     heightPresetCombo.setTooltip("Track height preset");
     addAndMakeVisible(heightPresetCombo);
 
-    // Track-height strip (right, vertical)
+    // Waveform-height strip (right, vertical): zooms the waveform inside
+    // clips on the vertical axis; the minimum is the original size.
     heightSlider.setSliderStyle(juce::Slider::LinearVertical);
-    heightSlider.setRange(minLaneHeight, maxLaneHeight, 1.0);
+    heightSlider.setRange(minWaveformZoom, maxWaveformZoom, 0.01);
     heightSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    heightSlider.setValue(laneHeight, juce::dontSendNotification);
+    heightSlider.setValue(waveformZoom, juce::dontSendNotification);
     heightSlider.onDragStart = [this] { heightSliderDragging = true; };
-    heightSlider.onValueChange = [this] { setLaneHeight(heightSlider.getValue()); };
+    heightSlider.onValueChange = [this]
+    {
+        waveformZoom = juce::jlimit(minWaveformZoom, maxWaveformZoom,
+                                    heightSlider.getValue());
+        repaint();
+    };
     heightSlider.onDragEnd = [this] { heightSliderDragging = false; };
     addAndMakeVisible(heightSlider);
 }
@@ -174,7 +180,7 @@ void ArrangementView::resized()
 {
     // Bottom strip: track-height preset dropdown in the corner, the
     // fixed-width timeline-zoom slider, the horizontal scrollbar filling
-    // the remaining width. Right strip: track-height slider at the top,
+    // the remaining width. Right strip: waveform-height slider at the top,
     // the vertical scrollbar filling the remaining height.
     heightPresetCombo.setBounds(0, getHeight() - zoomStripHeight
                                      + (zoomStripHeight - heightPresetComboHeight) / 2,
@@ -245,7 +251,7 @@ void ArrangementView::timerCallback()
     if (!zoomSliderDragging)
         zoomSlider.setValue(samplesPerPixel, juce::dontSendNotification);
     if (!heightSliderDragging)
-        heightSlider.setValue(laneHeight, juce::dontSendNotification);
+        heightSlider.setValue(waveformZoom, juce::dontSendNotification);
     // The preset dropdown follows the base height (nearest preset) so it
     // never shows a stale selection after wheel/slider zooming.
     const int presetId = nearestHeightPresetId(laneHeight);
@@ -276,19 +282,9 @@ void ArrangementView::setSamplesPerPixelAround(double spp, float anchorX)
     repaint();
 }
 
-void ArrangementView::setLaneHeight(double height)
-{
-    if (juce::jlimit(minLaneHeight, maxLaneHeight, height) == laneHeight)
-        return;
-    // Keep the top-most visible lane anchored (same math as
-    // zoomTrackHeightAround).
-    zoomTrackHeightAround(height / laneHeight, laneForY((float) (rulerHeight + 1)));
-}
-
 // Track-height preset dropdown (bottom-left corner): jumps every lane to one
-// absolute height. Unlike the slider (which scales the base and keeps the
-// per-track border adjustments), presets clear them — "Min" means every lane
-// at the minimum, zoom-to-fit style.
+// absolute height, clearing the per-track border adjustments — "Min" means
+// every lane at the minimum, zoom-to-fit style.
 void ArrangementView::applyHeightPreset(int index)
 {
     double height;
@@ -331,9 +327,8 @@ int ArrangementView::nearestHeightPresetId(double height)
 void ArrangementView::setLaneHeightOverride(int trackId, double height)
 {
     // Border drag in the track panel: the requested absolute height becomes
-    // a factor of the uniform base, so the Height slider / wheel zoom scale
-    // every track and keep the per-track differences. Clamped to the
-    // lane-height range.
+    // a factor of the uniform base, so wheel zoom scales every track and
+    // keeps the per-track differences. Clamped to the lane-height range.
     const double factor = juce::jlimit(minLaneHeight / laneHeight, maxLaneHeight / laneHeight,
                                        height / laneHeight);
     laneHeightFactors[trackId] = factor;

@@ -374,6 +374,7 @@ namespace
             juce::DynamicObject::Ptr info(new juce::DynamicObject());
             info->setProperty("base", static_cast<juce::int64>(colors.base.getARGB()));
             info->setProperty("waveform", static_cast<juce::int64>(colors.waveform.getARGB()));
+            info->setProperty("waveformLine", static_cast<juce::int64>(colors.waveformLine.getARGB()));
             info->setProperty("trackBackground", static_cast<juce::int64>(colors.trackBackground.getARGB()));
             info->setProperty("trackHeader", static_cast<juce::int64>(colors.trackHeader.getARGB()));
             info->setProperty("faderAccent", static_cast<juce::int64>(colors.faderAccent.getARGB()));

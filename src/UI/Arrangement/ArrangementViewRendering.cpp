@@ -212,7 +212,7 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
     g.drawRoundedRectangle(clipRect, MixotypeLookAndFeel::radiusSm, isSelected ? 2.0f : 1.0f);
 
     if (clip.samples != nullptr && clipRect.getWidth() > 2.0f)
-        drawWaveformInto(g, clip, clipRect);
+        drawWaveformInto(g, clip, clipRect, colors.waveformLine);
 
     // Skeleton clip awaiting its background import: a rotating arc spinner
     // at the clip's centre (the view repaints at 30 Hz, so it animates).
@@ -243,7 +243,7 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
 }
 
 void ArrangementView::drawWaveformInto(juce::Graphics& g, const Clip& clip,
-                                       juce::Rectangle<float> clipRect)
+                                       juce::Rectangle<float> clipRect, juce::Colour colour)
 {
     // Prefer the cached peak pyramid (each pixel column reads 1-16 min/max
     // blocks instead of rescanning the raw samples); it reports false when
@@ -251,14 +251,15 @@ void ArrangementView::drawWaveformInto(juce::Graphics& g, const Clip& clip,
     // below is used (at that zoom it is bounded by a few dozen reads per
     // column, and it is the only option when no cache exists).
     if (clip.peaks != nullptr
-        && drawWaveformFromPeaks(g, *clip.peaks, clip, clipRect))
+        && drawWaveformFromPeaks(g, *clip.peaks, clip, clipRect, colour))
         return;
 
-    drawWaveformFromSamples(g, clip, clipRect);
+    drawWaveformFromSamples(g, clip, clipRect, colour);
 }
 
 bool ArrangementView::drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& peaks,
-                                            const Clip& clip, juce::Rectangle<float> clipRect)
+                                            const Clip& clip, juce::Rectangle<float> clipRect,
+                                            juce::Colour colour)
 {
     const int level = peaks.levelForZoom(samplesPerPixel);
     if (level < 0)
@@ -277,11 +278,13 @@ bool ArrangementView::drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& 
     const juce::int64 blockSize = peaks.blockSize(level);
 
     const float centreY = clipRect.getY() + clipRect.getHeight() * 0.5f;
-    const float halfH = clipRect.getHeight() * 0.5f - 6.0f;
+    // The right strip "Height" slider scales the waveform on the vertical
+    // axis (1.0 = original size, UiDesign.md §6.5); the line is clamped to
+    // the clip bounds so the zoom cannot spill out of the clip rectangle.
+    const float halfH = (clipRect.getHeight() * 0.5f - 6.0f) * (float) waveformZoom;
 
-    // Waveform line: solid white for maximum contrast against the
-    // track-coloured clip fill (UiDesign.md §8.1)
-    g.setColour(juce::Colours::white);
+    // Waveform line: the track's saturated base colour (UiDesign.md §8.1)
+    g.setColour(colour);
 
     for (int col = startCol; col < endCol; ++col)
     {
@@ -309,15 +312,15 @@ bool ArrangementView::drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& 
         if (maxVal < minVal)
             continue;
 
-        const float y1 = centreY - maxVal * halfH;
-        const float y2 = centreY - minVal * halfH;
+        const float y1 = juce::jmax(clipRect.getY(), centreY - maxVal * halfH);
+        const float y2 = juce::jmin(clipRect.getBottom(), centreY - minVal * halfH);
         g.drawLine((float) col + 0.5f, y1, (float) col + 0.5f, y2, 1.0f);
     }
     return true;
 }
 
 void ArrangementView::drawWaveformFromSamples(juce::Graphics& g, const Clip& clip,
-                                              juce::Rectangle<float> clipRect)
+                                              juce::Rectangle<float> clipRect, juce::Colour colour)
 {
     const auto& samples = *clip.samples;
     const int numChannels = samples.getNumChannels();
@@ -334,11 +337,13 @@ void ArrangementView::drawWaveformFromSamples(juce::Graphics& g, const Clip& cli
     const int subsampleStep = juce::jmax(1, (int) (samplesPerPixel / 32.0));
 
     const float centreY = clipRect.getY() + clipRect.getHeight() * 0.5f;
-    const float halfH = clipRect.getHeight() * 0.5f - 6.0f;
+    // The right strip "Height" slider scales the waveform on the vertical
+    // axis (1.0 = original size, UiDesign.md §6.5); the line is clamped to
+    // the clip bounds so the zoom cannot spill out of the clip rectangle.
+    const float halfH = (clipRect.getHeight() * 0.5f - 6.0f) * (float) waveformZoom;
 
-    // Waveform line: solid white for maximum contrast against the
-    // track-coloured clip fill (UiDesign.md §8.1)
-    g.setColour(juce::Colours::white);
+    // Waveform line: the track's saturated base colour (UiDesign.md §8.1)
+    g.setColour(colour);
 
     for (int col = startCol; col < endCol; ++col)
     {
@@ -364,8 +369,8 @@ void ArrangementView::drawWaveformFromSamples(juce::Graphics& g, const Clip& cli
         if (maxVal < minVal)
             continue;
 
-        const float y1 = centreY - maxVal * halfH;
-        const float y2 = centreY - minVal * halfH;
+        const float y1 = juce::jmax(clipRect.getY(), centreY - maxVal * halfH);
+        const float y2 = juce::jmin(clipRect.getBottom(), centreY - minVal * halfH);
         g.drawLine((float) col + 0.5f, y1, (float) col + 0.5f, y2, 1.0f);
     }
 }

@@ -4,7 +4,12 @@ TrackColorSet TrackColor::deriveFromBase(juce::Colour baseColor)
 {
     TrackColorSet set;
     set.base = baseColor;
-    set.waveform = hslAdjust(baseColor, 0.0f, 0.9f, 0.2f);
+    // The clip fill keeps the track's saturation and brightens it, while
+    // the waveform line keeps the hue, slightly desaturates and darkens
+    // heavily — the light fill / dark line contrast comes from the
+    // lightness difference, not from desaturation.
+    set.waveform = hslAdjust(baseColor, 0.0f, 1.0f, 0.2f);
+    set.waveformLine = hslAdjust(baseColor, 0.0f, 0.9f, -0.2f);
     set.trackBackground = hslAdjust(baseColor, 0.0f, 0.7f, -0.6f);
     set.trackHeader = baseColor.withAlpha(0.8f);
     set.faderAccent = hslAdjust(baseColor, 0.0f, 1.0f, 0.1f);

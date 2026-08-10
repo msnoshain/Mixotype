@@ -77,7 +77,8 @@ public:
     // Lane geometry (track panel rows align to it): lane i corresponds to
     // track i in engine order. Heights may differ per track (border drag in
     // the track header, UiDesign.md §6.4): the effective height of a lane is
-    // the uniform base (Height slider / wheel zoom) times the track's factor.
+    // the uniform base (Ctrl+Shift+wheel / zoom-to-fit) times the track's
+    // factor.
     double getLaneHeightAt(int lane) const { return laneHeightAt(lane); }
     // Content-space top of a lane (below the ruler, unscrolled).
     double getLaneTopAt(int lane) const { return laneTopAt(lane); }
@@ -116,7 +117,7 @@ private:
     static constexpr int zoomStripHeight = MixotypeLookAndFeel::zoomStripHeight;   // bottom strip: zoom slider + h-scrollbar
     static constexpr int heightStripWidth = MixotypeLookAndFeel::heightStripWidth; // right strip: height slider + v-scrollbar
     static constexpr int zoomSliderWidth = 180;  // fixed width of the timeline zoom slider (§6.5)
-    static constexpr int heightSliderHeight = 100; // fixed height of the track-height slider (§6.5)
+    static constexpr int heightSliderHeight = 100; // fixed height of the waveform-height slider (§6.5)
     // Min = the track name row (28px: 4px top margin + 24px text box,
     // UiDesign.md §6.4): the name is the last control that hides when a
     // track shrinks.
@@ -131,6 +132,11 @@ private:
     // Zoom limits (samples per pixel); the strip slider uses the same range.
     static constexpr double minSamplesPerPixel = 50.0;
     static constexpr double maxSamplesPerPixel = 200000.0;
+    // Waveform vertical zoom range (right height strip slider, §6.5): the
+    // slider zooms the waveform inside clips on the vertical axis; the
+    // minimum corresponds to the original size.
+    static constexpr double minWaveformZoom = 1.0;
+    static constexpr double maxWaveformZoom = 4.0;
     static constexpr double wheelZoomFactor = 1.1;   // Ctrl+wheel / Ctrl+Shift+wheel
     static constexpr double minClipLength = 64;      // clips never trim below this
     static constexpr double minTimelineSeconds = 60; // minimum h-scroll / zoom-to-fit range
@@ -152,12 +158,16 @@ private:
     // View state
     double samplesPerPixel = 1000.0;
     juce::int64 viewStart = 0;
-    // Lane-height model: a uniform base (Height slider / Ctrl+Shift+wheel /
-    // zoom-to-fit) plus per-track factors (border drag in the track panel,
+    // Lane-height model: a uniform base (Ctrl+Shift+wheel / zoom-to-fit)
+    // plus per-track factors (border drag in the track panel,
     // setLaneHeightOverride). The effective per-lane heights and cumulative
     // content-space tops below are rebuilt into laneHeights/laneTops from the
     // base + factors + current track order, so geometry lookups stay O(1).
     double laneHeight = 100.0;
+    // Waveform vertical zoom inside clips (right height strip slider):
+    // 1.0 = original size, scaling the waveform amplitude around the clip
+    // centre; clamped to the clip bounds when drawn.
+    double waveformZoom = minWaveformZoom;
     std::unordered_map<int, double> laneHeightFactors;
     std::vector<double> laneHeights;
     std::vector<double> laneTops;
@@ -237,8 +247,8 @@ private:
     juce::ScrollBar vScrollBar{true};
 
     // Strip zoom controls: fixed-width timeline-zoom slider at the bottom
-    // left, track-height slider at the top of the right strip. The rest of
-    // each strip is filled by the scrollbars. Kept in step with wheel/menu
+    // left, waveform-height slider at the top of the right strip. The rest
+    // of each strip is filled by the scrollbars. Kept in step with wheel/menu
     // zooming via the timer (skipped while dragging).
     juce::Slider zoomSlider;
     juce::Slider heightSlider;
@@ -348,7 +358,6 @@ private:
 
     // Zoom controls
     void setSamplesPerPixel(double spp); // centre-anchored, clamped (strip slider)
-    void setLaneHeight(double height);   // top-lane anchored (strip slider)
     // Preset dropdown: index 0..4 -> minLaneHeight / msLaneHeight /
     // automationLaneHeight / largeLaneHeight / maxLaneHeight (absolute,
     // clearing per-track border adjustments).
@@ -375,13 +384,14 @@ private:
     void drawLane(juce::Graphics& g, int lane, Track& track, juce::Rectangle<int> content);
     void drawClip(juce::Graphics& g, Track& track, const Clip& clip, int clipIndex, int lane,
                   juce::Rectangle<int> content);
-    void drawWaveformInto(juce::Graphics& g, const Clip& clip, juce::Rectangle<float> clipRect);
+    void drawWaveformInto(juce::Graphics& g, const Clip& clip, juce::Rectangle<float> clipRect,
+                          juce::Colour colour);
     // The peak-pyramid path (Peak/ cache: 1-16 block reads per pixel column)
     // and the raw-sample scan it falls back to at high zoom / without peaks.
     bool drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& peaks, const Clip& clip,
-                               juce::Rectangle<float> clipRect);
+                               juce::Rectangle<float> clipRect, juce::Colour colour);
     void drawWaveformFromSamples(juce::Graphics& g, const Clip& clip,
-                                 juce::Rectangle<float> clipRect);
+                                 juce::Rectangle<float> clipRect, juce::Colour colour);
     void drawAutomation(juce::Graphics& g, Track& track, int lane, juce::Rectangle<int> content);
     void drawLoopRegion(juce::Graphics& g, juce::Rectangle<int> content);
 

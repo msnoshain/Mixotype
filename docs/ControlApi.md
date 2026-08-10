@@ -329,7 +329,7 @@ def call(s, method, params=None, next_id=[0]):
 | `track.setMute` | **`trackId`**, `muted?` bool 默认 false | `true` | ✅ |
 | `track.setSolo` | **`trackId`**, `solo?` bool 默认 false | `true` | ✅ |
 | `track.setColor` | **`trackId`**, `color?` uint32 默认 `0xFF4FC3F7` | `true` | ✅ |
-| `track.getColors` | **`trackId`** | `{base, waveform, trackBackground, trackHeader, faderAccent, muted}`（各为 ARGB uint32） | ✅ |
+| `track.getColors` | **`trackId`** | `{base, waveform, waveformLine, trackBackground, trackHeader, faderAccent, muted}`（各为 ARGB uint32） | ✅ |
 | `track.setOutput` | **`trackId`**, `outputTargetId?` int 默认 -1 | `true`（非法目标静默拒绝） | ✅ |
 | `track.getLevels` | **`trackId`** | `{outputPeak}` float（窗口 RMS 电平——逐 block RMS + 20ms 检测窗口平滑，UiDesign.md §8.2） | ✅ |
 | `track.list` | — | `[{id, name, type}]` | ✅ 枚举优先——AI 第一步总是先列出工程中的轨道（**不含 master 总线**；master 经 `trackId:-1` 显式寻址，见下注） |

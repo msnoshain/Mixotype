@@ -338,9 +338,9 @@ void TrackPanel::timerCallback()
         rebuildRows();
 
     // Re-layout when the arrangement view's vertical scroll moved or any
-    // lane height changed (border drag in the header, Height slider, wheel
-    // zoom) so the rows stay glued to the lanes. Per-lane heights make a
-    // single scalar cache insufficient.
+    // lane height changed (border drag in the header, Ctrl+Shift+wheel zoom)
+    // so the rows stay glued to the lanes. Per-lane heights make a single
+    // scalar cache insufficient.
     bool layoutChanged = false;
     if (arrangementView != nullptr)
     {
