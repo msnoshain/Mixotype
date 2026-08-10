@@ -155,7 +155,7 @@
 | `--space-2` | 8px | `space2` | 控件组内间距（标签与输入框、传输栏控件间距） |
 | `--space-3` | 12px | `space3` | 相关控件组间距 |
 | `--space-4` | 16px | `space4` | 区域内边距 |
-| `--space-5` | 20px | `space5` | 面板内边距（音频设置弹窗） |
+| `--space-5` | 20px | `space5` | 面板内边距（偏好设置弹窗） |
 | `--space-6` | 24px | `space6` | 面板间间距（传输栏组间距） |
 | `--space-8` | 32px | `space8` | 主要区域间距（预留） |
 
@@ -221,7 +221,7 @@
 | 方框 | 3px 圆角（`--radius-md`）；未勾选 `--bg-surface` 填充 + `--border-default` 边框；勾选 `--accent` 填充 + 白色对勾（两段折线，1.8px 描边） |
 | 文字 | 等宽 16px 左对齐；未勾选 `--text-secondary`，勾选 `--text-primary` |
 | 交互 | 同 ToggleButton（点击切换勾选态） |
-| 使用处 | 新建工程对话框的拷贝策略（§8.5）；音频设置弹窗的通道/MIDI 复选列表行（§8.4）；自动化参数选择器的行内复选沿用同规格绘制 |
+| 使用处 | 新建工程对话框的拷贝策略（§8.5）；偏好设置弹窗音频页的通道/MIDI 复选列表行（§8.4）；自动化参数选择器的行内复选沿用同规格绘制 |
 
 样式分派：`MixotypeLookAndFeel::drawToggleButton` 对命名（`setName`）为 `"CheckBox"` 的 ToggleButton 绘制此样式，其余走 §5.2 功能色分派。
 
@@ -335,7 +335,7 @@
 
 ### 5.13 自定义风格窗体（ChromeWindow）
 
-独立窗体的统一样式（取代原生标题栏）：**音频设置弹窗、新建工程对话框、导出对话框、消息对话框、删除自动化曲线窗口**使用；后续新增独立窗体一律用本控件。**插件编辑器与混音台浮动窗口使用同家族的变体**（PluginWindow 见 §5.13b、MixerWindow 见 §5.13c）——同为 `ChromeWindowBase` 子类，共享拖动协调/关闭按钮/边框行为；标题栏同样带 "Mixotype" 品牌字但更窄（24px）、不显示产品图标、窗口始终置顶、不进任务栏、未处理按键转发给主窗体。**进度对话框 ProgressDialog 为无关闭按钮的模态变体**（见 §5.13d）。
+独立窗体的统一样式（取代原生标题栏）：**偏好设置弹窗（Preferences）、新建工程对话框、导出对话框、消息对话框、删除自动化曲线窗口**使用；后续新增独立窗体一律用本控件。**插件编辑器与混音台浮动窗口使用同家族的变体**（PluginWindow 见 §5.13b、MixerWindow 见 §5.13c）——同为 `ChromeWindowBase` 子类，共享拖动协调/关闭按钮/边框行为；标题栏同样带 "Mixotype" 品牌字但更窄（24px）、不显示产品图标、窗口始终置顶、不进任务栏、未处理按键转发给主窗体。**进度对话框 ProgressDialog 为无关闭按钮的模态变体**（见 §5.13d）。
 
 | 属性 | 值 |
 |------|-----|
@@ -488,7 +488,7 @@
 | 轨道高度预设下拉框 | 固定 88px | 22px（28px 条内垂直居中） | 左下角（Zoom 滑块左侧，取代原 "Zoom" 标签区） |
 | "Height" 标签区 | 28px | 固定 34px | 右上角（文字旋转 90°） |
 
-Lane 高度范围 28-320px（统一基高，逐轨道高度经轨道列表 border 拖拽调整，见 §6.4）；缩放范围 50-200000 采样/像素。左下角**轨道高度预设下拉框**一键切换绝对统一高度（清空单轨调整）：Min 28px / Small 60px（M/S 行刚出现）/ Medium 92px（自动化行刚出现）/ Large 208px（中与最大中点附近）/ Max 320px——下拉项跟随当前基高选中最近预设（30Hz 同步）。右侧 **Height 纵向滑块**调整**波形显示高度**：波形在片段内绕中心纵轴放大（1x = 原始大小，4x 最大），超出片段上下边界时裁剪——仅缩放波形显示，不影响 lane 高度与片段几何；轨道高度统一缩放经 Ctrl+Shift+滚轮（§6.4）与预设下拉框。
+Lane 高度范围 28-320px（统一基高，逐轨道高度经轨道列表 border 拖拽调整，见 §6.4）；缩放范围 **1 采样/像素（采样级）～ 工程末端 + 1 分钟尾部正好铺满视口**（动态上限 = 时间轴末端 ÷ 视口宽度，随工程时长与窗口宽度变化；缩放滑块 0% = 采样级、100% = 恰好铺满整个工程时长 + 1 分钟尾部，滚轮/菜单缩放同样钳制在该范围内）。**时间轴显示范围 = 工程末端（时长或片段末取大）+ 1 分钟尾部**（`Engine::timelineTailSeconds`）；**播放到达该范围末端自动停止**（播放头冻结在末端，不越过可见区域）。左下角**轨道高度预设下拉框**一键切换绝对统一高度（清空单轨调整）：Min 28px / Small 60px（M/S 行刚出现）/ Medium 92px（自动化行刚出现）/ Large 208px（中与最大中点附近）/ Max 320px——下拉项跟随当前基高选中最近预设（30Hz 同步）。右侧 **Height 纵向滑块**调整**波形显示高度**：波形在片段内绕中心纵轴放大（1x = 原始大小，4x 最大），超出片段上下边界时裁剪——仅缩放波形显示，不影响 lane 高度与片段几何；轨道高度统一缩放经 Ctrl+Shift+滚轮（§6.4）与预设下拉框。
 
 ### 6.6 Mixer Panel 内部
 
@@ -671,18 +671,24 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 行背景 | `--bg-panel`；选中 `--accent-muted` 填充；静音黑 30%；行底 1px `--divider` |
 | 色条 | 8px 可见、20px 点击区（点击弹 ColorPicker，28×28 色块 4 列网格） |
 
-### 8.4 音频设置弹窗（AudioSettingsPanel）
+### 8.4 偏好设置弹窗（PreferencesWindow）
 
 | 元素 | 规范 |
 |------|------|
-| 窗口 | **自定义风格窗体 ChromeWindow**（§5.13）标题 "Audio Settings"、640×520、可调整大小（无右下角缩放手柄） |
-| 内容底 | `--bg-elevated`（表单页统一，§8.8） |
-| 状态栏 | `--bg-surface` 底、3px 圆角（标签外扩 8×4px）、等宽 **16px** Bold `--text-primary`；内容：采样率/缓冲/输出延迟/输入延迟（紧凑单行文案，完整数值见表单各行） |
-| 设备表单 | **自研表单行**（§8.8 统一规范，替代 JUCE `AudioDeviceSelectorComponent`）：设备类型（仅存在多个后端时）/ 输出设备 + "Test" 按钮 / 输入设备 + 实时输入电平表 / 活动输出·输入通道复选列表（立体声对，§5.2b）/ "Show advanced settings..." 开关（展开采样率、缓冲两行与设备自带 Control Panel / Reset Device 按钮）/ 活动 MIDI 输入复选列表 |
+| 窗口 | **自定义风格窗体 ChromeWindow**（§5.13）标题 "Preferences"、720×520、可调整大小（无右下角缩放手柄） |
+| 内容结构 | **左侧 tab 列表 + 页面区**：tab 列宽 160px、行高 **36px**、等宽 **16px** 左对齐（左侧 12px 内边距）；激活项 `--accent` 底 + `--text-on-accent` 文字，非激活项透明底 + `--text-primary` 文字、悬停 `--bg-hover`——同插件浏览器 tab 的状态手法（§5.12）旋转为纵向；tab 列右缘 1px `--divider` 与页面区分隔。页面区填满剩余区域，内容底 `--bg-elevated`（表单页统一，§8.8） |
+| 页面 | 四个 tab：**Audio / General / Projects / Plugins**（默认选中 Audio）。各页内容见下；每页一个**常驻实例**，切换只改可见性（Audio 页的设备状态不因切页丢失），点击切换无过渡动画 |
+| 设置持久化 | General（语言/主题色/明暗）与 Plugins（扫描路径）写入程序目录 `preferences.xml`（`AppSettings`，即时保存）；**Projects 页编辑的是当前工程的属性**（采样率/位深/时长），随工程持久化进 `.mxp`，不写入 preferences.xml |
+| 音频页 | 原音频设置弹窗内容：状态栏 + 设备表单（见下） |
+| 通用页（General） | 表单行：**Language**（ComboBox：English / 简体中文 / 日本語）、**Theme Colour**（色板行：6 个 24×24 圆角预设色块、8px 间距、垂直居中；选中色块 2px `--accent` 描边、悬停 `--text-tertiary` 描边）、**Appearance**（CheckBox "Dark Mode"，§5.2b）。三个控件均持久化但**暂不生效**（语言切换/主题换肤/明暗切换功能未实现） |
+| 工程页（Projects） | **编辑当前工程的属性**（无工程打开时整页禁用；4Hz 定时器从工程回读投影，工程切换/加载时控件自动跟随，输入中的时长框跳过回读）：表单行 **Sample Rate**（ComboBox 44.1/48/88.2/96 kHz——切换即按新建/加载同一路径切换音频设备，失败弹警告并回退）、**Bit Depth**（ComboBox 16/24/32——导出默认位深）、**Duration**（TextEditor + 右侧 "min" 次要色单位（透明不拦截点击）；输入**分钟**（`5`、`5.5`）或 **M:SS**（`5:30` = 5 分 30 秒），Enter/失焦提交，非法输入回退，范围 1 秒–24 小时；显示格式：整分钟 `5`、否则 `5:30`/`0:45`）。三个值均写入 ProjectManager（采样率/位深/时长属性，见 ProjectFileFormat.md）并标记工程脏 |
+| 插件页（Plugins） | 两段列表区（段标题 14px Bold 次要色）：**Scan Paths**——扫描目录列表（ListBox，行高 24px、等宽 14px、选中 `--accent-muted`；底部 "Add..."（目录选择器）/ "Remove" 按钮）：上半部分为**标准位置**（`PluginScanner::getDefaultScanPaths`，次要色、悬停提示 "Standard VST3 location (not removable)"、不可移除），下半部分为**用户自定义路径**（主色、可移除），路径写入 `preferences.xml`，下次扫描（重启或 RPC rescan）时与标准位置一并扫描；**Blacklisted Plugins**——扫描中崩溃被自动拉黑的插件列表（JUCE dead-man's pedal 机制），"Clear" 按钮清空黑名单并重写插件缓存（下次扫描重试） |
+| 音频页状态栏 | `--bg-surface` 底、3px 圆角（标签外扩 8×4px）、等宽 **16px** Bold `--text-primary`；内容：采样率/缓冲/输出延迟/输入延迟（紧凑单行文案，完整数值见表单各行） |
+| 音频页设备表单 | **自研表单行**（§8.8 统一规范，替代 JUCE `AudioDeviceSelectorComponent`）：设备类型（仅存在多个后端时）/ 输出设备 + "Test" 按钮 / 输入设备 + 实时输入电平表 / 活动输出·输入通道复选列表（立体声对，§5.2b）/ "Show advanced settings..." 开关（展开采样率、缓冲两行与设备自带 Control Panel / Reset Device 按钮）/ 活动 MIDI 输入复选列表 |
 | 输入电平表 | 20Hz 轮询设备输入电平；`--bg-surface` 底 + `--state-success` 填充（`drawLevelMeter`，§9.2） |
 | 错误提示 | 设备打开/配置失败经 `MessageDialog::showWarning` 弹出（与全局弹窗一致） |
 
-设备逻辑（枚举、配置应用、通道启用的 min/max 约束、MIDI 启用）自 JUCE 组件完整移植，行为不变；行布局与文字规格遵循 §8.8。
+设备逻辑（枚举、配置应用、通道启用的 min/max 约束、MIDI 启用）自 JUCE 组件完整移植，行为不变；行布局与文字规格遵循 §8.8。实现：`src/UI/Windows/PreferencesWindow.{h,cpp}`（弹窗 + tab 列 + 各页面）、`src/Utils/AppSettings.{h,cpp}`（preferences.xml 读写）；Audio 页复用 `src/UI/Windows/AudioSettingsPanel.{h,cpp}`。
 
 ### 8.5 其他弹窗/浮层
 
@@ -720,7 +726,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 
 ### 8.8 表单页统一规范（Form-Page Standard）
 
-"一系列信息与控件"型页面——**新建工程对话框、导出对话框、音频设置弹窗**——共用同一套行布局与文字规范；后续新增此类页面一律遵循：
+"一系列信息与控件"型页面——**新建工程对话框、导出对话框、偏好设置弹窗的音频页（§8.4）**——共用同一套行布局与文字规范；后续新增此类页面一律遵循：
 
 | 条款 | 规范 |
 |------|------|
@@ -753,7 +759,7 @@ void positionComboBoxText(...)          // 文字让开箭头区
 juce::Font getComboBoxFont(...)         // 等宽 15px
 void drawLinearSlider(...)              // 推子/横向滑杆（4px 轨道 + accent 填充 + 12px 滑块）
 void drawRotarySlider(...)              // 旋钮
-void drawLevelMeter(...)                // 音频设置输入电平表（§8.4：surface 底 + stateSuccess 填充）
+void drawLevelMeter(...)                // 偏好设置音频页输入电平表（§8.4：surface 底 + stateSuccess 填充）
 void drawProgressBar(...)               // 进度条（§5.13d：surface 轨道 + accent 90% 填充，3px 圆角）
 void drawTreeviewPlusMinusBox(...)      // TreeView 折叠三角（§7.2：6×6 填充三角、次要色、方向随展开态）
 bool areScrollbarButtonsVisible()       // false（无箭头按钮）

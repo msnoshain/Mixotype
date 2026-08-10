@@ -24,12 +24,12 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 
 ### 1.1 核心能力
 
-- **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益）；音量/声像/静音/独奏（全局 solo 生效）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/静音）；循环播放（loop 回绕）；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道与音频路由**：`Track::Type::Group` 不承载片段、仅作路由目标；每轨输出可路由到任一编组轨道/master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendLevelNode` 应用**每发送独立音量/静音**；图自动求和与拓扑排序
+- **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益）；音量/声像/静音/独奏（全局 solo 生效）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/静音）；循环播放（loop 回绕）；**播放到达时间轴末端（工程时长+1 分钟，音频线程从不可变快照推导）自动停止**；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道与音频路由**：`Track::Type::Group` 不承载片段、仅作路由目标；每轨输出可路由到任一编组轨道/master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendLevelNode` 应用**每发送独立音量/静音**；图自动求和与拓扑排序
 - **插件宿主**：VST3 扫描（子进程 + 缓存 + 黑名单）、加载、参数读写、旁路、链内排序（上移/下移）、浮动编辑器窗口
 - **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 78 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域、`project.getLoadStatus` 后台加载状态查询）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/静音经 `Track::setSendVolume/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
 - **音频监听**：lock-free 环形缓冲，AI 进程可实时读取主输出
 - **工程管理**：**工程目录模式**（`Name/Name.mxp` + `Audio/` 原始素材副本 + `Cache/` SRC 缓存）保存/加载（含 loop/拍号/片段淡化）、**基于快照的 Undo/Redo**、未保存提示、音频导入（**自动 SRC 到播放采样率**；拖放导入为**骨架 clip + 后台 worker 并行加载**，见 §4.3）/导出（范围/位深/采样率可选）、**新建工程对话框**（采样率/位深/拷贝策略）与**自动设备采样率切换**
-- **UI**（结构概览；全部视觉/控件规格以 [UiDesign.md](UiDesign.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（辅助色计算派生，UiDesign.md §9.4）；主界面分区与各面板规格见 UiDesign.md §6。独立窗体为自定义风格 ChromeWindow 家族（非原生标题栏 DocumentWindow：音频设置/新建工程/导出/消息对话框/删除自动化曲线窗口），插件编辑器与混音台浮动窗口为真实顶层窗口 PluginWindow/MixerWindow（始终置顶、不进任务栏、未处理按键转发主窗体），进度对话框 ProgressDialog 为无关闭按钮的模态变体（工程打开加载插件/导出时显示进度），规格见 UiDesign.md §5.13/§5.13b/§5.13c/§5.13d。全 UI 使用 MiSans 字体、产品图标 `logo.png` 双通道分发（exe 平台图标经 CMake `ICON_BIG` 配置期生成 + UI 绘制用运行目录副本惰性加载），均为运行目录资源文件、缺失回退，见 UiDesign.md §3.1/§7.4。核心交互：启动开屏页（`StartupSequence` 状态机：音频设备→引擎→插件扫描）、双状态主界面（欢迎页/DAW 面板）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入——骨架 clip 异步加载）、混音台（固定 94px 轨道条、insert/send 分割条）、轨道列表、插件浏览器、走带栏、全局快捷键
+- **UI**（结构概览；全部视觉/控件规格以 [UiDesign.md](UiDesign.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（辅助色计算派生，UiDesign.md §9.4）；主界面分区与各面板规格见 UiDesign.md §6。独立窗体为自定义风格 ChromeWindow 家族（非原生标题栏 DocumentWindow：偏好设置/新建工程/导出/消息对话框/删除自动化曲线窗口），插件编辑器与混音台浮动窗口为真实顶层窗口 PluginWindow/MixerWindow（始终置顶、不进任务栏、未处理按键转发主窗体），进度对话框 ProgressDialog 为无关闭按钮的模态变体（工程打开加载插件/导出时显示进度），规格见 UiDesign.md §5.13/§5.13b/§5.13c/§5.13d。全 UI 使用 MiSans 字体、产品图标 `logo.png` 双通道分发（exe 平台图标经 CMake `ICON_BIG` 配置期生成 + UI 绘制用运行目录副本惰性加载），均为运行目录资源文件、缺失回退，见 UiDesign.md §3.1/§7.4。核心交互：启动开屏页（`StartupSequence` 状态机：音频设备→引擎→插件扫描）、双状态主界面（欢迎页/DAW 面板）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入——骨架 clip 异步加载）、混音台（固定 94px 轨道条、insert/send 分割条）、轨道列表、插件浏览器、走带栏、全局快捷键
 
 ### 1.2 构建
 
@@ -109,7 +109,8 @@ src/
 │   │   ├── PluginWindow.h/cpp    # 插件编辑器窗口（ChromeWindowBase 子类：24px 标题栏——Mixotype 品牌字 + "Insert - 插件名"（无产品图标）+ 关闭按钮；始终置顶、不进任务栏；未处理按键转发主窗体，规格 UiDesign.md §5.13b）
 │   │   ├── MixerWindow.h/cpp     # 混音台浮动窗口（ChromeWindowBase 子类：24px 标题栏 "Mixer" + 关闭（隐藏）/最大化还原/左下箭头停靠按钮；始终置顶、不进任务栏；未处理按键转发主窗体；停靠 MixerPanel 重挂载为内容，规格 UiDesign.md §5.13c）
 │   │   ├── StartupWindow.h/cpp   # 启动开屏页（控制台文本显示，启动序列逐行输出）
-│   │   ├── AudioSettingsPanel.h/cpp # 音频设备设置（菜单打开，宿主为 ChromeWindow）
+│   │   ├── PreferencesWindow.h/cpp  # 偏好设置弹窗（ChromeWindow 子类：左侧 tab 列表 + 页面区；Audio 页复用 AudioSettingsPanel，General/Projects/Plugins 页经 AppSettings 持久化）
+│   │   ├── AudioSettingsPanel.h/cpp # 音频设备设置表单（Preferences 弹窗的 Audio 页）
 │   │   ├── NewProjectDialog.h/cpp # 新建工程对话框（名称/位置/采样率/位深/拷贝策略；确认后创建工程目录并保存空工程）
 │   │   ├── MessageDialog.h/cpp    # 自定义消息弹窗（ChromeWindow 子类：OK / Yes-No-Cancel，模态自销毁，规格 UiDesign.md §8.5）
 │   │   ├── WelcomePage.h/cpp      # 欢迎页（无工程状态）：左上角 105×105 产品图标（logo.png）+ 40px 大标题英文问候语（同行、间距 32px）+ 两行居中 New/Open Project 按钮（见 UiDesign.md §8.7）
@@ -139,6 +140,7 @@ src/
     ├── TrackColor.h/cpp          # HSL 轨道配色派生
     ├── TrackListSync.h           # 轨道列表同步辅助（TrackPanel 行与 MixerPanel 条共用，对比 UI 项与引擎轨道列表）
     ├── AppDirectory.h            # 程序目录解析（getAppDirectory 模式；AppLogger/PluginScanner 共享）
+    ├── AppSettings.h/cpp         # 应用偏好设置（preferences.xml 惰性加载/即时保存：General 语言·主题色·明暗、Plugins 扫描路径；Preferences 弹窗读写，扫描子进程启动时读。工程级设置（采样率/位深/时长）不在此处——随工程存 .mxp）
     ├── AppLogger.h/cpp           # 文件日志（轮转）
     ├── GainConversions.h         # dB 对数刻度转换（推子/电平表/自动化共用）
     ├── LevelDetector.h           # 电平表窗口 RMS 检测（逐 block RMS + 20ms 单极点平滑，实时安全）

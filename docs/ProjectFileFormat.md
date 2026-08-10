@@ -34,7 +34,7 @@
 新建工程（UI 对话框：名称/位置/采样率/位深/拷贝策略）即创建目录并保存空工程；未保存工程无目录，素材就地引用绝对路径。
 
 ```xml
-<MixotypeProject version="1.1" name="Untitled" sampleRate="48000" bitDepth="24" copyAudioOnImport="1">
+<MixotypeProject version="1.1" name="Untitled" sampleRate="48000" bitDepth="24" copyAudioOnImport="1" duration="26460000">
     <Transport bpm="120" position="0"/>
     <Track id="0" name="Vocal" type="audio" volume="0.85" pan="-0.2"
            muted="0" soloed="0" color="4278255360" sampleRate="48000">
@@ -69,6 +69,7 @@
 | sampleRate | double | 否 | 工程采样率（元数据；新建时设置、加载时自动切换设备，缺省 = 当前设备采样率） |
 | bitDepth | int | 否 | 工程位深 16/24/32（导出默认值；缺省 32） |
 | copyAudioOnImport | 0/1 | 否 | 导入时是否拷贝原始音频到 `Audio/`（缺省 1） |
+| duration | int64 | 否 | **工程时长（采样数）**：时间轴最大显示范围的基准（编排视图横向滚动/缩放到底 = max(本属性, 片段末) + 1 分钟尾部；播放到达该边界自动停止，见 UiDesign.md §6.5）。新建工程默认 5 分钟；Preferences > Projects 页编辑当前工程的值（分钟或 M:SS 输入）；保存时恒为 max(本属性, 片段末)（片段被拖到时长之外 → 时长跟随增长）；加载时缺省 0 = 从片段末推导（旧文件向后兼容） |
 
 子元素顺序固定：`Transport`、`Track`*。
 
