@@ -191,50 +191,231 @@ namespace
         owner.addAndMakeVisible(viewport);
     }
 
-    // Shared fader + pan setup for both strip types (track strips / master):
-    // dB-tapered volume fader (normalizedToGain, GainConversions) and a
-    // centred pan slider, both wired to the engine through `getTrack` with
-    // one undo gesture per drag.
-    void setupFaderAndPan(juce::Component& owner, ProjectManager& projectManager,
-                          juce::Slider& volumeFader, juce::Slider& panSlider,
-                          std::unique_ptr<juce::LookAndFeel>& faderLookAndFeel,
-                          std::unique_ptr<juce::LookAndFeel>& panLookAndFeel,
-                          std::unique_ptr<ProjectManager::UndoScope>& undoScope,
-                          const std::function<Track*()>& getTrack)
+    // Pan readout text (UiDesign.md §8.2): "C" at centre, otherwise the side
+    // letter plus the rounded percent ("L34", "R84").
+    juce::String formatPanValue(float pan)
     {
-        panLookAndFeel = std::make_unique<PanSliderLookAndFeel>();
-        panSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-        panSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        panSlider.setRange(-1.0, 1.0, 0.01);
-        panSlider.setDoubleClickReturnValue(true, 0.0);
-        panSlider.setLookAndFeel(panLookAndFeel.get());
-        ProjectManager::attachUndoGesture(panSlider, projectManager, undoScope);
-        panSlider.onValueChange = [&panSlider, getTrack]
-        {
-            if (auto* track = getTrack())
-                track->setPan((float) panSlider.getValue());
-        };
-        owner.addAndMakeVisible(panSlider);
-
-        faderLookAndFeel = std::make_unique<FaderMeterLookAndFeel>();
-        volumeFader.setSliderStyle(juce::Slider::LinearVertical);
-        volumeFader.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        // dB taper (GainConversions): the slider holds a normalized dB
-        // position 0..1 (bottom=-inf, top=+6 dB, 0 dB at ~1/3 from top); the
-        // linear gain is recovered by normalizedToGain. Both strip types use
-        // the same range, in lockstep with Track::setVolume's [0..2] clamp.
-        volumeFader.setRange(0.0, 1.0, 0.0);
-        // The fader draws on top of the meter (see paint/drawMeter): the LAF
-        // leaves the background transparent so the meter shows through.
-        volumeFader.setLookAndFeel(faderLookAndFeel.get());
-        ProjectManager::attachUndoGesture(volumeFader, projectManager, undoScope);
-        volumeFader.onValueChange = [&volumeFader, getTrack]
-        {
-            if (auto* track = getTrack())
-                track->setVolume(normalizedToGain((float) volumeFader.getValue()));
-        };
-        owner.addAndMakeVisible(volumeFader);
+        const int pct = (int) std::lround(std::fabs(pan) * 100.0f);
+        if (pct == 0)
+            return "C";
+        return (pan < 0.0f ? "L" : "R") + juce::String(pct);
     }
+
+    // Fader readout text: dB value with an explicit sign, one decimal only
+    // when needed ("0dB", "-5dB", "-5.3dB", "+6dB"); "-inf" at full silence.
+    // The display floor is -70 dB, the fader's bottom segment floor.
+    juce::String formatFaderValue(float gain)
+    {
+        if (gain <= 1e-6f)
+            return "-inf";
+        const float db = juce::jmax(-70.0f, juce::jmin(6.0f, 20.0f * std::log10(gain)));
+        juce::String text;
+        const float whole = std::round(db);
+        if (db > 0.0f)
+            text = "+";
+        if (std::fabs(db - whole) < 0.05f)
+            text += juce::String((int) whole);
+        else
+            text += juce::String(db, 1);
+        return text + "dB";
+    }
+
+    // Parse a fader readout edit: a bare number or a number with an optional
+    // "dB" suffix, case-insensitive and space-insensitive ("-5", "5dB",
+    // "3.5 db"); values clamp to the fader range [+6 dB .. -70 dB], and
+    // "-inf" / "+inf" map to silence / full boost. Returns false (no change)
+    // on malformed input.
+    bool parseFaderInput(const juce::String& raw, float& gain)
+    {
+        auto text = raw.trim().toUpperCase();
+        text = text.removeCharacters(" \t");
+        if (text.endsWith("DB"))
+            text = text.dropLastCharacters(2);
+        if (text == "-INF")
+        {
+            gain = 0.0f;
+            return true;
+        }
+        if (text == "INF" || text == "+INF")
+        {
+            gain = 2.0f;
+            return true;
+        }
+        if (text.isEmpty() || !text.containsAnyOf("0123456789")
+            || !text.containsOnly("+-0123456789.eE"))
+            return false;
+        const float db = juce::jlimit(-70.0f, 6.0f, text.getFloatValue());
+        gain = db <= -70.0f ? 0.0f : std::pow(10.0f, db / 20.0f);
+        return true;
+    }
+
+    // Parse a pan readout edit: "C" for centre, or the side letter plus a
+    // percent ("L34", "r 84"), case-insensitive, spaces ignored, clamped to
+    // ±100%. Returns false (no change) on malformed input.
+    bool parsePanInput(const juce::String& raw, float& pan)
+    {
+        auto text = raw.trim().toUpperCase();
+        text = text.removeCharacters(" \t");
+        if (text == "C" || text == "0")
+        {
+            pan = 0.0f;
+            return true;
+        }
+        float sign;
+        if (text.startsWith("L"))
+        {
+            sign = -1.0f;
+            text = text.substring(1);
+        }
+        else if (text.startsWith("R"))
+        {
+            sign = 1.0f;
+            text = text.substring(1);
+        }
+        else
+        {
+            return false;
+        }
+        if (text.isEmpty() || !text.containsAnyOf("0123456789")
+            || !text.containsOnly("+-0123456789.eE"))
+            return false;
+        pan = sign * juce::jlimit(0.0f, 100.0f, text.getFloatValue()) / 100.0f;
+        return true;
+    }
+}
+
+// Shared fader + pan setup for both strip types (track strips / master):
+// dB-tapered volume fader (normalizedToGain, GainConversions) and a centred
+// pan slider, both wired to the engine through `getTrack` with one undo
+// gesture per drag; plus the two value readouts (below the pan / fader) with
+// their double-click edit handlers.
+void MixerPanel::setupFaderAndPan(juce::Component& owner, ProjectManager& projectManager,
+                                  juce::Slider& volumeFader, juce::Slider& panSlider,
+                                  ValueReadout& panValueLabel, ValueReadout& faderValueLabel,
+                                  std::unique_ptr<juce::LookAndFeel>& faderLookAndFeel,
+                                  std::unique_ptr<juce::LookAndFeel>& panLookAndFeel,
+                                  std::unique_ptr<ProjectManager::UndoScope>& undoScope,
+                                  const std::function<Track*()>& getTrack)
+{
+    panLookAndFeel = std::make_unique<PanSliderLookAndFeel>();
+    panSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    panSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    panSlider.setRange(-1.0, 1.0, 0.01);
+    panSlider.setDoubleClickReturnValue(true, 0.0);
+    panSlider.setLookAndFeel(panLookAndFeel.get());
+    ProjectManager::attachUndoGesture(panSlider, projectManager, undoScope);
+    panSlider.onValueChange = [&panSlider, getTrack]
+    {
+        if (auto* track = getTrack())
+            track->setPan((float) panSlider.getValue());
+    };
+    owner.addAndMakeVisible(panSlider);
+
+    faderLookAndFeel = std::make_unique<FaderMeterLookAndFeel>();
+    volumeFader.setSliderStyle(juce::Slider::LinearVertical);
+    volumeFader.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    // dB taper (GainConversions): the slider holds a normalized dB
+    // position 0..1 (bottom=-inf, top=+6 dB, 0 dB at ~1/3 from top); the
+    // linear gain is recovered by normalizedToGain. Both strip types use
+    // the same range, in lockstep with Track::setVolume's [0..2] clamp.
+    volumeFader.setRange(0.0, 1.0, 0.0);
+    // The fader draws on top of the meter (see paint/drawMeter): the LAF
+    // leaves the background transparent so the meter shows through.
+    volumeFader.setLookAndFeel(faderLookAndFeel.get());
+    ProjectManager::attachUndoGesture(volumeFader, projectManager, undoScope);
+    volumeFader.onValueChange = [&volumeFader, getTrack]
+    {
+        if (auto* track = getTrack())
+            track->setVolume(normalizedToGain((float) volumeFader.getValue()));
+    };
+    owner.addAndMakeVisible(volumeFader);
+
+    // Value readouts below the pan / fader (UiDesign.md §8.2). The label
+    // text is refreshed by the 30 Hz sync loop (updateFromTrack /
+    // refreshFromEngine); double-click opens an overlay editor that parses
+    // the typed text back into the engine (one undo action per edit, like
+    // one slider drag).
+    panValueLabel.setEditHandlers(
+        [getTrack]
+        {
+            auto* t = getTrack();
+            return t != nullptr ? formatPanValue(t->getPan()) : juce::String("C");
+        },
+        [&projectManager, getTrack](const juce::String& text)
+        {
+            float pan;
+            if (!parsePanInput(text, pan))
+                return false;
+            ProjectManager::UndoScope scope(projectManager);
+            if (auto* t = getTrack())
+                t->setPan(pan);
+            return true;
+        });
+    owner.addAndMakeVisible(panValueLabel);
+
+    faderValueLabel.setEditHandlers(
+        [getTrack]
+        {
+            auto* t = getTrack();
+            return t != nullptr ? formatFaderValue(t->getVolume()) : juce::String("-inf");
+        },
+        [&projectManager, getTrack](const juce::String& text)
+        {
+            float gain;
+            if (!parseFaderInput(text, gain))
+                return false;
+            ProjectManager::UndoScope scope(projectManager);
+            if (auto* t = getTrack())
+                t->setVolume(gain);
+            return true;
+        });
+    owner.addAndMakeVisible(faderValueLabel);
+}
+
+MixerPanel::ValueReadout::ValueReadout()
+{
+    // Monospace auxiliary value text (UiDesign.md §8.2): 13px, secondary
+    // colour, no label border so the text centres cleanly in its row.
+    setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs));
+    setMinimumHorizontalScale(1.0f);
+    setBorderSize({});
+    setJustificationType(juce::Justification::centred);
+    setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
+}
+
+void MixerPanel::ValueReadout::setEditHandlers(std::function<juce::String()> initialText,
+                                               std::function<bool(const juce::String&)> commit)
+{
+    getInitialText = std::move(initialText);
+    onCommit = std::move(commit);
+}
+
+void MixerPanel::ValueReadout::updateText(const juce::String& newText)
+{
+    setText(newText, juce::dontSendNotification);
+}
+
+void MixerPanel::ValueReadout::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    juce::Label::mouseDoubleClick(e);
+    startEditing();
+}
+
+void MixerPanel::ValueReadout::startEditing()
+{
+    if (getInitialText == nullptr || onCommit == nullptr)
+        return;
+
+    // Same overlay-editor pattern as the name rename: Enter / focus loss
+    // commits. On commit the label re-projects the engine value - a rejected
+    // parse (garbage text) shows the unchanged value immediately instead of
+    // waiting for the next 30 Hz sync tick.
+    overlay.show(*this, getLocalBounds(), getInitialText(), getFont(),
+                 [this](const juce::String& text)
+                 {
+                     onCommit(text);
+                     updateText(getInitialText());
+                 });
 }
 
 MixerPanel::TrackStrip::TrackStrip(int trackId_, MixerPanel& panelOwner)
@@ -291,9 +472,10 @@ MixerPanel::TrackStrip::TrackStrip(int trackId_, MixerPanel& panelOwner)
         [this](const juce::MouseEvent& e) { owner.endSplitterDrag(); });
     addAndMakeVisible(sendSplitter.get());
 
-    setupFaderAndPan(*this, owner.projectManager, volumeFader, panSlider,
-                     faderMeterLookAndFeel, panSliderLookAndFeel, undoScope,
-                     [this] { return getTrack(); });
+    MixerPanel::setupFaderAndPan(*this, owner.projectManager, volumeFader, panSlider,
+                                 panValueLabel, faderValueLabel,
+                                 faderMeterLookAndFeel, panSliderLookAndFeel, undoScope,
+                                 [this] { return getTrack(); });
 }
 
 Track* MixerPanel::TrackStrip::getTrack() const
@@ -427,10 +609,10 @@ void MixerPanel::TrackStrip::resized()
 {
     // Fixed-width strip (UiDesign.md §6.6), top to bottom:
     // routing combo 24px → INSERT section (20px label row + slot list) →
-    // splitter → SENDS section → splitter → M/S 28px → pan 22px → fader
-    // (remaining height; the level meter is fused into the fader area) →
-    // name area 20px at the bottom. The name area / label rows scale up with
-    // the font scale (UiDesign.md §3.2).
+    // splitter → SENDS section → splitter → M/S 28px → pan 22px + readout
+    // 15px → fader (remaining height; the level meter is fused into the
+    // fader area) → readout 15px → name area 20px at the bottom. The name
+    // area / label rows scale up with the font scale (UiDesign.md §3.2).
     auto area = getLocalBounds();
 
     // Reserve the bottom name area first so the sections above keep their
@@ -480,14 +662,21 @@ void MixerPanel::TrackStrip::resized()
     soloBtn.setBounds(mutesArea.reduced(2));
 
     panSlider.setBounds(area.removeFromTop(panHeight).reduced(4, 2));
+    panValueLabel.setBounds(area.removeFromTop(MixerPanel::readoutHeight).reduced(2, 0));
 
     // Fader area: a fixed-width level-meter column on the left (painted in
     // drawMeter), the fader on the right (UiDesign.md §6.6). The gap before
-    // the meter keeps breathing room off the strip's left edge.
+    // the meter keeps breathing room off the strip's left edge. The fader
+    // readout sits inside the fader area's bottom edge, flush under the fader
+    // travel (the travel shrinks by the readout row so the thumb, whose
+    // bottom stop is -inf, never covers the text), aligned with the fader
+    // column.
     auto faderArea = area.reduced(4, 2);
     faderArea.removeFromLeft(MixotypeLookAndFeel::mixerMeterLeftGap);
     meterArea = faderArea.removeFromLeft(MixotypeLookAndFeel::mixerMeterWidth);
-    volumeFader.setBounds(faderArea);
+    volumeFader.setBounds(faderArea.withTrimmedBottom(MixerPanel::readoutHeight));
+    faderValueLabel.setBounds(faderArea.withY(faderArea.getBottom() - MixerPanel::readoutHeight)
+                                      .withHeight(MixerPanel::readoutHeight));
 
     // --- insert list content (all plugins; scrolls when space is short) ---
     insertSlots.clear();
@@ -538,6 +727,12 @@ void MixerPanel::TrackStrip::updateFromTrack()
     panSlider.setValue(track->getPan(), juce::dontSendNotification);
     muteBtn.setToggleState(track->isMuted(), juce::dontSendNotification);
     soloBtn.setToggleState(track->isSoloed(), juce::dontSendNotification);
+    // Value readouts are a projection of the engine too: pan/volume can
+    // change through RPC, automation or a readout edit, so re-format the
+    // text from the engine every tick (the overlay editor, a separate child,
+    // is not disturbed).
+    panValueLabel.updateText(formatPanValue(track->getPan()));
+    faderValueLabel.updateText(formatFaderValue(track->getVolume()));
 
     // Bypass state can change through other paths than the button itself
     // (the insert-slot right-click menu, RPC commands, the FX menu), so each
@@ -651,9 +846,10 @@ MixerPanel::MasterStrip::MasterStrip(MixerPanel& panelOwner)
     setupMuteSoloButtons(*this, owner.projectManager, muteBtn, soloBtn,
                          [this] { return owner.engine.getTrack(Engine::masterTrackId); });
 
-    setupFaderAndPan(*this, owner.projectManager, volumeFader, panSlider,
-                     faderMeterLookAndFeel, panSliderLookAndFeel, undoScope,
-                     [this] { return owner.engine.getTrack(Engine::masterTrackId); });
+    MixerPanel::setupFaderAndPan(*this, owner.projectManager, volumeFader, panSlider,
+                                 panValueLabel, faderValueLabel,
+                                 faderMeterLookAndFeel, panSliderLookAndFeel, undoScope,
+                                 [this] { return owner.engine.getTrack(Engine::masterTrackId); });
 }
 
 void MixerPanel::MasterStrip::paint(juce::Graphics& g)
@@ -690,14 +886,14 @@ void MixerPanel::MasterStrip::resized()
 {
     // Master strip (UiDesign.md §6.6), top to bottom: INSERT section (20px
     // label row + pre-fader slot list) → splitter → POST-FADER section (20px
-    // label row + post-fader slot list) → splitter → M/S 28px → pan 22px →
-    // fader (remaining, min 130px) with the level meter column on its left →
-    // accent name bar 20px at the bottom. The POST-FADER section sits where
-    // the track strips' send section sits, and the two splitter bars behave
-    // the same (computeStripHeightBudget + panel-level userInsertH/
-    // userFaderH), so the master's section heights track the other channels'
-    // layout. No routing combo and no sends: the master is the terminal
-    // output.
+    // label row + post-fader slot list) → splitter → M/S 28px → pan 22px +
+    // readout 15px → fader (remaining, min 130px) with the level meter column
+    // on its left → readout 15px → accent name bar 20px at the bottom. The
+    // POST-FADER section sits where the track strips' send section sits, and
+    // the two splitter bars behave the same (computeStripHeightBudget +
+    // panel-level userInsertH/userFaderH), so the master's section heights
+    // track the other channels' layout. No routing combo and no sends: the
+    // master is the terminal output.
     auto area = getLocalBounds();
 
     nameLabel.setBounds(area.removeFromBottom(20));
@@ -736,13 +932,18 @@ void MixerPanel::MasterStrip::resized()
     soloBtn.setBounds(mutesArea.reduced(2));
 
     panSlider.setBounds(area.removeFromTop(panHeight).reduced(4, 2));
+    panValueLabel.setBounds(area.removeFromTop(MixerPanel::readoutHeight).reduced(2, 0));
 
     // Fader area: level-meter column on the left, fader on the right. The
     // gap before the meter keeps breathing room off the strip's left edge.
+    // The fader readout sits inside the fader area's bottom edge, flush under
+    // the fader travel (the travel shrinks so the thumb never covers it).
     auto faderArea = area.reduced(4, 2);
     faderArea.removeFromLeft(MixotypeLookAndFeel::mixerMeterLeftGap);
     meterArea = faderArea.removeFromLeft(MixotypeLookAndFeel::mixerMeterWidth);
-    volumeFader.setBounds(faderArea);
+    volumeFader.setBounds(faderArea.withTrimmedBottom(MixerPanel::readoutHeight));
+    faderValueLabel.setBounds(faderArea.withY(faderArea.getBottom() - MixerPanel::readoutHeight)
+                                      .withHeight(MixerPanel::readoutHeight));
 
     // --- pre-fader slot list (all plugins; scrolls when space is short) ---
     rebuildPreSlots();
@@ -776,6 +977,9 @@ void MixerPanel::MasterStrip::refreshFromEngine()
     panSlider.setValue(master->getPan(), juce::dontSendNotification);
     muteBtn.setToggleState(master->isMuted(), juce::dontSendNotification);
     soloBtn.setToggleState(master->isSoloed(), juce::dontSendNotification);
+    // Value readouts are a projection of the engine (see updateFromTrack).
+    panValueLabel.updateText(formatPanValue(master->getPan()));
+    faderValueLabel.updateText(formatFaderValue(master->getVolume()));
 
     // Bypass state can change through other paths than the button itself
     // (slot right-click menu, RPC commands, the FX menu), so each slot's

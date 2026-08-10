@@ -291,8 +291,12 @@ MixerPanel::StripHeightBudget MixerPanel::computeStripHeightBudget(int available
     static constexpr int maxListRows = 5 + maxPostVisibleRows; // visible rows cap
 
     StripHeightBudget b;
+    // The pan value readout is a fixed row like pan and mutes (the fader
+    // readout lives inside the fader area's bottom edge, see the strips'
+    // resized); reserving it here keeps the fader's minimum at any height.
     const int fixedBetween = panHeight + mutesHeight + labelHeight
-                             + 2 * MixerPanel::splitterThickness;
+                             + 2 * MixerPanel::splitterThickness
+                             + MixerPanel::readoutHeight;
     const int maxListH = maxListRows * rowPitch;
 
     // faderHigh keeps jlimit's range valid even on very short strips.

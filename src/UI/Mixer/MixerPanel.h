@@ -86,6 +86,10 @@ private:
     // Shared constants for both strip types.
     static constexpr int scrollBarThickness = 8;
     static constexpr int splitterThickness = 4;
+    // Height of the pan / fader value readout rows (UiDesign.md §6.6): a
+    // monospace label row below each control; the height budget accounts for
+    // both rows so the fader keeps its minimum at any panel height.
+    static constexpr int readoutHeight = 15;
 
     // Vertical height budget of a strip's two lists + fader (UiDesign.md
     // §6.6): the fader keeps its minimum at any panel height, the send/post
@@ -203,6 +207,43 @@ private:
         std::function<void(const juce::MouseEvent&)> onMouseDown, onMouseDrag, onMouseUp;
     };
 
+    // Monospace value readout below the pan / fader (UiDesign.md §8.2): a
+    // label showing the current value; double-click opens an overlay editor
+    // whose committed text is parsed back into an engine value. The text is
+    // refreshed from the 30 Hz sync loop (updateText), so the readout is a
+    // projection of the engine state like every other control; the overlay
+    // editor is a separate child and is not disturbed by those updates.
+    class ValueReadout : public juce::Label
+    {
+    public:
+        ValueReadout();
+        // Editing behaviour: initialText is shown when the edit starts;
+        // commit parses the typed (trimmed) text and returns true when it
+        // applied a value (false leaves the engine value unchanged).
+        void setEditHandlers(std::function<juce::String()> initialText,
+                             std::function<bool(const juce::String&)> commit);
+        void updateText(const juce::String& newText);
+        void mouseDoubleClick(const juce::MouseEvent& e) override;
+
+    private:
+        void startEditing();
+        RenameOverlay overlay;
+        std::function<juce::String()> getInitialText;
+        std::function<bool(const juce::String&)> onCommit;
+    };
+
+    // Shared fader + pan wiring for both strip types (track strips / master):
+    // dB-tapered volume fader (normalizedToGain, GainConversions), centred
+    // pan slider and the two value readouts, all bound to the engine through
+    // `getTrack` with one undo gesture per drag / edit.
+    static void setupFaderAndPan(juce::Component& owner, ProjectManager& projectManager,
+                                 juce::Slider& volumeFader, juce::Slider& panSlider,
+                                 ValueReadout& panValueLabel, ValueReadout& faderValueLabel,
+                                 std::unique_ptr<juce::LookAndFeel>& faderLookAndFeel,
+                                 std::unique_ptr<juce::LookAndFeel>& panLookAndFeel,
+                                 std::unique_ptr<ProjectManager::UndoScope>& undoScope,
+                                 const std::function<Track*()>& getTrack);
+
     class TrackStrip : public juce::Component
     {
     public:
@@ -296,6 +337,10 @@ private:
         std::unique_ptr<juce::LookAndFeel> faderMeterLookAndFeel;
         juce::Slider panSlider;
         juce::Slider volumeFader;
+        // Value readouts below the pan / fader (UiDesign.md §8.2), updated
+        // from the 30 Hz sync loop; double-click edits the value.
+        ValueReadout panValueLabel;
+        ValueReadout faderValueLabel;
         float meterLevel = 0.0f;
         std::unique_ptr<ProjectManager::UndoScope> undoScope;
         juce::Rectangle<int> insertLabelArea;
@@ -351,6 +396,10 @@ private:
         std::unique_ptr<juce::LookAndFeel> faderMeterLookAndFeel;
         juce::Slider panSlider;
         juce::Slider volumeFader;
+        // Value readouts below the pan / fader (UiDesign.md §8.2), updated
+        // from the 30 Hz sync loop; double-click edits the value.
+        ValueReadout panValueLabel;
+        ValueReadout faderValueLabel;
         float meterLevel = 0.0f;
         std::unique_ptr<ProjectManager::UndoScope> undoScope;
         juce::Rectangle<int> preLabelArea;

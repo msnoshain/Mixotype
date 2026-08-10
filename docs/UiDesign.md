@@ -244,7 +244,18 @@
 | 填充 | `--accent` 90% 透明度；垂直推子**从底部**增长，横向滑块**从左端**增长 |
 | 滑块 | 12×12px、3px 圆角、`--text-primary` 填充 |
 
-**Pan 滑杆**（混音台）：额外绘制 50% 处 1px×8px `--text-tertiary` 中央刻度，accent 填充从中心向当前值方向延伸。
+**Pan 滑杆**（混音台）：额外绘制 50% 处 1px×8px `--text-tertiary` 中央刻度，accent 填充从中心向当前值方向延伸。滑杆下方 15px 示数行（等宽 13px `--text-secondary`，样式见 §8.2）。
+
+### 5.4b 数值示数行（ValueReadout，混音台 pan/推子下方）
+
+| 属性 | 值 |
+|------|-----|
+| 高度 | 15px（布局位置见 §6.6；pan 示数行计入高度预算 `fixedBetween`；推子示数在推子区域内底部，推子行程相应缩短，推子保底不受影响） |
+| 字号/颜色 | 等宽 13px、`--text-secondary`、透明背景无边框、居中 |
+| 文本 | 30Hz 引擎状态投影（`updateFromTrack` / `refreshFromEngine` 格式化回写，RPC/自动化等外部变更即时反映） |
+| 编辑 | 双击弹出覆盖式 TextEditor（同重命名 overlay：Enter/失焦提交）；提交解析后写引擎（一次编辑 = 一个撤销动作）；非法输入提交后回退引擎值 |
+| 显示规则 | 见 §8.2 数值示数 |
+| 输入规则 | 见 §8.2 数值示数（不区分大小写、忽略空格） |
 
 ### 5.5 RotarySlider（旋钮，规范保留，当前未使用）
 
@@ -509,7 +520,8 @@ Send 插槽列表（可变高度，默认最多显示 2 行）
 分割条 4px
 M/S 按钮行 28px（M、S 各占半宽，按钮 24px 高）
 Pan 滑杆 22px
-电平表列 12px | 推子（剩余空间，最小 130px；推子样式见 §8.2）
+Pan 示数行 15px（等宽 13px `--text-secondary`，双击编辑，见 §5.4b/§8.2）
+电平表列 12px | 推子 + 推子示数（推子行程占剩余空间、底部 15px 示数，行程最小 130px；推子样式见 §8.2）
 2px
 名称区 20px（轨道色背景 + 白字 14px Bold）
 ```
@@ -527,12 +539,13 @@ POST-FADER 插槽列表（可变高度，默认最多显示 2 行）
 分割条 4px（post 分割条：post 与推子互分）
 M/S 按钮行 28px
 Pan 滑杆 22px
-电平表列 12px | 推子（剩余空间，最小 130px）
+Pan 示数行 15px
+电平表列 12px | 推子 + 推子示数（推子行程占剩余空间、底部 15px 示数，行程最小 130px）
 2px
 名称区 20px（accent 背景 + textOnAccent 白字 14px Bold，"Master" 不可改名）
 ```
 
-- 高度预算分配：推子保底 → pan/mutes/标签/分割条固定 → insert/send 列表分剩余（send 默认 ≤2 行，insert 取余）；**普通条与 Master 条共用同一预算函数与面板级用户值**（`userInsertH`/`userFaderH`，`MixerPanel::computeStripHeightBudget`）——拖动任意一条的分割条，全部通道同步重排（Master 的 pre/post 列表分别扮演 insert/send 的角色）
+- 高度预算分配：推子保底 → pan/mutes/标签/分割条/两条示数行固定 → insert/send 列表分剩余（send 默认 ≤2 行，insert 取余）；**普通条与 Master 条共用同一预算函数与面板级用户值**（`userInsertH`/`userFaderH`，`MixerPanel::computeStripHeightBudget`）——拖动任意一条的分割条，全部通道同步重排（Master 的 pre/post 列表分别扮演 insert/send 的角色）
 - 分割条拖拽：insert 分割条在 insert/send 之间互分；send 分割条在 send 与推子之间互分；用户值存于面板级（`userInsertH`/`userFaderH`），strip 重建后保持
 - Master 的 M/S/Pan/推子/插槽全部由 master 轨道（`Engine::masterTrackId` = -1，Group 型轨道）承载——与普通轨完全同构，30Hz 从引擎状态投影同步；POST-FADER 插槽操作推子后效果链（引擎图内位于 `TrackGainNode` 之后）
 
@@ -644,6 +657,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 分割条 | 4px `--bg-hover`；悬停 `--accent-muted` 35% |
 | 峰值表 | **推子左侧 12px 列**（1px 圆角、`--bg-surface` 底，高度随推子区）；**dB 对数刻度**（`peakToMeterLevel`，`GainConversions.h`）：0 dBFS = 条顶、-60 dBFS = 条底，**常用区段 0~-30 dBFS 占顶部 75%**，**顶部 20% 覆盖 0~-12 dBFS**（参考点 -6/-12/-30 dBFS 位于 0.90/0.80/0.25）——大响度素材的窗口 RMS 电平（一般低于峰值 8~10 dB）仍能进入顶部区；**检测为窗口 RMS**（`LevelDetector.h`：逐 block RMS + **20ms** 单极点平滑，接入 `TrackGainNode` 与 master 总线计量）——响应灵敏又无逐 block 抖动；填充三色带按 dBFS 参考点：绿 < -12 dBFS、黄 -12~-6 dBFS、红 ≥ -6 dBFS（红带在顶端，红/黄带各占 10%） |
 | 音量推子 | 轨道为**细白线**：2px 宽、纯白 90%（`--text` 白线）、居中于推子列；**滑动时不对轨道着色**（无 accent 填充，拇指位置即值）；**拇指 20×14**（宽/低，真实推子比例）、`--text` 填充、3px 圆角；**行程为 dB 对数刻度**（滑杆内部 0..1 归一化，`gainToNormalized`/`normalizedToGain` 双向转换，二者精确互逆——互逆性是硬性约束，需数值验证（v → gain → v' 往返）；中段公式符号写反会使 30Hz 同步回写的拇指每 tick 跳回错误位置）：+6 dB = 顶端、**0 dB 线在行程 3/4 处（顶端下 1/4）**、底端 = -∞ 静音；四段各 25% 行程（+6~0 / 0~-12 / -12~-24 / -24~-70 dB），零线附近最精细 |
+| 数值示数（pan 下方、推子区域内底部） | 位置与样式见 §5.4b/§6.6；**显示规则**：pan 居中显示 `C`，否则 `L`/`R` + 四舍五入百分数（`L34`、`R84`，四舍五入为 0 时按 `C`）；推子显示 dB（显式符号，整值不带小数：`0dB`、`-5dB`、`-5.3dB`、`+6dB`），静音（增益 < 1e-6）显示 `-inf`，显示下限 -70 dB；**输入规则**（双击编辑，不区分大小写、忽略空格）：推子接受纯数字或数字+`dB`（`-5`、`5dB`、`3.5 db`，`-inf`/`+inf` 映射静音/最大，越界值夹取到 +6 ~ -70 dB），pan 接受 `L`/`R`+数字、`C` 或 `0`（`L34`、`r 84`、`0` 与 `C` 等价，越界夹取 ±100）；非法输入提交后回退引擎值 |
 | Master Strip | 与普通通道条统一：面板色底 + **底部 20px `--accent` 条** + textOnAccent 白字；含 INSERT/POST-FADER 插槽区（POST 与 Send 同位、可拖拽分割条）、M/S、Pan、左侧电平表列 + 推子 |
 
 ### 8.3 轨道列表视觉
