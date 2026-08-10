@@ -13,6 +13,7 @@
 #include "Windows/ExportDialog.h"
 #include "Windows/MixerWindow.h"
 #include "Windows/ProgressDialog.h"
+#include "Windows/PreferencesWindow.h"
 #include "Windows/WelcomePage.h"
 
 // The main window content: menu bar, tool bar, track panel, arrangement view,
@@ -56,7 +57,7 @@ private:
     enum MenuIds
     {
         newProject = 1, openProject, closeProject, saveProject, saveProjectAs,
-        importAudio, exportAudio, audioSettings, zoomToFit, zoomIn, zoomOut,
+        importAudio, exportAudio, preferences, zoomToFit, zoomIn, zoomOut,
         undoAction, redoAction, quitApp
     };
 
@@ -95,7 +96,7 @@ private:
     TransportBar transportBar;
     WelcomePage welcomePage; // shown while no project is open
 
-    std::unique_ptr<juce::DocumentWindow> settingsWindow;
+    std::unique_ptr<PreferencesWindow> preferencesWindow;
     std::unique_ptr<NewProjectDialog> newProjectDialog; // non-null while open
     std::unique_ptr<ExportDialog> exportDialog;         // non-null while open
     // Runs an offline export off the message thread (the modal progress
@@ -205,7 +206,7 @@ private:
     void saveProjectAction(bool saveAs);
     void importAudioAction();
     void exportAudioAction();
-    void openAudioSettings();
+    void openPreferences();
     // Launches the standard "Save Project" file chooser (Untitled.mxp, *.mxp);
     // `onSave` runs on the message thread with the final target when the user
     // picked one (the extension defaults to .mxp). Cancelling runs nothing.

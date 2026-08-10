@@ -1,5 +1,5 @@
 #include "MainContent.h"
-#include "Windows/AudioSettingsPanel.h"
+#include "Windows/PreferencesWindow.h"
 #include "Windows/ChromeWindow.h"
 #include "Windows/MessageDialog.h"
 #include "Windows/ProgressDialog.h"
@@ -240,7 +240,7 @@ juce::PopupMenu MainContent::getMenuForIndex(int topLevelMenuIndex, const juce::
         menu.addItem(juce::PopupMenu::Item("Export / Bounce...").setID(exportAudio)
                          .setEnabled(hasProject));
         menu.addSeparator();
-        menu.addItem(juce::PopupMenu::Item("Audio Settings...").setID(audioSettings));
+        menu.addItem(juce::PopupMenu::Item("Preferences...").setID(preferences));
         menu.addSeparator();
         menu.addItem(juce::PopupMenu::Item("Quit").setID(quitApp));
     }
@@ -275,7 +275,7 @@ void MainContent::menuItemSelected(int menuItemID, int)
         case saveProjectAs: saveProjectAction(true); break;
         case importAudio:   importAudioAction(); break;
         case exportAudio:   exportAudioAction(); break;
-        case audioSettings: openAudioSettings(); break;
+        case preferences:  openPreferences(); break;
         case zoomIn:        arrangementView.zoomHorizontal(1.0 / 1.25); break;
         case zoomOut:       arrangementView.zoomHorizontal(1.25); break;
         case zoomToFit:     arrangementView.zoomToFit(); break;
@@ -765,41 +765,18 @@ void MainContent::closeProjectAction()
     });
 }
 
-namespace
+void MainContent::openPreferences()
 {
-    // A settings dialog that hides instead of quitting the app when closed.
-    // Window looks are custom-styled (ChromeWindow): slim title bar + Mixotype brand text +
-    // close button.
-    class SettingsWindow : public ChromeWindow
+    if (preferencesWindow != nullptr)
     {
-    public:
-        explicit SettingsWindow(juce::AudioDeviceManager& dm)
-            : ChromeWindow("Audio Settings", true,
-                           [this] { setVisible(false); }),  // closing = hide (does not quit the app)
-              panel(dm)
-        {
-            setContentNonOwned(&panel, true);
-            setResizable(true, false);   // no bottom-right resize handle (keeping the original behaviour)
-            setSize(640, 520);
-            centreWithSize(640, 520);
-            setVisible(true);
-        }
-
-    private:
-        AudioSettingsPanel panel;
-    };
-}
-
-void MainContent::openAudioSettings()
-{
-    if (settingsWindow != nullptr)
-    {
-        settingsWindow->setVisible(true);
-        settingsWindow->toFront(true);
+        preferencesWindow->setVisible(true);
+        preferencesWindow->toFront(true);
         return;
     }
 
-    settingsWindow = std::make_unique<SettingsWindow>(deviceManager);
+    preferencesWindow = std::make_unique<PreferencesWindow>(deviceManager,
+                                                            pluginFactory.getScanner(),
+                                                            projectManager);
 }
 
 void MainContent::importFileIntoSelectedTrack(const juce::File& file)

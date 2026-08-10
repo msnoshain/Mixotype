@@ -68,6 +68,7 @@ target_sources(Mixotype PRIVATE
     src/Utils/AudioFileUtils.cpp
     src/Utils/ClipPeaks.cpp
     src/Utils/AppLogger.cpp
+    src/Utils/AppSettings.cpp
     src/Utils/CrashHandler.cpp
     src/UI/MainContent.cpp
     src/UI/MixotypeLookAndFeel.cpp
@@ -82,6 +83,7 @@ target_sources(Mixotype PRIVATE
     src/UI/Windows/PluginWindow.cpp
     src/UI/Windows/MixerWindow.cpp
     src/UI/Windows/AudioSettingsPanel.cpp
+    src/UI/Windows/PreferencesWindow.cpp
     src/UI/Windows/NewProjectDialog.cpp
     src/UI/Windows/WelcomePage.cpp
     src/UI/Windows/ExportDialog.cpp

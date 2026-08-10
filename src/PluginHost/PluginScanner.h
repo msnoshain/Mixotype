@@ -19,6 +19,10 @@ public:
     void scanDirectory(const juce::File& directory);
     void scanCompleted();
 
+    // The standard VST3 locations scanned by default (Windows / macOS),
+    // shared by scanDefaultPaths and the Preferences > Plugins UI.
+    static juce::StringArray getDefaultScanPaths();
+
     // Loads the cached plugin list if it exists. Returns true if a cache was
     // loaded.
     bool loadCachedList();

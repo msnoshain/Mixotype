@@ -1,6 +1,7 @@
 #include "PluginScanner.h"
 #include "../Utils/AppDirectory.h"
 #include "../Utils/AppLogger.h"
+#include "../Utils/AppSettings.h"
 #include <thread>
 
 PluginScanner::PluginScanner()
@@ -20,24 +21,27 @@ PluginScanner::~PluginScanner()
     }
 }
 
+juce::StringArray PluginScanner::getDefaultScanPaths()
+{
+    // Windows / macOS standard VST3 locations (the only format this app
+    // registers, so the scan paths are not per-format).
+    juce::StringArray paths;
+    paths.add(juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory)
+                  .getChildFile("Common Files/VST3").getFullPathName());
+    paths.add(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                  .getChildFile("VST3").getFullPathName());
+    return paths;
+}
+
 void PluginScanner::scanDefaultPaths()
 {
-    for (auto* format : formatManager.getFormats())
-    {
-        juce::FileSearchPath paths;
+    for (const auto& path : getDefaultScanPaths())
+        scanDirectory(juce::File(path));
 
-        if (format->getName() == "VST3")
-        {
-            // Windows / macOS standard VST3 locations
-            paths.add(juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory)
-                          .getChildFile("Common Files/VST3"));
-            paths.add(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                          .getChildFile("VST3"));
-        }
-
-        for (int i = 0; i < paths.getNumPaths(); ++i)
-            scanDirectory(paths[i]);
-    }
+    // User-configured search directories (Preferences > Plugins; the scan
+    // subprocess reads the same preferences.xml and scans the same paths).
+    for (const auto& path : AppSettings::get().pluginScanPaths)
+        scanDirectory(juce::File(path));
 }
 
 void PluginScanner::scanDirectory(const juce::File& directory)
