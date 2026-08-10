@@ -621,11 +621,17 @@ void ArrangementView::filesDropped(const juce::StringArray& files, int x, int y)
         // extent matches the real audio (SRC ratio included); the loader
         // fills in the exact length once the import finished.
         Clip clip;
-        clip.filePath = file.getFullPathName();
+        // Reserve the final stored path NOW (a relative Audio/ destination
+        // when the import policy copies, the source path otherwise): the
+        // loader copies to exactly this path, so a save during the load
+        // already writes the final path into the .mxp.
+        clip.filePath = projectManager.reserveImportPath(file);
         clip.startTime = time;
         clip.length = juce::jmax<juce::int64>(1,
             AudioFileUtils::getLengthInSamplesOf(file, targetRate));
         clip.loading = true;
+        clip.copyOnImport = true; // dropped file: copy into Audio/ on load (import policy)
+        clip.importSourceFile = file.getFullPathName(); // where the copy comes from
         engine.addClipToTrack(tracks[lanes[i]]->getId(), clip);
     }
 }

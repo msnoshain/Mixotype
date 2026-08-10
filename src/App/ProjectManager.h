@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <functional>
+#include <set>
 #include "../Audio/Engine.h"
 #include "../PluginHost/PluginFactory.h"
 
@@ -111,6 +112,14 @@ public:
     // Cache/). Returns the new clip index, or -1 on failure.
     int importClip(int trackId, const juce::File& source,
                    juce::int64 startTime, float level);
+
+    // The final stored path a dropped file will take, decided BEFORE the
+    // background import runs so a save during the load already writes the
+    // final path (no stale-absolute-path window): when the import policy
+    // copies, this is the reserved Audio/ destination as a project-relative
+    // path (e.g. "Audio/Clean (2).wav"); otherwise the source's own path
+    // (absolute when external, relative when already inside the project).
+    juce::String reserveImportPath(const juce::File& source) const;
 
     // ---- Async import (drag & drop / project open) ----
     // The UI adds a skeleton clip (Clip::loading = true, no samples) right
@@ -246,7 +255,17 @@ private:
         juce::File audioFolder; // projectDir/Audio (created on demand)
         juce::File cacheFolder; // projectDir/Cache (created on demand)
         juce::File peakFolder;  // projectDir/Peak (created on demand)
+        // Reserved Audio/ destination for drag-drop imports (the skeleton's
+        // filePath, resolved against projectDir); the copy goes here instead
+        // of re-running getNonexistentSibling on the worker, so the file on
+        // disk always matches the path already written into the project file.
+        // Invalid when there is nothing to copy.
+        juce::File destFile;
         bool copyAudio = true;
+        // Drag-drop imports copy the original into Audio/; project-open and
+        // undo/redo skeletons reference existing files and must not (see
+        // Clip::copyOnImport).
+        bool copyOnImport = false;
         double targetRate = 0.0;
         // Authoritative clip length from the project file (open/undo
         // skeletons: clips may be trimmed or extend past the source end);
@@ -275,6 +294,14 @@ private:
     PendingImport makePendingImport(int trackId, int clipIndex, const juce::File& source);
 
     std::deque<PendingImport> importQueue;
+    // (trackId, clipIndex) pairs that are queued or currently being loaded.
+    // The queue alone cannot deduplicate: a worker pops a job before the
+    // clip is filled (setClipDataOnTrack runs later on the message thread),
+    // so a scan in between would enqueue the same skeleton again - each
+    // duplicate processing re-ran the import (copy + SRC + peaks). Guarded
+    // by importQueueLock; cleared on applyProjectTree so stale entries from
+    // a previous project never block the new one's skeletons.
+    std::set<std::pair<int, int>> importingClips;
     juce::CriticalSection importQueueLock;
     std::vector<std::unique_ptr<ImportLoader>> importLoaders;
 

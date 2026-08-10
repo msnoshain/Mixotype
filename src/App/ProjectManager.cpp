@@ -450,6 +450,26 @@ juce::File ProjectManager::getPeakFolder() const
     return current.getParentDirectory().getChildFile("Peak");
 }
 
+juce::String ProjectManager::reserveImportPath(const juce::File& source) const
+{
+    // Decides the final stored path before any background work runs: the
+    // drag-drop skeleton carries it, so a save during the load already
+    // writes the final path (a stale absolute path in the .mxp made every
+    // subsequent open re-copy the file into Audio/).
+    const juce::File current = getCurrentFile(); // locked snapshot
+    if (copyAudioOnImport && current.existsAsFile()
+        && !source.isAChildOf(current.getParentDirectory()))
+    {
+        const juce::File audioFolder = current.getParentDirectory().getChildFile("Audio");
+        const juce::File dest = audioFolder.getChildFile(source.getFileName())
+                                           .getNonexistentSibling();
+        return dest.getRelativePathFrom(current.getParentDirectory());
+    }
+    return source.isAChildOf(current.getParentDirectory())
+               ? source.getRelativePathFrom(current.getParentDirectory())
+               : source.getFullPathName();
+}
+
 int ProjectManager::importClip(int trackId, const juce::File& source,
                                juce::int64 startTime, float level)
 {
@@ -460,7 +480,8 @@ int ProjectManager::importClip(int trackId, const juce::File& source,
     // 1. Copy the ORIGINAL audio into the project's Audio/ folder whenever the
     // project setting asks for it, the project is saved (has a directory) and
     // the source is outside it (the resampled audio only lives in memory;
-    // Cache/ holds it only as a speed-up).
+    // Cache/ holds it only as a speed-up). The skip reasons are logged so an
+    // unexpected absolute path in the .mxp can be traced.
     juce::File stored = source;
     const juce::File audioFolder = getAudioFolder();
     if (copyAudioOnImport && current.existsAsFile()
@@ -474,6 +495,17 @@ int ProjectManager::importClip(int trackId, const juce::File& source,
             else
                 MIXO_LOG("project: could not copy " << source.getFileName() << " into " << audioFolder.getFullPathName());
         }
+    }
+    else if (copyAudioOnImport && !current.existsAsFile())
+    {
+        MIXO_LOG("import: copy skipped for " << source.getFileName()
+                 << " (project not saved yet - stored as an absolute path)");
+    }
+    else if (!copyAudioOnImport)
+    {
+        MIXO_LOG("import: copy skipped for " << source.getFileName()
+                 << " (copyAudioOnImport is off - stored as "
+                 << (source.isAChildOf(current.getParentDirectory()) ? "a project-relative path" : "an absolute path") << ")");
     }
 
     // 2. Load resampled to the playback sample rate (SRC cache under Cache/,
@@ -531,14 +563,18 @@ void ProjectManager::scanAndEnqueueLoadingClips()
             if (!clip.loading || clip.samples != nullptr)
                 return;
 
+            // Dedup covers both queued and in-flight jobs: a worker pops a
+            // job before the clip is filled (setClipData runs later on the
+            // message thread), so checking only the queue would re-enqueue
+            // the same skeleton on every 33 ms scan while its file loads.
             const juce::ScopedLock lock(importQueueLock);
-            for (const auto& queued : importQueue)
-                if (queued.trackId == trackId && queued.clipIndex == index)
-                    return; // already queued
+            if (importingClips.count({trackId, index}) != 0)
+                return; // queued or currently being loaded
             // Stored paths are relative to the project directory (or
             // absolute for external sources); resolve before loading.
             importQueue.push_back(makePendingImport(trackId, index,
                                                     resolveProjectFile(clip.filePath)));
+            importingClips.emplace(trackId, index);
             // Wake every worker: one notification would leave the others
             // asleep, serialising the queue through the first woken thread.
             for (auto& loader : importLoaders)
@@ -622,13 +658,34 @@ ProjectManager::PendingImport ProjectManager::makePendingImport(int trackId, int
     // Open/undo skeletons carry the project-file length (authoritative —
     // clips may be trimmed or extend past the source end); the loader keeps
     // it. Drag-drop skeletons (header estimates) get the buffer length.
+    // Drag-drop skeletons also carry Clip::copyOnImport (the import policy
+    // copies their source into Audio/); open/undo skeletons reference
+    // existing files and leave it false.
     job.savedLength = -1;
     if (auto* track = engine.getTrack(trackId))
     {
         const auto clips = track->getClips();
-        if (clipIndex >= 0 && clipIndex < (int) clips.size()
-            && clips[(size_t) clipIndex].lengthFromProject)
-            job.savedLength = clips[(size_t) clipIndex].length;
+        if (clipIndex >= 0 && clipIndex < (int) clips.size())
+        {
+            const auto& clip = clips[(size_t) clipIndex];
+            if (clip.lengthFromProject)
+                job.savedLength = clip.length;
+            job.copyOnImport = clip.copyOnImport;
+            // Drag-drop skeletons carry the ORIGINAL dropped file here; the
+            // skeleton's filePath already holds the reserved Audio/
+            // destination (relative), which becomes destFile - the copy must
+            // land exactly there so the persisted path always matches the
+            // file on disk. An unsaved project has no Audio/ folder: it
+            // references the source in place (reserveImportPath returned
+            // the absolute source path), so destFile stays invalid and no
+            // copy happens.
+            if (clip.importSourceFile.isNotEmpty())
+            {
+                job.source = juce::File(clip.importSourceFile);
+                if (job.projectDir.isDirectory())
+                    job.destFile = job.projectDir.getChildFile(clip.filePath);
+            }
+        }
     }
     return job;
 }
@@ -670,20 +727,44 @@ void ProjectManager::processImport(const PendingImport& job)
     // ORIGINAL audio into the project's Audio/ folder whenever the captured
     // policy asks for it, then load resampled to the playback rate (SRC
     // cache under Cache/, created on demand).
+    //
+    // Only drag-drop skeletons copy (Clip::copyOnImport): their source is a
+    // file the user just dropped. Project-open and undo/redo skeletons
+    // reference existing files (an Audio/ copy or an external absolute path)
+    // - copying those here on every open multiplied files in Audio/
+    // (getNonexistentSibling renames) and regenerated Cache//Peak/ entries
+    // (each copy is a new file, so a new cache key) every time the project
+    // was loaded.
     juce::File stored = job.source;
-    if (job.copyAudio && job.audioFolder != juce::File{}
+    if (job.copyOnImport && job.copyAudio && job.destFile != juce::File{}
         && !job.source.isAChildOf(job.projectDir))
     {
         if (job.audioFolder.createDirectory().wasOk())
         {
-            const auto dest = job.audioFolder.getChildFile(job.source.getFileName())
-                                  .getNonexistentSibling();
-            if (job.source.copyFileTo(dest))
-                stored = dest;
+            // Copy to the reserved destination (the skeleton's filePath):
+            // the .mxp may already reference it, and re-running
+            // getNonexistentSibling here could pick a name different from
+            // the one the skeleton carries.
+            if (job.source.copyFileTo(job.destFile))
+                stored = job.destFile;
             else
                 MIXO_LOG("project: could not copy " << job.source.getFileName()
                         << " into " << job.audioFolder.getFullPathName());
         }
+    }
+    else if (job.copyOnImport)
+    {
+        // A drag-drop import that skips the copy leaves an absolute path in
+        // the .mxp; log every reason so it stays traceable.
+        MIXO_LOG("import: copy skipped for " << job.source.getFileName()
+                 << " (copyAudioOnImport=" << (job.copyAudio ? "on" : "off")
+                 << ", dest=" << (job.destFile == juce::File{}
+                                   ? juce::String("none")
+                                   : job.destFile.getFullPathName())
+                 << ", sourceInsideProject=" << (job.source.isAChildOf(job.projectDir) ? "yes" : "no")
+                 << ", projectDir=" << (job.projectDir.isDirectory()
+                                         ? job.projectDir.getFullPathName()
+                                         : juce::String("none")) << ")");
     }
 
     std::shared_ptr<juce::AudioBuffer<float>> samples;
@@ -699,6 +780,10 @@ void ProjectManager::processImport(const PendingImport& job)
         juce::MessageManager::callAsync([this, job, name]
         {
             engine.removeClipFromTrack(job.trackId, job.clipIndex);
+            {
+                const juce::ScopedLock lock(importQueueLock);
+                importingClips.erase({job.trackId, job.clipIndex});
+            }
             MIXO_LOG("import: failed to load " << name << " (skeleton clip removed)");
         });
         return;
@@ -724,6 +809,13 @@ void ProjectManager::processImport(const PendingImport& job)
         // No-ops when the skeleton was replaced/undone in the meantime.
         engine.setClipDataOnTrack(job.trackId, job.clipIndex, samples, peaks,
                                   storedPath, clipLength);
+        // Free the dedup entry after the fill: the clip's loading flag is
+        // cleared by setClipData, so a later scan would skip it anyway; the
+        // erase keeps the set clean for skeletons replaced by undo/redo.
+        {
+            const juce::ScopedLock lock(importQueueLock);
+            importingClips.erase({job.trackId, job.clipIndex});
+        }
     });
 }
 
@@ -1067,6 +1159,14 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
     const auto t0 = juce::Time::getMillisecondCounter();
     engine.clearAllTracks();
     engine.getAutomation().clearAll();
+    {
+        // Drop jobs and dedup entries from the previous tree: stale ones
+        // would re-run the old import (harmless but wasteful) and stale
+        // dedup entries would block the new project's skeletons.
+        const juce::ScopedLock lock(importQueueLock);
+        importQueue.clear();
+        importingClips.clear();
+    }
     {
         const juce::ScopedLock lock(pendingPluginsLock);
         pendingPlugins.clear(); // skeletons from a previous tree (undo/redo) are gone

@@ -25,6 +25,21 @@ struct Clip
     // Skeleton state: the clip is visible (drawn without a waveform) while
     // its audio loads in the background. Transient - never persisted.
     bool loading = false;
+    // Drag-drop skeleton: the source file was just dropped into the app, so
+    // the loader copies it into the project's Audio/ folder (import policy).
+    // Project-open / undo-redo skeletons leave this false: their filePath is
+    // an existing reference (an Audio/ copy or an external file) and must not
+    // be copied again on every load - that multiplied files in Audio/ and
+    // regenerated Cache//Peak/ entries on every open. Transient, never
+    // persisted.
+    bool copyOnImport = false;
+    // Drag-drop skeleton: the ORIGINAL dropped file. filePath already holds
+    // the reserved Audio/ destination (reserveImportPath) so a save during
+    // the load writes the final relative path; this field lets the loader
+    // know where the copy comes from. Empty when there is nothing to copy
+    // (external reference / source already inside the project). Transient,
+    // never persisted.
+    juce::String importSourceFile;
     // The clip's length came from the project file (authoritative - clips
     // may be trimmed or extend past the source end); the background load
     // keeps it instead of replacing it with the buffer's length. Transient,
