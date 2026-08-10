@@ -311,6 +311,25 @@ void MixotypeLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton
         g.drawText(button.getToggleState() ? "ON" : "OFF", bounds, juce::Justification::centred);
 }
 
+void MixotypeLookAndFeel::drawTreeviewPlusMinusBox(juce::Graphics& g,
+                                                   const juce::Rectangle<float>& area,
+                                                   juce::Colour, bool isItemOpen, bool isMouseOver)
+{
+    // Compact disclosure triangle (UiDesign.md §7.2): the default V4 arrow
+    // scales to the whole indent box (10×12 at the 14px indent / 24px row)
+    // and looks oversized, so draw a 6px filled triangle in the secondary
+    // colour instead, pointing right when closed and down when open.
+    juce::Path path;
+    if (isItemOpen)
+        path.addTriangle(0.0f, 1.0f, 0.5f, 0.0f, 1.0f, 1.0f); // point down
+    else
+        path.addTriangle(0.0f, 0.0f, 1.0f, 0.5f, 0.0f, 1.0f); // point right
+
+    const auto box = juce::Rectangle<float>(0.0f, 0.0f, 6.0f, 6.0f).withCentre(area.getCentre());
+    g.setColour(isMouseOver ? textColour : textSecondary);
+    g.fillPath(path, path.getTransformToScaleToFit(box, true));
+}
+
 void MixotypeLookAndFeel::drawComboBox(juce::Graphics& g, int width, int height, bool,
                                        int, int, int, int, juce::ComboBox& box)
 {
@@ -586,12 +605,12 @@ void MixotypeLookAndFeel::paintToolbarButtonBackground(juce::Graphics&, int, int
 
 juce::Font MixotypeLookAndFeel::getTextButtonFont(juce::TextButton& button, int)
 {
-    // Button font sizes: transport/display-mode labels 14px (§3.3), the
-    // "+" add-automation button is a 15px glyph; everything else 15px.
+    // Button font sizes: transport labels 14px (§3.3), the "+" add-automation
+    // button is a 15px glyph; everything else 15px. (The browser mode tabs are
+    // no longer TextButtons — their 14px text is drawn by ModeTabBar, §5.12.)
     const auto text = button.getButtonText();
     float size = fontBase;
-    if (text == "Play" || text == "Pause" || text == "Stop" || text == "Loop"
-        || text == "All" || text == "Vendor" || text == "Type")
+    if (text == "Play" || text == "Pause" || text == "Stop" || text == "Loop")
         size = fontSm;
     return monoFont(size);
 }

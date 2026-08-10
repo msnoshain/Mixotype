@@ -164,6 +164,13 @@ public:
     void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
                           float sliderPosProportional, float rotaryStartAngle,
                           float rotaryEndAngle, juce::Slider& slider) override;
+    // TreeView disclosure triangle (UiDesign.md §7.2): a compact 6×6 filled
+    // triangle in the secondary colour — the default V4 arrow scales to the
+    // whole indent box (10×12 at the 14px indent / 24px row) and reads
+    // oversized.
+    void drawTreeviewPlusMinusBox(juce::Graphics&, const juce::Rectangle<float>& area,
+                                  juce::Colour backgroundColour, bool isItemOpen,
+                                  bool isMouseOver) override;
     void drawLevelMeter(juce::Graphics& g, int width, int height, float level) override; // input meter (UiDesign.md §8.4)
     void drawProgressBar(juce::Graphics&, juce::ProgressBar&, int width, int height,
                          double progress, const juce::String& textToShow) override; // §5.13d progress dialogs

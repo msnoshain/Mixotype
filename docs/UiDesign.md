@@ -118,7 +118,9 @@
 | `--text-xl` | 20px | `fontXl` | 大数值（规范预留） |
 | `--text-title` | 40px | `fontTitle` | 欢迎页大标题问候语（§8.7） |
 
-> **全局字号七档**：13/14/15/16/18/20/40px（40px 为欢迎页大标题档，仅欢迎页使用，见 §8.7；表单页文字用 `--text-md` 16px，见 §8.8）。换挡只需改 `MixotypeLookAndFeel` 对应常量；控件固定高度与字号联动（插槽 26px、行高 24px、名称区 26px 等，见 §5/§6 各表）。
+> **全局字号七档**：13/14/15/16/18/20/40px（40px 为欢迎页大标题档，仅欢迎页使用，见 §8.7；表单页文字用 `--text-md` 16px，见 §8.8）。换挡只需改 `MixotypeLookAndFeel` 对应常量；控件固定高度与字号联动（插槽 26px、行高 24px、名称区 24px 等，见 §5/§6 各表）。
+>
+> **字号与文本框高度配对规则**：MiSans 行高 ≈ **1.33 × 字号**（ascender 1044 / descender 282 / upem 1000）——文本框高度（含 1px 边框）必须保证内容区 ≥ 行高 + ~1px，且不要超出过多产生留白。常用配对：13px ↔ 20px、14px ↔ 24px、15px ↔ 24px、16px ↔ 24px、18px ↔ 28px（见表 15/5.4b/5.12/6.4/6.6/8.8 各栏）。
 
 ### 3.3 字重与渲染规则
 
@@ -133,7 +135,7 @@
 
 - 文字全部抗锯齿渲染（JUCE 默认开启），保证高密度界面下文字清晰（见 §10.7）
 - **禁止文本水平压缩**：`MixotypeLookAndFeel` 构造时调用 `juce::Font::setDefaultMinimumHorizontalScaleFactor(1.0f)`——JUCE 默认 0.7 会把超宽文本水平压缩（"被压窄"），规范强制 1.0：超宽文字以自然宽度渲染、尾部干净截断（DAW 标准行为）。**按钮文字同样禁止压缩/缩小字号**（`drawButtonText` 以最小缩放 1.0 单行绘制），显示不下以**省略号**截断（§8.8）——解决方式是缩短文案而非缩小字体
-- 按钮字体按文字分派（`getTextButtonFont`）：`Play/Pause/Stop/Loop/All/Vendor/Type` → 14px；其余（含轨道头 "+" 加号按钮）→ 15px
+- 按钮字体按文字分派（`getTextButtonFont`）：`Play/Pause/Stop/Loop` → 14px；其余（含轨道头 "+" 加号按钮）→ 15px；插件浏览器模式 tab 文字 14px 由 `ModeTabBar` 自绘（§5.12）
 - ComboBox 文字：`getComboBoxFont` → 15px（轨道名/参数名含中文时仍由内嵌字体渲染）
 - 弹窗菜单：`getPopupMenuFont` → 15px
 
@@ -250,7 +252,7 @@
 
 | 属性 | 值 |
 |------|-----|
-| 高度 | 15px（布局位置见 §6.6；pan 示数行计入高度预算 `fixedBetween`；推子示数在推子区域内底部，推子行程相应缩短，推子保底不受影响） |
+| 高度 | 20px（布局位置见 §6.6；pan 示数行计入高度预算 `fixedBetween`；推子示数在推子区域内底部，推子行程相应缩短，推子保底不受影响。20px 是容纳 13px 行高（≈17px）的最小网格尺寸，见 §3.3 配对规则） |
 | 字号/颜色 | 等宽 13px、`--text-secondary`、透明背景无边框、居中 |
 | 文本 | 30Hz 引擎状态投影（`updateFromTrack` / `refreshFromEngine` 格式化回写，RPC/自动化等外部变更即时反映） |
 | 编辑 | 双击弹出覆盖式 TextEditor（同重命名 overlay：Enter/失焦提交）；提交解析后写引擎（一次编辑 = 一个撤销动作）；非法输入提交后回退引擎值 |
@@ -325,8 +327,8 @@
 
 | 属性 | 值 |
 |------|-----|
-| 搜索框 | 32px 高、3px 圆角、`--bg-surface` 背景 + `--border-default` 边框、等宽 15px、占位符 `--text-tertiary` |
-| Tab 按钮 | 28px 高、等宽分布（间距 2px）；激活态 `--accent` + `--text-on-accent`（radio toggle） |
+| 搜索框 | 24px 高、3px 圆角、`--bg-surface` 背景 + `--border-default` 边框、等宽 15px、占位符 `--text-tertiary`（24px 是容纳 15px 行高（≈20px）的最小网格尺寸，见 §3.3 配对规则） |
+| Tab 栏 | 28px 高、三个等宽分段**连成一体**（无间距）构成单个 tab 控件：共享 1px `--border-default` 外框（3px 圆角）+ 段间 1px `--divider` 分隔线；激活段 `--accent` 底 + `--text-on-accent` 文字，非激活段 `--bg-surface` 底 + `--text-primary` 文字、悬停 `--bg-hover`；文字等宽 14px。实现为自绘组件 `ModeTabBar`（`PluginBrowser` 内部类）：左键/方向键切换、Space/Enter 确认 |
 | 列表项 | 24px 行高、等宽 15px、`--text-primary` |
 | 分组标题 | 14px SemiBold、`--text-secondary` |
 | 选中项 | `--accent-muted` 背景 |
@@ -520,10 +522,10 @@ Send 插槽列表（可变高度，默认最多显示 2 行）
 分割条 4px
 M/S 按钮行 28px（M、S 各占半宽，按钮 24px 高）
 Pan 滑杆 22px
-Pan 示数行 15px（等宽 13px `--text-secondary`，双击编辑，见 §5.4b/§8.2）
-电平表列 12px | 推子 + 推子示数（推子行程占剩余空间、底部 15px 示数，行程最小 130px；推子样式见 §8.2）
+Pan 示数行 20px（等宽 13px `--text-secondary`，双击编辑，见 §5.4b/§8.2）
+电平表列 12px | 推子 + 推子示数（推子行程占剩余空间、底部 20px 示数，行程最小 130px；推子样式见 §8.2）
 2px
-名称区 20px（轨道色背景 + 白字 14px Bold）
+名称区 24px（轨道色背景 + 白字 14px Bold）
 ```
 
 **Master Strip 内自上而下布局**（与普通通道条统一风格：同面板底色、同插槽/按钮/推子样式；仅名称区为主题色 accent 标识；无输出路由与 Send 区——master 是混音终端。POST-FADER 区与普通通道的 Send 区同位、同为可拖拽分配高度）：
@@ -539,10 +541,10 @@ POST-FADER 插槽列表（可变高度，默认最多显示 2 行）
 分割条 4px（post 分割条：post 与推子互分）
 M/S 按钮行 28px
 Pan 滑杆 22px
-Pan 示数行 15px
-电平表列 12px | 推子 + 推子示数（推子行程占剩余空间、底部 15px 示数，行程最小 130px）
+Pan 示数行 20px
+电平表列 12px | 推子 + 推子示数（推子行程占剩余空间、底部 20px 示数，行程最小 130px）
 2px
-名称区 20px（accent 背景 + textOnAccent 白字 14px Bold，"Master" 不可改名）
+名称区 24px（accent 背景 + textOnAccent 白字 14px Bold，"Master" 不可改名）
 ```
 
 - 高度预算分配：推子保底 → pan/mutes/标签/分割条/两条示数行固定 → insert/send 列表分剩余（send 默认 ≤2 行，insert 取余）；**普通条与 Master 条共用同一预算函数与面板级用户值**（`userInsertH`/`userFaderH`，`MixerPanel::computeStripHeightBudget`）——拖动任意一条的分割条，全部通道同步重排（Master 的 pre/post 列表分别扮演 insert/send 的角色）
@@ -553,8 +555,8 @@ Pan 示数行 15px
 
 | 元素 | 宽度 | 高度 | 缩放行为 |
 |------|------|------|----------|
-| 搜索框 | 拉伸填满（左右 8px 留白） | 32px | 顶部 |
-| Tab 栏 | 拉伸填满（左右 8px 留白） | 28px | 搜索框下方，3 按钮等宽、间距 2px |
+| 搜索框 | 拉伸填满（左右 8px 留白） | 24px | 顶部 |
+| Tab 栏 | 拉伸填满（左右 8px 留白） | 28px | 搜索框下方，3 个等宽分段连成一体（无间距） |
 | TreeView | 拉伸填满 | 拉伸填满 | 垂直滚动 |
 
 ### 6.8 Tool Bar 内部（JUCE 标准工具栏体系）
@@ -609,6 +611,7 @@ Pan 示数行 15px
 | Follow | 播放头跟随 →\| | 右向箭头 + 竖线（画布 11×12 填充），关闭 `--text-secondary` / 开启 `--text-on-accent`（ToolBar 方形 toggle 按钮） |
 | Plus | 添加 + | 等宽 14px 文字，`--text-secondary`；悬停 `--bg-hover` 底 + `--text-primary`（混音台区域 "+" 16×16px） |
 | Bypass | 旁路开关 | 6px LED 圆点（插槽内，§5.9）：绿 `--state-success` = 启用、灰 `--text-tertiary` = 旁路 |
+| Tree Disclosure | 展开/折叠三角 | **6×6px 填充三角**、`--text-secondary`（悬停 `--text-primary`），绘制在 `MixotypeLookAndFeel::drawTreeviewPlusMinusBox`——折叠向右、展开向下，居中于缩进区（不随缩进区尺寸放大） |
 
 ### 7.3 文字型图标
 
@@ -654,12 +657,12 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 元素 | 规范 |
 |------|------|
 | 面板头 | 24px，"MIXER" 等宽 12px SemiBold 次要色 + 底部 1px `--divider` |
-| 名称区 | **条底部 20px**（轨道色背景，静音用 muted 变体）、白字 14px Bold——名称区在条底部（贴近推子，与硬件台和主流 DAW 一致） |
+| 名称区 | **条底部 24px**（轨道色背景，静音用 muted 变体）、白字 14px Bold——名称区在条底部（贴近推子，与硬件台和主流 DAW 一致；24px 与轨道列表名称文本框同高，见 §6.4） |
 | 分割条 | 4px `--bg-hover`；悬停 `--accent-muted` 35% |
 | 峰值表 | **推子左侧 12px 列**（1px 圆角、`--bg-surface` 底，高度随推子区）；**dB 对数刻度**（`peakToMeterLevel`，`GainConversions.h`）：0 dBFS = 条顶、-60 dBFS = 条底，**常用区段 0~-30 dBFS 占顶部 75%**，**顶部 20% 覆盖 0~-12 dBFS**（参考点 -6/-12/-30 dBFS 位于 0.90/0.80/0.25）——大响度素材的窗口 RMS 电平（一般低于峰值 8~10 dB）仍能进入顶部区；**检测为窗口 RMS**（`LevelDetector.h`：逐 block RMS + **20ms** 单极点平滑，接入 `TrackGainNode` 与 master 总线计量）——响应灵敏又无逐 block 抖动；填充三色带按 dBFS 参考点：绿 < -12 dBFS、黄 -12~-6 dBFS、红 ≥ -6 dBFS（红带在顶端，红/黄带各占 10%） |
 | 音量推子 | 轨道为**细白线**：2px 宽、纯白 90%（`--text` 白线）、居中于推子列；**滑动时不对轨道着色**（无 accent 填充，拇指位置即值）；**拇指 20×14**（宽/低，真实推子比例）、`--text` 填充、3px 圆角；**行程为 dB 对数刻度**（滑杆内部 0..1 归一化，`gainToNormalized`/`normalizedToGain` 双向转换，二者精确互逆——互逆性是硬性约束，需数值验证（v → gain → v' 往返）；中段公式符号写反会使 30Hz 同步回写的拇指每 tick 跳回错误位置）：+6 dB = 顶端、**0 dB 线在行程 3/4 处（顶端下 1/4）**、底端 = -∞ 静音；四段各 25% 行程（+6~0 / 0~-12 / -12~-24 / -24~-70 dB），零线附近最精细 |
 | 数值示数（pan 下方、推子区域内底部） | 位置与样式见 §5.4b/§6.6；**显示规则**：pan 居中显示 `C`，否则 `L`/`R` + 四舍五入百分数（`L34`、`R84`，四舍五入为 0 时按 `C`）；推子显示 dB（显式符号，整值不带小数：`0dB`、`-5dB`、`-5.3dB`、`+6dB`），静音（增益 < 1e-6）显示 `-inf`，显示下限 -70 dB；**输入规则**（双击编辑，不区分大小写、忽略空格）：推子接受纯数字或数字+`dB`（`-5`、`5dB`、`3.5 db`，`-inf`/`+inf` 映射静音/最大，越界值夹取到 +6 ~ -70 dB），pan 接受 `L`/`R`+数字、`C` 或 `0`（`L34`、`r 84`、`0` 与 `C` 等价，越界夹取 ±100）；非法输入提交后回退引擎值 |
-| Master Strip | 与普通通道条统一：面板色底 + **底部 20px `--accent` 条** + textOnAccent 白字；含 INSERT/POST-FADER 插槽区（POST 与 Send 同位、可拖拽分割条）、M/S、Pan、左侧电平表列 + 推子 |
+| Master Strip | 与普通通道条统一：面板色底 + **底部 24px `--accent` 条** + textOnAccent 白字；含 INSERT/POST-FADER 插槽区（POST 与 Send 同位、可拖拽分割条）、M/S、Pan、左侧电平表列 + 推子 |
 
 ### 8.3 轨道列表视觉
 
@@ -752,6 +755,7 @@ void drawLinearSlider(...)              // 推子/横向滑杆（4px 轨道 + ac
 void drawRotarySlider(...)              // 旋钮
 void drawLevelMeter(...)                // 音频设置输入电平表（§8.4：surface 底 + stateSuccess 填充）
 void drawProgressBar(...)               // 进度条（§5.13d：surface 轨道 + accent 90% 填充，3px 圆角）
+void drawTreeviewPlusMinusBox(...)      // TreeView 折叠三角（§7.2：6×6 填充三角、次要色、方向随展开态）
 bool areScrollbarButtonsVisible()       // false（无箭头按钮）
 int getMinimumScrollbarThumbSize(...)   // 4px
 void drawScrollbar(...)                 // 滑槽/滑块透明度状态

@@ -490,7 +490,7 @@ void MixerPanel::TrackStrip::paint(juce::Graphics& g)
     // (prototype .strip-name: track-colour background). 20px fits a 14px Bold
     // track name (scales with the font scale; UiDesign.md §6.6).
     g.setColour(isMuted ? colors.muted : colors.base);
-    g.fillRect(juce::Rectangle<int>(0, getHeight() - 20, getWidth(), 20));
+    g.fillRect(juce::Rectangle<int>(0, getHeight() - MixerPanel::nameAreaHeight, getWidth(), MixerPanel::nameAreaHeight));
 
     // Section label (prototype .section-label): 13px monospace SemiBold,
     // secondary colour (UiDesign.md §5.9).
@@ -520,14 +520,14 @@ void MixerPanel::TrackStrip::resized()
     // Fixed-width strip (UiDesign.md §6.6), top to bottom:
     // routing combo 24px → INSERT section (20px label row + slot list) →
     // splitter → SENDS section → splitter → M/S 28px → pan 22px + readout
-    // 15px → fader (remaining height; the level meter is fused into the
-    // fader area) → readout 15px → name area 20px at the bottom. The name
+    // 20px → fader (remaining height; the level meter is fused into the
+    // fader area) → readout 20px → name area 24px at the bottom. The name
     // area / label rows scale up with the font scale (UiDesign.md §3.2).
     auto area = getLocalBounds();
 
     // Reserve the bottom name area first so the sections above keep their
     // fixed heights.
-    nameLabel.setBounds(area.removeFromBottom(20));
+    nameLabel.setBounds(area.removeFromBottom(MixerPanel::nameAreaHeight));
     area.removeFromBottom(2);
 
     outputRouting.setBounds(area.removeFromTop(24).reduced(4, 1)); // §5.7 routing combo 24px
@@ -768,7 +768,7 @@ void MixerPanel::MasterStrip::paint(juce::Graphics& g)
     // is accent-coloured to mark the master's identity (UiDesign.md §6.6).
     g.fillAll(MixotypeLookAndFeel::panelColour);
     g.setColour(MixotypeLookAndFeel::accentColour);
-    g.fillRect(juce::Rectangle<int>(0, getHeight() - 20, getWidth(), 20));
+    g.fillRect(juce::Rectangle<int>(0, getHeight() - MixerPanel::nameAreaHeight, getWidth(), MixerPanel::nameAreaHeight));
 
     // Section labels (prototype .section-label): 13px monospace SemiBold,
     // secondary colour (UiDesign.md §5.9).
@@ -797,8 +797,8 @@ void MixerPanel::MasterStrip::resized()
     // Master strip (UiDesign.md §6.6), top to bottom: INSERT section (20px
     // label row + pre-fader slot list) → splitter → POST-FADER section (20px
     // label row + post-fader slot list) → splitter → M/S 28px → pan 22px +
-    // readout 15px → fader (remaining, min 130px) with the level meter column
-    // on its left → readout 15px → accent name bar 20px at the bottom. The
+    // readout 20px → fader (remaining, min 130px) with the level meter column
+    // on its left → readout 20px → accent name bar 24px at the bottom. The
     // POST-FADER section sits where the track strips' send section sits, and
     // the two splitter bars behave the same (computeStripHeightBudget +
     // panel-level userInsertH/userFaderH), so the master's section heights
@@ -806,7 +806,7 @@ void MixerPanel::MasterStrip::resized()
     // master is the terminal output.
     auto area = getLocalBounds();
 
-    nameLabel.setBounds(area.removeFromBottom(20));
+    nameLabel.setBounds(area.removeFromBottom(MixerPanel::nameAreaHeight));
     area.removeFromBottom(2);
 
     static constexpr int labelHeight = 20;  // section label row (UiDesign.md §6.6)

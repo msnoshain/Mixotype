@@ -82,6 +82,35 @@ private:
         bool mightContainSubItems() override { return true; }
     };
 
+    // The All/Vendor/Type display-mode switcher, drawn as a single connected
+    // tab control (UiDesign.md §5.12) instead of three separate buttons:
+    // three flush segments sharing one rounded outline with 1px dividers
+    // between them; the active segment is filled with the accent colour.
+    // Keyboard: arrow keys move the selection, Space/Enter confirm it.
+    class ModeTabBar : public juce::Component
+    {
+    public:
+        enum class Mode { All, Vendor, Type };
+
+        Mode getMode() const { return mode; }
+        // Switches the active tab, repaints and reports via onModeChanged
+        // (no-op when the tab is already active).
+        void setMode(Mode newMode);
+        std::function<void(Mode)> onModeChanged;
+
+        void paint(juce::Graphics&) override;
+        void mouseMove(const juce::MouseEvent&) override;
+        void mouseExit(const juce::MouseEvent&) override;
+        void mouseDown(const juce::MouseEvent&) override;
+        bool keyPressed(const juce::KeyPress&) override;
+
+    private:
+        // The segment index under the given point, or -1 when outside.
+        int segmentAt(juce::Point<int> position) const;
+        Mode mode = Mode::All;
+        int hoveredSegment = -1; // -1 = no hover
+    };
+
     // Re-reads the plugin list from the factory and sorts it by name (kept
     // in sync with the scan result; called before every rebuild).
     void refreshFromFactory();
@@ -100,9 +129,7 @@ private:
     juce::Array<juce::PluginDescription> allPlugins;
 
     juce::TextEditor searchBar;
-    juce::TextButton flatBtn;
-    juce::TextButton manufacturerBtn;
-    juce::TextButton categoryBtn;
+    ModeTabBar modeTabs;
     DisplayMode currentMode = DisplayMode::Flat;
 
     // Hidden root owning the tree items (TreeView does not own it).

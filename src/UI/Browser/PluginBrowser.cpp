@@ -58,6 +58,119 @@ juce::var PluginBrowser::PluginLeafItem::getDragSourceDescription()
 }
 
 //==============================================================================
+// Display-mode tab bar
+
+int PluginBrowser::ModeTabBar::segmentAt(juce::Point<int> position) const
+{
+    const int segmentWidth = getWidth() / 3;
+    if (segmentWidth <= 0 || ! getLocalBounds().contains(position))
+        return -1;
+    return juce::jmin(2, position.x / segmentWidth);
+}
+
+void PluginBrowser::ModeTabBar::setMode(Mode newMode)
+{
+    if (newMode == mode)
+        return;
+    mode = newMode;
+    repaint();
+    if (onModeChanged)
+        onModeChanged(mode);
+}
+
+void PluginBrowser::ModeTabBar::paint(juce::Graphics& g)
+{
+    // One connected tab control (§5.12): three flush segments sharing a
+    // single rounded outline with 1px dividers between them; the active
+    // segment is accent-filled, the inactive ones sit on the surface colour
+    // and get a hover highlight only.
+    const auto bounds = getLocalBounds();
+    const int segmentWidth = bounds.getWidth() / 3;
+
+    auto segmentRect = [&bounds, segmentWidth](int index)
+    {
+        auto rect = juce::Rectangle<int>(index * segmentWidth, 0, segmentWidth, bounds.getHeight());
+        if (index == 2)
+            rect.setRight(bounds.getRight()); // absorb the division remainder
+        return rect;
+    };
+
+    // Clip the segment fills to the rounded outline path: the fills are plain
+    // rectangles, which would otherwise poke past the 3px corner radius at
+    // the bar's outer corners (visible with the accent/hover highlights).
+    juce::Path outline;
+    outline.addRoundedRectangle(bounds.toFloat(), MixotypeLookAndFeel::radiusMd);
+    g.saveState();
+    g.reduceClipRegion(outline);
+
+    for (int i = 0; i < 3; ++i)
+    {
+        const bool active = (i == static_cast<int>(mode));
+        g.setColour(active ? MixotypeLookAndFeel::accentColour
+                           : (i == hoveredSegment ? MixotypeLookAndFeel::hoverColour
+                                                  : MixotypeLookAndFeel::surfaceColour));
+        g.fillRect(segmentRect(i));
+    }
+
+    g.restoreState();
+
+    // Shared outline around the whole bar + dividers between the segments.
+    g.setColour(MixotypeLookAndFeel::borderColour);
+    g.drawRoundedRectangle(bounds.toFloat().reduced(0.5f), MixotypeLookAndFeel::radiusMd, 1.0f);
+    g.setColour(MixotypeLookAndFeel::dividerColour);
+    g.fillRect(segmentWidth, 0, 1, bounds.getHeight());
+    g.fillRect(2 * segmentWidth, 0, 1, bounds.getHeight());
+
+    // Labels: on-accent white for the active tab, primary otherwise.
+    g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm)); // 14px (§3.3)
+    static const juce::String labels[] = { "All", "Vendor", "Type" };
+    for (int i = 0; i < 3; ++i)
+    {
+        g.setColour(i == static_cast<int>(mode) ? MixotypeLookAndFeel::textOnAccent()
+                                                : MixotypeLookAndFeel::textColour);
+        g.drawText(labels[i], segmentRect(i), juce::Justification::centred);
+    }
+}
+
+void PluginBrowser::ModeTabBar::mouseMove(const juce::MouseEvent& event)
+{
+    const int segment = segmentAt(event.getPosition());
+    if (segment != hoveredSegment)
+    {
+        hoveredSegment = segment;
+        repaint();
+    }
+}
+
+void PluginBrowser::ModeTabBar::mouseExit(const juce::MouseEvent&)
+{
+    if (hoveredSegment != -1)
+    {
+        hoveredSegment = -1;
+        repaint();
+    }
+}
+
+void PluginBrowser::ModeTabBar::mouseDown(const juce::MouseEvent& event)
+{
+    const int segment = segmentAt(event.getPosition());
+    if (segment != -1)
+        setMode(static_cast<Mode>(segment));
+}
+
+bool PluginBrowser::ModeTabBar::keyPressed(const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
+    {
+        const int direction = (key == juce::KeyPress::rightKey) ? 1 : -1;
+        setMode(static_cast<Mode>(juce::jlimit(0, 2, static_cast<int>(mode) + direction)));
+        return true;
+    }
+    // Space/Enter confirm the focused tab (the mode bar has nothing else to do).
+    return key == juce::KeyPress::spaceKey || key == juce::KeyPress::returnKey;
+}
+
+//==============================================================================
 // Browser
 
 PluginBrowser::PluginBrowser(PluginFactory& factory)
@@ -75,20 +188,17 @@ PluginBrowser::PluginBrowser(PluginFactory& factory)
     searchBar.onTextChange = [this] { rebuildTree(); };
     addAndMakeVisible(searchBar);
 
-    // Display-mode toggle (radio group: exactly one active).
-    flatBtn.setButtonText("All");
-    manufacturerBtn.setButtonText("Vendor");
-    categoryBtn.setButtonText("Type");
-    for (auto* button : { &flatBtn, &manufacturerBtn, &categoryBtn })
+    // Display-mode tabs: a single connected tab control (§5.12); picking a
+    // tab rebuilds the tree in the corresponding grouping.
+    modeTabs.onModeChanged = [this](ModeTabBar::Mode mode)
     {
-        button->setRadioGroupId(1);
-        button->setClickingTogglesState(true);
-        addAndMakeVisible(button);
-    }
-    flatBtn.setToggleState(true, juce::dontSendNotification);
-    flatBtn.onClick = [this] { currentMode = DisplayMode::Flat; rebuildTree(); };
-    manufacturerBtn.onClick = [this] { currentMode = DisplayMode::ByManufacturer; rebuildTree(); };
-    categoryBtn.onClick = [this] { currentMode = DisplayMode::ByCategory; rebuildTree(); };
+        currentMode = (mode == ModeTabBar::Mode::All) ? DisplayMode::Flat
+                     : (mode == ModeTabBar::Mode::Vendor) ? DisplayMode::ByManufacturer
+                                                          : DisplayMode::ByCategory;
+        rebuildTree();
+    };
+    modeTabs.setWantsKeyboardFocus(true);
+    addAndMakeVisible(modeTabs);
 
     treeView.setRootItem(&root);
     treeView.setRootItemVisible(false);
@@ -192,22 +302,16 @@ void PluginBrowser::resized()
     auto area = getLocalBounds();
 
     // Row 1: the search bar spans the full width (it must stay usable even
-    // when the docked panel is narrow). 8px padding above and below (prototype
-    // .search-bar padding).
-    auto searchRow = area.removeFromTop(32 + 2 * MixotypeLookAndFeel::space2);
+    // when the docked panel is narrow). 24px is the smallest box that fits
+    // the 15px text without dead space above/below (§5.12); 8px padding
+    // above and below (prototype .search-bar padding).
+    auto searchRow = area.removeFromTop(24 + 2 * MixotypeLookAndFeel::space2);
     searchBar.setBounds(searchRow.reduced(MixotypeLookAndFeel::space2, MixotypeLookAndFeel::space2));
 
-    // Row 2: the display-mode buttons share the width evenly (28px tall, 2px
-    // gap; prototype .tab-bar: gap 2px, .tab-btn height 28px).
+    // Row 2: the display-mode tab bar — one connected tab control spanning
+    // the row (28px tall, three equal flush segments; §6.7).
     auto buttonRow = area.removeFromTop(28 + 2 * MixotypeLookAndFeel::space2);
-    buttonRow.reduce(MixotypeLookAndFeel::space2, MixotypeLookAndFeel::space2);
-    constexpr int gap = 2;
-    const int buttonWidth = (buttonRow.getWidth() - gap * 2) / 3;
-    flatBtn.setBounds(buttonRow.removeFromLeft(buttonWidth));
-    buttonRow.removeFromLeft(gap);
-    manufacturerBtn.setBounds(buttonRow.removeFromLeft(buttonWidth));
-    buttonRow.removeFromLeft(gap);
-    categoryBtn.setBounds(buttonRow.removeFromLeft(buttonWidth));
+    modeTabs.setBounds(buttonRow.reduced(MixotypeLookAndFeel::space2, MixotypeLookAndFeel::space2));
 
     treeView.setBounds(area);
 }

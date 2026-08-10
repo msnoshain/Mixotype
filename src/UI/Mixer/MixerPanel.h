@@ -87,9 +87,15 @@ private:
     static constexpr int scrollBarThickness = 8;
     static constexpr int splitterThickness = 4;
     // Height of the pan / fader value readout rows (UiDesign.md §6.6): a
-    // monospace label row below each control; the height budget accounts for
-    // both rows so the fader keeps its minimum at any panel height.
-    static constexpr int readoutHeight = 15;
+    // monospace label row below each control. 20px is the smallest box that
+    // fits the 13px MiSans line height (≈17px) plus breathing room — the old
+    // 15px clipped the text (UiDesign.md §3.3). The height budget accounts
+    // for both rows so the fader keeps its minimum at any panel height.
+    static constexpr int readoutHeight = 20;
+    // Height of the bottom name area on both strip types (UiDesign.md §6.6):
+    // 24px matches the track list's name text box so the 14px Bold name has
+    // the same comfortable fit everywhere.
+    static constexpr int nameAreaHeight = 24;
 
     // Vertical height budget of a strip's two lists + fader (UiDesign.md
     // §6.6): the fader keeps its minimum at any panel height, the send/post
