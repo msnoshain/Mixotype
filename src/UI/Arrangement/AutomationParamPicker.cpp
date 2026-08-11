@@ -5,10 +5,12 @@
 //==============================================================================
 // Tree items
 
-AutomationParamPicker::ParamItem::ParamItem(juce::String id, juce::String name,
-                                            bool on,
-                                            const std::function<void(const juce::String&, bool)>& toggle)
-    : paramId(std::move(id)), displayName(std::move(name)), enabled(on), onToggle(toggle)
+AutomationParamPicker::ParamItem::ParamItem(
+    juce::String id, juce::String name, bool on,
+    const std::function<void(const juce::String&, bool)>& toggle,
+    const std::function<void(const juce::String&, const std::function<void(bool)>&)>& requestDisable)
+    : paramId(std::move(id)), displayName(std::move(name)), enabled(on),
+      onToggle(toggle), onRequestDisable(requestDisable)
 {
 }
 
@@ -36,7 +38,35 @@ void AutomationParamPicker::ParamItem::paintItem(juce::Graphics& g, int width, i
 
 void AutomationParamPicker::ParamItem::itemClicked(const juce::MouseEvent&)
 {
-    enabled = !enabled;
+    const bool newState = !enabled;
+
+    // Enabling commits immediately. Un-checking deletes the curve on the
+    // owner's side, so it is gated: the owner confirms first (typically a
+    // "delete the curve?" dialog - an accidental click must not wipe curve
+    // data) and reports the verdict via the result callback. The check box
+    // only flips once the owner confirms, so a declined question never
+    // leaves a stale visual state behind.
+    if (newState || onRequestDisable == nullptr)
+    {
+        commitToggle(newState);
+        return;
+    }
+
+    // The verdict callback captures this item: safe because the item is owned
+    // by this picker's tree (CallOutBox-owned), and the confirmation dialog is
+    // modal, so the callout cannot be dismissed while it is open and the
+    // verdict runs on the message thread within the dialog's close.
+    onRequestDisable(displayName,
+                     [this, newState](bool accepted)
+                     {
+                         if (accepted)
+                             commitToggle(newState);
+                     });
+}
+
+void AutomationParamPicker::ParamItem::commitToggle(bool newState)
+{
+    enabled = newState;
     if (onToggle)
         onToggle(paramId, enabled);
     repaintItem();
@@ -68,8 +98,10 @@ void AutomationParamPicker::CategoryItem::paintItem(juce::Graphics& g, int width
 AutomationParamPicker::AutomationParamPicker(
     int trackId_, Engine& engine_,
     const std::vector<juce::String>& enabledParams_,
-    const std::function<void(const juce::String&, bool)>& onToggle_)
-    : trackId(trackId_), engine(engine_), enabledParams(enabledParams_), onToggle(onToggle_)
+    const std::function<void(const juce::String&, bool)>& onToggle_,
+    const std::function<void(const juce::String&, const std::function<void(bool)>&)>& onRequestDisable_)
+    : trackId(trackId_), engine(engine_), enabledParams(enabledParams_),
+      onToggle(onToggle_), onRequestDisable(onRequestDisable_)
 {
     setSize(preferredWidth, preferredHeight);
 
@@ -99,9 +131,9 @@ void AutomationParamPicker::buildCategories()
     {
         auto* category = new CategoryItem("Basic");
         category->setOpen(true); // top-level category: expanded
-        category->addSubItem(new ParamItem("volume", "Volume", isEnabled("volume"), onToggle));
-        category->addSubItem(new ParamItem("pan", "Pan", isEnabled("pan"), onToggle));
-        category->addSubItem(new ParamItem("mute", "Mute", isEnabled("mute"), onToggle));
+        category->addSubItem(new ParamItem("volume", "Volume", isEnabled("volume"), onToggle, onRequestDisable));
+        category->addSubItem(new ParamItem("pan", "Pan", isEnabled("pan"), onToggle, onRequestDisable));
+        category->addSubItem(new ParamItem("mute", "Mute", isEnabled("mute"), onToggle, onRequestDisable));
         root.addSubItem(category);
     }
 
@@ -125,7 +157,7 @@ void AutomationParamPicker::buildCategories()
                     const juce::String paramId =
                         "plugin:" + juce::String(pluginIndex) + ":" + juce::String(p);
                     pluginItem->addSubItem(new ParamItem(
-                        paramId, parameters[p]->getName(40), isEnabled(paramId), onToggle));
+                        paramId, parameters[p]->getName(40), isEnabled(paramId), onToggle, onRequestDisable));
                 }
                 category->addSubItem(pluginItem);
             }
@@ -154,15 +186,15 @@ void AutomationParamPicker::buildCategories()
                 category->addSubItem(new ParamItem(
                     volumeParamId,
                     automationParamDisplayName(engine, *track, volumeParamId),
-                    isEnabled(volumeParamId), onToggle));
+                    isEnabled(volumeParamId), onToggle, onRequestDisable));
                 category->addSubItem(new ParamItem(
                     panParamId,
                     automationParamDisplayName(engine, *track, panParamId),
-                    isEnabled(panParamId), onToggle));
+                    isEnabled(panParamId), onToggle, onRequestDisable));
                 category->addSubItem(new ParamItem(
                     muteParamId,
                     automationParamDisplayName(engine, *track, muteParamId),
-                    isEnabled(muteParamId), onToggle));
+                    isEnabled(muteParamId), onToggle, onRequestDisable));
             }
         }
         root.addSubItem(category);

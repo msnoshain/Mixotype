@@ -863,8 +863,8 @@ void TrackPanel::TrackRow::showParamPicker()
         tid, eng, enabled,
         [tid, &eng, &pm = owner.projectManager](const juce::String& paramId, bool nowEnabled)
         {
-            // Enabling params is project data (persisted in the .mxp), so it
-            // must be undoable like every other track mutation.
+            // Enabling / deleting params is project data (persisted in the
+            // .mxp), so it must be undoable like every other track mutation.
             ProjectManager::UndoScope scope(pm);
             if (auto* t = eng.getTrack(tid))
             {
@@ -878,9 +878,28 @@ void TrackPanel::TrackRow::showParamPicker()
                 }
                 else
                 {
-                    t->removeEnabledAutomationParam(paramId);
+                    // Un-checking deletes the curve end-to-end: curve data
+                    // via the audio-thread queue (playback-safe) plus the
+                    // enabled/selected state (UiHelpers).
+                    UiHelpers::clearAutomationCurve(eng, tid, paramId);
                 }
             }
+        },
+        [](const juce::String& displayName,
+           const std::function<void(bool)>& onResult)
+        {
+            // Un-checking an enabled param deletes its curve, so ask before
+            // committing. The dialog runs async on the message thread; the
+            // verdict is reported back and the picker's check box flips only
+            // on "yes" (the actual deletion happens in the onToggle callback
+            // above when the toggle is committed).
+            MessageDialog::showYesNoCancel(
+                "Delete Automation Curve",
+                "Delete the " + displayName + " automation curve?",
+                [onResult](MessageDialog::Result choice)
+                {
+                    onResult(choice == MessageDialog::Result::yes);
+                });
         });
 
     juce::CallOutBox::launchAsynchronously(std::move(picker),

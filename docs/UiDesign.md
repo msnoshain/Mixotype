@@ -707,7 +707,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 
 | 元素 | 规范 |
 |------|------|
-| 自动化参数选择器 | TreeView 面板底；复选框 14×14 3px 圆角（启用 `--accent`/未启用 `--bg-surface` + `--border-default` 边框）；参数名等宽 13px；分组标题等宽 12px SemiBold 次要色 |
+| 自动化参数选择器 | TreeView 面板底；复选框 14×14 3px 圆角（启用 `--accent`/未启用 `--bg-surface` + `--border-default` 边框）；参数名等宽 13px；分组标题等宽 12px SemiBold 次要色；**点灭已启用参数 = 删除该曲线**——先弹确认对话框（消息对话框规格，本表下两行），Yes 后删除曲线数据并移除下拉项（计入撤销；**参数落于曲线首点值**），No/Cancel 复选框保持勾选 |
 | 发送控制弹窗（SendControlPopup） | **CallOutBox 锚定发送插槽**（§5.9）：固定 220×100；内容底 `--bg-elevated`、内边距 8px；标题 "Send to \<目标名\>" 13px SemiBold 次要色；两行 24px（标签 40px 次要色 13px 等宽 + 滑杆 + 示数 44px 右对齐）：**Gain** 横向滑杆（dB 对数刻度，同推子映射）+ dB 示数、**Pan** 横向滑杆（中央刻度，同混音台 Pan）+ L/R/C 示数；示数双击弹出覆盖式编辑器（同 §5.4b 输入规则）；关闭 = 点击弹窗外任意处；30Hz 引擎投影（Timer） |
 | 删除自动化曲线窗口 | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 320×520；提示文字与列表等宽 15px（行高 24px）、选中行 `--accent` 30%；内容底 `--bg-elevated` |
 | 消息对话框（MessageDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放；宽度 400（OK 型）/ 440（Yes-No-Cancel 型），高度随消息自动（消息区上限 12 行）；消息正文等宽 15px `--text-primary` 自动换行（保留 `\n` 硬换行）；按钮右下角右对齐：OK / Yes 为 accent 常驻选中态（同欢迎页主按钮手法），No / Cancel 为常态按钮；Esc / X = Cancel，Enter = 确认；模态（打开期间其他窗口不可交互，同原生弹窗行为） |

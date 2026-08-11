@@ -301,7 +301,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
   - 删除编组轨道时，指向它的发送被批量移除（`Track::removeSendsTo`）——每条被删发送同样走下方闭包（`pruneAutomationParams("send", i)` + `automationRemoveSendCurves` 命令，索引从大到小逐个清理，重编号保持有效）；`clearAllTracks`（工程加载）直接调 `AutomationSystem::clearAll()`（持 SpinLock、传输停止，文档化的安全条件）。
   - **曲线数据**（`AutomationSystem` map）：经命令队列派发新命令类型（`automationClearTrack`/`automationRemovePluginCurves`/`automationRemoveSendCurves`/`automationSwapPluginCurves`）由音频线程在 block 起始执行——与常规写入同构，播放中删除也安全；`pruneIndexedCurves` 重建 map（整条曲线 `std::move`，无逐点拷贝）。
   - **启用/选中状态**（`Track::enabledAutomationParams`）：控制线程直接改（`pruneAutomationParams`/`swapAutomationParamIndexes`，controlLock 下）。
-  - UI 层"删除曲线"（编排视图右键空白 / 轨道列表下拉框右键）清除曲线数据（`automationClear` 命令）并 `removeEnabledAutomationParam`；下拉框取消勾选仅"停用显示"，不清数据。
+  - UI 层"删除曲线"（编排视图右键空白 / 轨道列表下拉框右键 / **自动化参数选择器点灭已启用项**）清除曲线数据（`automationClear` 命令）并 `removeEnabledAutomationParam`；选择器点灭先弹确认对话框（`MessageDialog`，"Delete Automation Curve"），确认后走同一删除路径，取消则复选框保持勾选。**删除时参数落位曲线首点**：`automationClear` 在音频线程 erase 前先把曲线第一个点（时间最小编号 0）的值写入参数目标（轨道原子 / 快照插件参数 / 发送原子，`Engine::settleAutomationParam`，与 `updateAutomation` 同一映射）——落位与 erase 在同一 drain pass，本 block 的 `updateAutomation` 已看不到曲线、不会覆盖落位值；空曲线（无点）不落位。RPC `automation.clear` 走同一命令，同样落位。
 - **新曲线初始值**：编排视图为空曲线绘制的虚线基线位于参数**当前值**处——`automationParamCurrentValue`（Engine.cpp，与 `automationParamDisplayName` 同层）实时读推子原子/插件参数/发送原子并换算到曲线空间（volume 增益 0..2 → /2、pan -1..1 → (v+1)/2、插件参数直接取归一化值，与 `updateAutomation` 的映射一致）；双击基线上的**首个控制点值即当前值**（曲线初始值取推子/pan/效果器已设值，而非默认 0.5），时间取鼠标位置。基线跟随当前值，推子/旋钮变化后基线随之移动。
 - 注意：drain 时 map 插入是**音频线程上稀有的小分配**——这是对"音频线程零分配"规则的一个有界例外（仅当有命令到达时，每命令一次，µs 级），已文档化接受；链结构清理命令同理（每次链编辑一条命令，重建 map 一次）。
 

@@ -208,13 +208,23 @@ bool Engine::applyCommand(const AudioCommand& cmd)
 {
     switch (cmd.type)
     {
+        case AudioCommand::Type::automationClear:
+            // Deleting a curve settles the parameter at the curve's first
+            // point before the erase: both happen in the same drain pass, so
+            // updateAutomation later in this block sees no curve and cannot
+            // overwrite the settled value (a message-thread-side settle would
+            // race the still-active curve).
+            settleAutomationParam(cmd.trackId, cmd.paramId);
+            return automation.applyCommand(cmd);
+
         case AudioCommand::Type::automationSetPoint:
         case AudioCommand::Type::automationRemovePoint:
-        case AudioCommand::Type::automationClear:
         case AudioCommand::Type::automationClearTrack:
         case AudioCommand::Type::automationRemovePluginCurves:
+        case AudioCommand::Type::automationRemovePostFaderPluginCurves:
         case AudioCommand::Type::automationRemoveSendCurves:
         case AudioCommand::Type::automationSwapPluginCurves:
+        case AudioCommand::Type::automationSwapPostFaderPluginCurves:
             return automation.applyCommand(cmd);
 
         default:
@@ -632,6 +642,100 @@ void Engine::updateAutomation()
                                             std::memory_order_relaxed);
             }
         }
+    }
+}
+
+//==============================================================================
+// Automation settle (automationClear)
+
+// Called from applyCommand (audio thread) when an automationClear lands:
+// writes the curve's first-point value into the parameter target before the
+// curve is erased, so deleting a curve leaves the parameter at the value the
+// curve started at. Mirrors updateAutomation's target resolution (track
+// atomics, snapshot plugin params / send atoms) and the same value mappings,
+// so it stays lock-free and allocation-free on the audio thread. Points are
+// time-sorted (AutomationCurve::addPoint), so index 0 is the first point.
+void Engine::settleAutomationParam(int trackId, const juce::String& paramId)
+{
+    const auto* curve = automation.findCurve(trackId, paramId);
+    if (curve == nullptr || curve->getNumPoints() == 0)
+        return; // nothing to settle: an empty curve never touched the parameter
+
+    const float v = curve->getPoint(0).value;
+
+    auto* array = audioTrackArray.load(std::memory_order_acquire);
+    if (array == nullptr)
+        return;
+
+    for (size_t i = 0; i < array->tracks.size(); ++i)
+    {
+        auto* track = array->tracks[i];
+        if (track->getId() != trackId)
+            continue;
+
+        // Track params: curve value -> native range (the updateAutomation
+        // mapping: volume 0.5 = 0 dB = gain 1.0, pan 0.5 = centre).
+        if (paramId == "volume")
+        {
+            track->setVolume(v * 2.0f);
+            return;
+        }
+        if (paramId == "pan")
+        {
+            track->setPan(v * 2.0f - 1.0f);
+            return;
+        }
+        if (paramId == "mute")
+        {
+            track->setMute(v >= 0.5f);
+            return;
+        }
+
+        // Plugin / send params resolve through the published snapshot (the
+        // same one updateAutomation uses per block).
+        if (i >= array->automationSnapshots.size())
+            return;
+        const auto& snapshot = array->automationSnapshots[i];
+        if (snapshot == nullptr)
+            return;
+
+        if (paramId.startsWith("plugin:") || paramId.startsWith("postfader:"))
+        {
+            const auto& targets = paramId.startsWith("postfader:")
+                                      ? snapshot->postFaderPluginTargets
+                                      : snapshot->pluginTargets;
+            for (const auto& target : targets)
+                if (target.paramId == paramId)
+                {
+                    target.param->setValue(v); // normalized 0..1
+                    return;
+                }
+            return;
+        }
+
+        if (paramId.startsWith("send:"))
+        {
+            for (const auto& target : snapshot->sendTargets)
+            {
+                if (paramId == target.volumeParamId)
+                {
+                    target.volume->store(v * 2.0f, std::memory_order_relaxed);
+                    return;
+                }
+                if (paramId == target.panParamId)
+                {
+                    target.pan->store(v * 2.0f - 1.0f, std::memory_order_relaxed);
+                    return;
+                }
+                if (paramId == target.muteParamId)
+                {
+                    target.muted->store(v >= 0.5f, std::memory_order_relaxed);
+                    return;
+                }
+            }
+            return;
+        }
+        return; // unknown paramId: nothing to settle
     }
 }
 

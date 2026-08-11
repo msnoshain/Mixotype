@@ -293,6 +293,10 @@ private:
     void rebuildTrackSnapshot();
     void timerCallback() override;
     void updateAutomation();
+    // Audio-thread only: before an automationClear erases a curve, settle the
+    // parameter at the curve's first point (the value the curve starts at is
+    // the value it leaves behind). Lock-free, like updateAutomation.
+    void settleAutomationParam(int trackId, const juce::String& paramId);
     void drainCommandQueue();
     bool applyCommand(const AudioCommand& cmd);
 
