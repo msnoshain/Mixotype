@@ -162,9 +162,12 @@ private:
     static constexpr double maxLaneHeight = 320.0;
     // Track-height preset dropdown targets (§6.5): the M/S row appears at
     // >= 60px and the automation row at >= 92px (§6.4), so those are the
-    // "Small" / "Medium" presets; "Large" sits roughly between Medium and Max.
-    static constexpr double msLaneHeight = 60.0;
-    static constexpr double automationLaneHeight = 92.0;
+    // "Small" / "Medium" presets — each rounded up by space1 (4px, matching
+    // the name row's top margin) so the last control row keeps a bottom
+    // margin instead of hugging the row's bottom edge; "Large" sits roughly
+    // between Medium and Max.
+    static constexpr double msLaneHeight = 64.0;
+    static constexpr double automationLaneHeight = 96.0;
     static constexpr double largeLaneHeight = 208.0;
     // Zoom limits (samples per pixel); the strip slider uses the same range.
     // Minimum = sample-level zoom (1 sample per pixel, slider at 0); the
