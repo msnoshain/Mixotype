@@ -214,12 +214,13 @@ namespace
             const int pluginIndex = resolvePluginIndex(p);
             const bool postFader = isPostChain(p);
             ctx.requirePlugin(trackId, pluginIndex, postFader);
-            // The engine's move API takes a relative delta; the client-facing
-            // contract is absolute (newIndex, within the selected chain).
+            // The client-facing contract is absolute: the plugin lands exactly
+            // at newIndex (within the selected chain), bubbled in one topology
+            // update. Out-of-range newIndex fails like an invalid pluginIndex.
             const int newIndex = p.getInt("newIndex", 0);
             const bool ok = postFader
-                ? ctx.engine.movePostFaderPluginOnTrack(trackId, pluginIndex, newIndex - pluginIndex)
-                : ctx.engine.movePluginOnTrack(trackId, pluginIndex, newIndex - pluginIndex);
+                ? ctx.engine.reorderPostFaderPluginOnTrack(trackId, pluginIndex, newIndex)
+                : ctx.engine.reorderPluginOnTrack(trackId, pluginIndex, newIndex);
             if (!ok)
                 throw RpcError(RpcErrorCode::pluginNotFound, "Plugin not found or invalid index");
             return true;

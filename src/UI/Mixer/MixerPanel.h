@@ -170,24 +170,64 @@ private:
         void paintButton(juce::Graphics& g, bool isOver, bool isDown) override;
     };
 
+    // The scrollable column holding one list of InsertSlots (a track strip's
+    // INSERT column, or the master strip's PRE/POST column). Owns the
+    // drag-to-reorder state for its list and paints the accent insertion line
+    // over the slots, so the indicator stays scoped to the list being dragged
+    // (and survives slot rebuilds: the container is a strip member, recreated
+    // only with the strip itself).
+    class InsertSlotList : public juce::Component
+    {
+    public:
+        // Drag-to-reorder state (same pattern as TrackPanel::ReorderDrag,
+        // UiDesign.md §6.4): armed by a slot's plain left-click, promoted to
+        // a real drag past the 6px move threshold, committed on release.
+        struct ReorderDrag
+        {
+            int pluginIndex = -1; // the dragged slot's chain index
+            int startScreenY = 0; // drag origin (screen): move threshold
+            bool moved = false;
+            int targetIndex = -1; // chain index to move to
+            int insertY = -1;     // insertion line y, container-local
+        };
+        std::unique_ptr<ReorderDrag> reorderDrag;
+
+        void paintOverChildren(juce::Graphics& g) override;
+        // Recomputes the drag's target slot / insertion line from a
+        // container-local y (the cursor). The dragged slot is excluded from
+        // the boundary math, so dropping on its own position reads as a
+        // no-op.
+        void updateReorderTarget(int containerY, int draggedIndex);
+
+        static constexpr int rowPitch = 28; // 26px slot + 2px gap (§5.10: slots 26px tall)
+    };
+
     // One plugin slot in a chain, rendered by both strip types (pre-fader
     // inserts on track strips, pre/post-fader inserts on the master strip).
     // `postFader` routes the slot's actions (bypass / move / remove / editor)
-    // to the engine's post-fader chain API.
+    // to the engine's post-fader chain API. Dragging a slot body vertically
+    // reorders the plugin in the chain (UiDesign.md §5.9): the slot arms the
+    // drag in mouseDown, the list's InsertSlotList owns the state and draws
+    // the insertion line, mouseUp commits the reorder (one undo gesture).
     class InsertSlot : public juce::Component
     {
     public:
         InsertSlot(int pluginIndex, int parentTrackId, MixerPanel& panelOwner,
-                   bool isPostFader = false);
+                   InsertSlotList* list, bool isPostFader = false);
         ~InsertSlot() override;
         void paint(juce::Graphics& g) override;
         void resized() override;
         void mouseDown(const juce::MouseEvent& event) override;
+        void mouseDrag(const juce::MouseEvent& event) override;
+        void mouseUp(const juce::MouseEvent& event) override;
 
         int trackId;
         int pluginIndex;
         bool postFader;
         MixerPanel& owner;
+        // The list (scrollable column) this slot lives in; owns the
+        // drag-to-reorder state and paints the insertion line.
+        InsertSlotList* slotList = nullptr;
         // The plugin instance this slot renders. Used by updateFromTrack /
         // refreshFromEngine to detect a chain reorder (move up/down swaps
         // instances without changing the count, which alone would not trigger
@@ -399,7 +439,7 @@ private:
 
         juce::OwnedArray<InsertSlot> insertSlots;
         juce::Viewport insertViewport;
-        juce::Component insertContainer;
+        InsertSlotList insertContainer;
         AddButton addInsertBtn;
         std::unique_ptr<SplitterBar> insertSplitter;
 
@@ -483,9 +523,9 @@ private:
         AddButton addPreBtn;
         AddButton addPostBtn;
         juce::Viewport preViewport;
-        juce::Component preContainer;
+        InsertSlotList preContainer;
         juce::Viewport postViewport;
-        juce::Component postContainer;
+        InsertSlotList postContainer;
         juce::OwnedArray<InsertSlot> preSlots;
         juce::OwnedArray<InsertSlot> postSlots;
         std::unique_ptr<SplitterBar> insertSplitter;

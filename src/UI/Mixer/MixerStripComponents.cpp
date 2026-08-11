@@ -8,9 +8,47 @@
 #include "../MixotypeLookAndFeel.h"
 #include "../UiHelpers.h"
 
+void MixerPanel::InsertSlotList::paintOverChildren(juce::Graphics& g)
+{
+    // Drag-to-reorder indicator (same pattern as the track list rows,
+    // TrackPanel::paint): an accent line at the boundary where the dragged
+    // slot would land, drawn over the slots (which would otherwise hide it).
+    if (reorderDrag != nullptr && reorderDrag->moved)
+    {
+        g.setColour(MixotypeLookAndFeel::accentColour);
+        g.fillRect(0, reorderDrag->insertY - 1, getWidth(), 2);
+    }
+}
+
+void MixerPanel::InsertSlotList::updateReorderTarget(int containerY, int draggedIndex)
+{
+    if (reorderDrag == nullptr)
+        return;
+
+    // Uniform slot pitch (rowPitch): the target index = how many OTHER
+    // slots' centres lie at/above the cursor (the same boundary rule as the
+    // track list's row reorder, TrackPanel::updateReorderTarget); the dragged
+    // slot is excluded, so dropping on its own position reads as a no-op.
+    // The insertion line sits on the boundary above the target slot (its
+    // top edge); at the extremes it is the first slot's top / the last
+    // slot's top.
+    const int slotCount = getNumChildComponents();
+    int target = 0;
+    for (int i = 0; i < slotCount; ++i)
+    {
+        if (i == draggedIndex)
+            continue;
+        if (containerY >= i * rowPitch + rowPitch / 2)
+            ++target;
+    }
+    reorderDrag->targetIndex = target;
+    reorderDrag->insertY = target * rowPitch;
+}
+
 MixerPanel::InsertSlot::InsertSlot(int idx, int parentTrackId, MixerPanel& panelOwner,
-                                   bool isPostFader)
-    : trackId(parentTrackId), pluginIndex(idx), postFader(isPostFader), owner(panelOwner)
+                                   InsertSlotList* list, bool isPostFader)
+    : trackId(parentTrackId), pluginIndex(idx), postFader(isPostFader), owner(panelOwner),
+      slotList(list)
 {
     bypassBtn.setClickingTogglesState(true);
     bypassBtn.onClick = [this]
@@ -61,6 +99,17 @@ void MixerPanel::InsertSlot::paint(juce::Graphics& g)
     g.fillRoundedRectangle(getLocalBounds().toFloat(), MixotypeLookAndFeel::radiusSm);
     g.setColour(MixotypeLookAndFeel::borderColour);
     g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(0.5f), MixotypeLookAndFeel::radiusSm, 1.0f);
+
+    // The slot being dragged to reorder: dimmed while the list's insertion
+    // line shows where it would land (same affordance as the track list
+    // rows, TrackPanel).
+    if (slotList != nullptr && slotList->reorderDrag != nullptr
+        && slotList->reorderDrag->moved
+        && slotList->reorderDrag->pluginIndex == pluginIndex)
+    {
+        g.setColour(juce::Colours::black.withAlpha(0.25f));
+        g.fillRoundedRectangle(getLocalBounds().toFloat(), MixotypeLookAndFeel::radiusSm);
+    }
 }
 
 void MixerPanel::InsertSlot::resized()
@@ -85,6 +134,12 @@ void MixerPanel::InsertSlot::mouseDown(const juce::MouseEvent& event)
     // inside the "+" FX menu.
     if (event.mods.isRightButtonDown())
     {
+        // Drop any armed left-click drag state (a plain click whose mouseUp
+        // never reached this slot would otherwise linger until the next
+        // drag arms over it).
+        if (slotList != nullptr)
+            slotList->reorderDrag.reset();
+
         auto* track = owner.engine.getTrack(trackId);
         if (track == nullptr)
             return;
@@ -166,12 +221,69 @@ void MixerPanel::InsertSlot::mouseDown(const juce::MouseEvent& event)
         return;
     }
 
-    if (auto* track = owner.engine.getTrack(trackId))
+    // Plain left-click on the slot body: arm a potential drag-to-reorder
+    // (promoted past the 6px threshold in mouseDrag; a plain click opens the
+    // plugin editor on release). The list owns the drag state so the
+    // insertion line stays scoped to this list; Ctrl+click never drags.
+    if (slotList != nullptr && !event.mods.isCtrlDown())
+        slotList->reorderDrag = std::make_unique<InsertSlotList::ReorderDrag>(
+            InsertSlotList::ReorderDrag{ pluginIndex, event.getScreenY(), false, -1, -1 });
+}
+
+void MixerPanel::InsertSlot::mouseDrag(const juce::MouseEvent& event)
+{
+    if (slotList == nullptr || slotList->reorderDrag == nullptr
+        || slotList->reorderDrag->pluginIndex != pluginIndex)
+        return;
+    auto& drag = *slotList->reorderDrag;
+    if (!drag.moved && std::abs(event.getScreenY() - drag.startScreenY) < 6)
+        return; // still a potential click
+    drag.moved = true;
+    // Screen-space y: events forwarded from the name label carry the label's
+    // coordinates, so the target is computed from the cursor's screen
+    // position relative to the list.
+    slotList->updateReorderTarget(event.getScreenY() - slotList->getScreenY(), pluginIndex);
+    setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+    slotList->repaint();
+}
+
+void MixerPanel::InsertSlot::mouseUp(const juce::MouseEvent&)
+{
+    if (slotList == nullptr || slotList->reorderDrag == nullptr
+        || slotList->reorderDrag->pluginIndex != pluginIndex)
+        return;
+    // Reset the cursor and capture everything first: the commit below may
+    // trigger a strip rebuild (destroying this slot) on the next timer tick,
+    // so all further access goes through the captured ids.
+    setMouseCursor(juce::MouseCursor::NormalCursor);
+    auto* panel = &owner;
+    const int tid = trackId;
+    const int idx = pluginIndex;
+    const bool isPost = postFader;
+    auto drag = *slotList->reorderDrag;
+    slotList->reorderDrag.reset();
+    slotList->repaint(); // clear the insertion line right away
+
+    if (drag.moved)
     {
-        auto* plugin = postFader ? track->getPostFaderPlugin(pluginIndex)
-                                 : track->getPlugin(pluginIndex);
-        if (plugin != nullptr)
-            owner.showPluginWindow(plugin);
+        // Commit the reorder (one undo gesture, like the Move Up/Down menu
+        // items). The 30 Hz engine sync (chain-change detection) rebuilds
+        // this strip with the new order.
+        ProjectManager::UndoScope scope(panel->projectManager);
+        if (isPost ? panel->engine.reorderPostFaderPluginOnTrack(tid, idx, drag.targetIndex)
+                   : panel->engine.reorderPluginOnTrack(tid, idx, drag.targetIndex))
+            return;
+    }
+    else
+    {
+        // Plain click (the armed drag never moved): open the plugin's editor.
+        if (auto* track = panel->engine.getTrack(tid))
+        {
+            auto* plugin = isPost ? track->getPostFaderPlugin(idx)
+                                  : track->getPlugin(idx);
+            if (plugin != nullptr)
+                panel->showPluginWindow(plugin);
+        }
     }
 }
 

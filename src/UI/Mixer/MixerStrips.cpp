@@ -836,7 +836,7 @@ void MixerPanel::TrackStrip::resized()
         const int numPlugins = track->getNumPlugins();
         for (int i = 0; i < numPlugins; ++i)
         {
-            auto slot = std::make_unique<InsertSlot>(i, trackId, owner);
+            auto slot = std::make_unique<InsertSlot>(i, trackId, owner, &insertContainer);
             auto* plugin = track->getPlugin(i);
             if (plugin)
                 slot->pluginNameLabel.setText(plugin->getName(), juce::dontSendNotification);
@@ -1191,7 +1191,7 @@ void MixerPanel::MasterStrip::rebuildPreSlots()
     const int numPlugins = master->getNumPlugins();
     for (int i = 0; i < numPlugins; ++i)
     {
-        auto slot = std::make_unique<InsertSlot>(i, Engine::masterTrackId, owner, false);
+        auto slot = std::make_unique<InsertSlot>(i, Engine::masterTrackId, owner, &preContainer, false);
         if (auto* plugin = master->getPlugin(i))
             slot->pluginNameLabel.setText(plugin->getName(), juce::dontSendNotification);
         slot->pluginInstance = master->getPlugin(i);
@@ -1211,7 +1211,7 @@ void MixerPanel::MasterStrip::rebuildPostSlots()
     const int numPlugins = master->getNumPostFaderPlugins();
     for (int i = 0; i < numPlugins; ++i)
     {
-        auto slot = std::make_unique<InsertSlot>(i, Engine::masterTrackId, owner, true);
+        auto slot = std::make_unique<InsertSlot>(i, Engine::masterTrackId, owner, &postContainer, true);
         if (auto* plugin = master->getPostFaderPlugin(i))
             slot->pluginNameLabel.setText(plugin->getName(), juce::dontSendNotification);
         slot->pluginInstance = master->getPostFaderPlugin(i);

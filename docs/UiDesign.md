@@ -306,6 +306,7 @@
 | 内边距 | 2px 6px |
 | 文字 | 13px 等宽、`--text-primary`（`--text-xs`） |
 | Bypass 指示灯 | **6px LED 圆点**（`BypassDot`）：热区 12px 宽 × 插槽全高、与名称间距 0（Label 内边距归零——JUCE Label 默认 5px 内边距会使名称远离圆点）；**高亮 `--state-success` 绿 = 插件启用**，熄灭 `--text-tertiary` 灰 = 旁路；悬停/按下 1px 圆环（`--border-default`/`--accent`） |
+| 拖拽重排 | 插槽主体左键按住后垂直拖动超过 6px 进入重排（与轨道列表行拖拽同规则，§6.4）：**被拖插槽压暗**，列表绘制 accent 插入线指示落点（落点 = 光标与其余插槽中心线的相对位置，拖回原槽位不产生任何变更）；松手提交——引擎一次拓扑更新（`Engine::reorderPluginOnTrack`/`reorderPostFaderPluginOnTrack` 冒泡移动、自动化参数与曲线跟随实例）、撤销栈记录，链序变化经 30Hz 引擎同步重建；普通点击（未超过阈值）打开插件编辑器（`showPluginWindow`）。Ctrl+点击不触发拖拽；Bypass LED 点击仍为旁路切换。普通条 INSERT 与 master 的 PRE/POST 列表同规则 |
 
 **SendSlot（发送条目，与 insert 条目同构）**：
 
@@ -571,6 +572,7 @@ Pan 示数行 20px
 
 - 高度预算分配：推子保底 → pan/mutes/标签/分割条/两条示数行固定 → insert/send 列表分剩余（send 默认 ≤2 行，insert 取余）；**普通条与 Master 条共用同一预算函数与面板级用户值**（`userInsertH`/`userFaderH`，`MixerPanel::computeStripHeightBudget`）——拖动任意一条的分割条，全部通道同步重排（Master 的 pre/post 列表分别扮演 insert/send 的角色）
 - 分割条拖拽：insert 分割条在 insert/send 之间互分；send 分割条在 send 与推子之间互分；用户值存于面板级（`userInsertH`/`userFaderH`），strip 重建后保持
+- **Insert 插槽拖拽重排**（`InsertSlot` 拖拽 → `Engine::reorderPluginOnTrack`/`reorderPostFaderPluginOnTrack`，见 §5.9）：插槽主体左键按住垂直拖动超 6px 进入重排——被拖插槽压暗、列表内 accent 插入线指示落点（落点 = 光标与其余插槽中心线的相对位置，拖回原槽位不产生任何变更）；松手一次拓扑更新提交（冒泡移动、自动化参数与曲线跟随实例、可撤销），链序经 30Hz 引擎同步重建；未拖过阈值的普通点击打开插件编辑器。拖拽状态归属各列表容器（`InsertSlotList`），插入线只出现在被拖的列表（普通条 INSERT / master PRE / master POST 各自独立）；普通条与 master 同规则
 - Master 的 M/S/Pan/推子/插槽全部由 master 轨道（`Engine::masterTrackId` = -1，Group 型轨道）承载——与普通轨完全同构，30Hz 从引擎状态投影同步；POST-FADER 插槽操作推子后效果链（引擎图内位于 `TrackGainNode` 之后）
 
 ### 6.7 Plugin Browser 内部

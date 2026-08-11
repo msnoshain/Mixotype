@@ -102,12 +102,19 @@ public:
     void removePluginFromTrack(int trackId, int index);
     void setPluginBypass(int trackId, int index, bool bypass);
     bool movePluginOnTrack(int trackId, int index, int delta);
+    // Absolute reorder (drag-to-reorder, RPC `plugin.setIndex`): moves the
+    // plugin from fromIndex to toIndex in one topology update, bubbling across
+    // the chain so the automation param ids / curve data follow the instance
+    // (same result as repeated Move Up/Down menu actions, but a single graph
+    // rebuild). Strictly validated: out-of-range returns false.
+    bool reorderPluginOnTrack(int trackId, int fromIndex, int toIndex);
 
     int addPostFaderPluginToTrack(int trackId, std::unique_ptr<juce::AudioProcessor> instance,
                                   const juce::String& pluginId);
     void removePostFaderPluginFromTrack(int trackId, int index);
     void setPostFaderPluginBypass(int trackId, int index, bool bypass);
     bool movePostFaderPluginOnTrack(int trackId, int index, int delta);
+    bool reorderPostFaderPluginOnTrack(int trackId, int fromIndex, int toIndex);
 
     // ---- Deferred plugin instantiation (project open) ----
     // Project open must not block the message thread on slow VST3 creation,

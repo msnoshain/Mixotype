@@ -403,7 +403,7 @@ def call(s, method, params=None, next_id=[0]):
 | `plugin.bypass` | **`trackId`**, **`pluginIndex`**, `bypass?` bool 默认 true, `chain?` | `true` | ✅ |
 | `plugin.unbypass` | **`trackId`**, **`pluginIndex`**, `chain?` | `true` | ✅（等价 `plugin.bypass {bypass:false}`，保留兼容） |
 | `plugin.list` | **`trackId`** | `[{index, chain, name, id, manufacturer, bypassed, loading, numInputChannels, numOutputChannels}]`——**两条链合并返回**（先全部 `"pre"` 再全部 `"post"`）；`index` 为链内序号；manufacturer/channels 来自扫描描述，文件缺失时为空/0；`loading` = 工程打开后尚未实例化的骨架（`name` 为空，就绪后变为 false，见 Architecture.md §4.4） | ✅ 枚举——`plugin.setIndex` 的前置：AI 必须先知道链上插件与各自 (chain, index) |
-| `plugin.setIndex` | **`trackId`**, **`pluginIndex`**, **`newIndex`**, `chain?` | `true` | ✅ 声明式目标位置（链内，引擎按相对步长换算） |
+| `plugin.setIndex` | **`trackId`**, **`pluginIndex`**, **`newIndex`**, `chain?` | `true` | ✅ 声明式目标位置：插件移动到链内 `newIndex`（越界返回 -32000 系错误），一次拓扑更新、自动化参数与曲线跟随实例 |
 
 ```json
 → {"jsonrpc":"2.0","id":1,"method":"plugin.getParameters","params":{"trackId":0,"pluginIndex":0}}

@@ -660,6 +660,48 @@ bool Engine::movePluginOnTrack(int trackId, int index, int delta)
     return true;
 }
 
+bool Engine::reorderPluginOnTrack(int trackId, int fromIndex, int toIndex)
+{
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto* track = getTrack(trackId);
+        if (track == nullptr)
+            return false;
+        const int count = track->getNumPlugins();
+        if (fromIndex < 0 || fromIndex >= count)
+            return false;
+        if (toIndex < 0 || toIndex >= count)
+            return false;
+        if (toIndex == fromIndex)
+            return false; // no-op: already at that position
+
+        // Bubble the plugin across the chain in one topology update: each
+        // adjacent step is exactly what movePluginOnTrack does, so the
+        // automation param ids / curve data follow the instances at every
+        // step (same final state as repeated Move Up/Down, but a single graph
+        // rebuild).
+        const int step = toIndex > fromIndex ? 1 : -1;
+        for (int i = fromIndex; i != toIndex; i += step)
+        {
+            track->movePlugin(i, step);
+            track->swapAutomationParamIndexes("plugin", i, i + step);
+            AudioCommand cmd;
+            cmd.type = AudioCommand::Type::automationSwapPluginCurves;
+            cmd.trackId = trackId;
+            cmd.index = i;
+            cmd.index2 = i + step;
+            enqueueCommand(std::move(cmd));
+        }
+
+        MIXO_LOG("engine: plugin " << fromIndex << " reordered to " << toIndex
+                 << " on track " << trackId);
+    }
+
+    runTopologyUpdate([this] { rebuildGraph(); }); // node order changed
+    return true;
+}
+
 //==============================================================================
 // Post-fader plugin chain
 
@@ -758,6 +800,46 @@ bool Engine::movePostFaderPluginOnTrack(int trackId, int index, int delta)
         enqueueCommand(std::move(cmd));
 
         MIXO_LOG("engine: post-fader plugin " << index << " moved by " << delta << " on track " << trackId);
+    }
+
+    runTopologyUpdate([this] { rebuildGraph(); }); // node order changed
+    return true;
+}
+
+bool Engine::reorderPostFaderPluginOnTrack(int trackId, int fromIndex, int toIndex)
+{
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        auto* track = getTrack(trackId);
+        if (track == nullptr)
+            return false;
+        const int count = track->getNumPostFaderPlugins();
+        if (fromIndex < 0 || fromIndex >= count)
+            return false;
+        if (toIndex < 0 || toIndex >= count)
+            return false;
+        if (toIndex == fromIndex)
+            return false; // no-op: already at that position
+
+        // Bubble the plugin across the chain in one topology update (same
+        // stepping as reorderPluginOnTrack, with the post-fader param prefix
+        // so the automation ids / curve data follow the instances).
+        const int step = toIndex > fromIndex ? 1 : -1;
+        for (int i = fromIndex; i != toIndex; i += step)
+        {
+            track->movePostFaderPlugin(i, step);
+            track->swapAutomationParamIndexes("postfader", i, i + step);
+            AudioCommand cmd;
+            cmd.type = AudioCommand::Type::automationSwapPostFaderPluginCurves;
+            cmd.trackId = trackId;
+            cmd.index = i;
+            cmd.index2 = i + step;
+            enqueueCommand(std::move(cmd));
+        }
+
+        MIXO_LOG("engine: post-fader plugin " << fromIndex << " reordered to "
+                 << toIndex << " on track " << trackId);
     }
 
     runTopologyUpdate([this] { rebuildGraph(); }); // node order changed
