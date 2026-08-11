@@ -7,9 +7,9 @@
 // The transport position is read from the engine's atomic so clip playback
 // and automation stay in sync with the timeline. Clip rendering is gated on
 // (playing || rendering): the engine processes the graph while paused so the
-// meters stay live (plugin self-noise and live input), but the frozen
-// playhead must stay silent; offline renders run with the transport stopped
-// and drive the graph themselves, so they count as "running".
+// meters stay live (plugin self-noise), but the frozen playhead must stay
+// silent; offline renders run with the transport stopped and drive the graph
+// themselves, so they count as "running".
 class TrackProcessor : public juce::AudioProcessor
 {
 public:

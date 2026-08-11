@@ -224,15 +224,15 @@ AI agent ──JSON-RPC──► JsonRpcServer ──► CommandDispatcher
 **图拓扑**（`Engine::rebuildGraph`）：
 
 ```
-audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFaderPluginₙ ─┬→ TrackGainNode(推子) → PostFaderPlugin₁ → ... → PostFaderPluginₙ → 输出目标
-          → TrackProcessor(轨道2) → ...                                       ├─┬───────────────────────► master
-          → TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │ │  发送（插件后、推子前取信号）
-              ▲ 子轨输出/发送连到编组轨道输入（图自动求和）                     └─┴─► 编组轨道 / master
+TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFaderPluginₙ ─┬→ TrackGainNode(推子) → PostFaderPlugin₁ → ... → PostFaderPluginₙ → 输出目标
+TrackProcessor(轨道2) → ...                                       ├─┬───────────────────────► master
+TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │ │  发送（插件后、推子前取信号）
+     ▲ 子轨输出/发送连到编组轨道输入（图自动求和）                  └─┴─► 编组轨道 / master
 ```
 
 构建为两遍：先为全部轨道创建 `TrackProcessor` 节点与 `TrackGainNode`（推子）节点（各自存入 `trackId → node` 映射），再按序连线。每轨的链为 `TrackProcessor → 推子前插件链 → 发送分支（pre-fader 复制）→ TrackGainNode（volume/pan/电平表）→ 推子后插件链 → 输出目标`：
 
-- **输入**：普通轨道连 `inputNode`；编组轨道（`Type::Group`）不连（音频仅来自路由，不承载片段）。
+- **输入**：**图中没有设备输入节点**——产品无录音/输入监听功能，设备输入不得进入混音。图是纯输出结构（仅 `outputNode`），所有轨道的输入通道未连接（JUCE 图对未连接输入清零），轨道信号只来自片段播放与其自身插件链；即使输入设备激活（Audio 设置页的输入电平表读取设备电平），输入信号也永远不会混入轨道或 master。编组轨道（`Type::Group`）同样无输入连接（音频仅来自路由，不承载片段）。
 - **发送**：从推子前插件链末端连接各 `sendTargets`（`-1`=master 或 group 轨道）——**在推子之前**取信号，因此发送不受该轨音量/声像影响。
 - **推子后插件链**（`Track::postFaderPlugins`）：位于 `TrackGainNode` 之后、输出目标之前，处理推子后的信号（自动化 paramId 前缀 `"postfader:<i>:<p>"`，与推子前链的 `"plugin:<i>:<p>"` 区分）。普通轨道引擎已支持；UI 目前仅在 Master Strip 暴露 POST-FADER 插槽区。
 - **输出**：`Track::outputTargetId` 原子（`-2`=`<None>` 不输出、`-1`=master、≥0=group 轨道）。
@@ -293,7 +293,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 - 每条曲线 `(trackId, paramId) → AutomationCurve`（有序点列，插值：**音量类曲线**（`"volume"`、`"send:<i>:volume"`）在 dB 位置空间插值 `AutomationCurve::interpolateGain`——与编排视图包络线的 dB Y 轴一致，屏幕上的一条直线段即 dB 位置空间线性，播放增益精确落在所画折线上；**其余参数**（pan/mute/插件参数/发送静音/发送声像）线性插值 `AutomationCurve::interpolate`）。paramId 取值：`"volume"`/`"pan"`/`"mute"`（轨道基础参数）、`"plugin:<i>:<p>"`（推子前链第 i 个插件的第 p 个参数）、`"postfader:<i>:<p>"`（推子后链第 i 个插件的第 p 个参数）、`"send:<i>:volume"`/`"send:<i>:pan"`/`"send:<i>:mute"`（第 i 个发送的音量/声像/静音）。
 - **写路径**：RPC/UI 的 `automation.setPoint/removePoint/clear` → 入 `AudioCommandQueue` → 音频线程 block 起始 drain → `AutomationSystem::applyCommand`（SpinLock try-lock）修改 map。**音频线程是 map 唯一写者** → 控制线程读（`getCurvePoints` 持 SpinLock 拷贝）与音频线程读（免锁，因写者唯一）均安全。
 - **drain 在所有 block 执行（含传输停止时）**：UI 在停止状态下编辑曲线（双击加点/拖点/删点）必须立即可见，若只在播放分支 drain，点不会写入 map（`getCurvePoints` 读不到）。播放分支额外执行 `updateAutomation` 应用曲线。
-- **传输停止时图仍处理**（用户需求：暂停后电平表继续实时反映轨道电平——含持续发声效果器的自生噪声与实时输入）：`audioDeviceIOCallbackWithContext` 在非渲染状态下每 block 都执行 `graph.processBlock`；**片段渲染**（`Track::renderClips`）经 `TrackProcessor` 的 `(playing || rendering)` 门控在暂停时静音（冻结播放头不得原地重复渲染同一帧产生恒定音）、**设备输出与 AudioMonitor 写入**仅在播放分支（暂停时扬声器静音）、`updateAutomation`/播放头推进仅在播放分支。离线渲染（`rendering=true`，传输停止）自驱图处理，片段照常渲染。
+- **传输停止时图仍处理**（用户需求：暂停后电平表继续实时反映轨道电平——含持续发声效果器的自生噪声）：`audioDeviceIOCallbackWithContext` 在非渲染状态下每 block 都执行 `graph.processBlock`；**片段渲染**（`Track::renderClips`）经 `TrackProcessor` 的 `(playing || rendering)` 门控在暂停时静音（冻结播放头不得原地重复渲染同一帧产生恒定音）、**设备输出与 AudioMonitor 写入**仅在播放分支（暂停时扬声器静音）、`updateAutomation`/播放头推进仅在播放分支。离线渲染（`rendering=true`，传输停止）自驱图处理，片段照常渲染。
 - try-lock 竞争失败 → 命令保留在 `Engine::pendingCommand` 单槽，下个 block 重试。
 - **应用**：`Engine::updateAutomation` 在每 block 渲染前把当前播放位置插值到目标参数——轨道原子（volume/pan/mute，`findCurve` 免锁；pan 曲线值 0..1 重映射为 -1..1，0.5=居中，与 ControlAPI 契约一致；**volume 曲线经 `getGainValueAtTime` 在 dB 位置空间插值后直接得到 `setVolume` 的线性 0..2 增益**——曲线值 0.5=0 dB 单位增益、1.0=+6 dB，播放与编辑器所画折线逐点一致，见 `Utils/GainConversions.h`）、插件参数（`AudioProcessorParameter::setValue`，JUCE 保证线程安全）、发送音量/声像/静音原子（**发送音量与轨道音量同语义**：同样 dB 位置空间插值、曲线值 0.5=0 dB → 增益 1.0，写入 0..2 发送增益原子；**发送声像与轨道声像同语义**：曲线值 0..1 重映射为 -1..1、0.5=居中，写入发送声像原子）。插件与发送目标不直接读 Track 的插件/发送向量（控制线程锁保护），而是经**图构建时发布的自动化目标快照**（`TrackArray::automationSnapshots`，见 §4.1/§4.2）：快照预先构建 paramId 字符串并持有参数/原子裸指针，音频线程零分配；快照随 `rebuildGraph` 与轨道数组一起原子发布，其指针生命周期由延迟回收保证。
 - **发送音量/声像/静音**：`Track::SendEntry`（targetId + 堆分配 volume/pan/muted 原子，graveyard 延迟销毁），图中 `SendLevelNode` 每 block 读原子经 dsp::Gain + dsp::Panner 平滑应用（与轨道推子同手法）。

@@ -153,8 +153,13 @@ void Engine::rebuildGraph()
 
     graph.clear();
 
-    inputNode = graph.addNode(std::make_unique<juce::AudioProcessorGraph::AudioGraphIOProcessor>(
-        juce::AudioProcessorGraph::AudioGraphIOProcessor::audioInputNode));
+    // Output-only graph: the product has no recording or input-monitoring
+    // feature, so the device input must never reach the mix. There is no
+    // input node and no track receives any external signal - every track
+    // starts from silence and only clip playback (plus its own chain) adds
+    // signal. The graph ignores the device input channels entirely, so an
+    // active input device (the Audio settings page's input meter) can never
+    // leak into the mix.
     outputNode = graph.addNode(std::make_unique<juce::AudioProcessorGraph::AudioGraphIOProcessor>(
         juce::AudioProcessorGraph::AudioGraphIOProcessor::audioOutputNode));
 
@@ -196,14 +201,11 @@ void Engine::rebuildGraph()
         const bool isMaster = track->getId() == masterTrackId;
         juce::AudioProcessorGraph::Node::Ptr prevNode = trackNodes[track->getId()];
 
-        // Only audio/MIDI tracks take the device input; group tracks (and the
-        // master bus) start silent and receive audio exclusively through
-        // routing connections.
-        if (track->getType() != Track::Type::Group)
-        {
-            for (int ch = 0; ch < 2; ++ch)
-                graph.addConnection({ {inputNode->nodeID, ch}, {prevNode->nodeID, ch} });
-        }
+        // No device input is connected anywhere: the graph's input channels
+        // are unused, so every track's buffer starts zeroed (the graph clears
+        // unconnected inputs) and only clips/plugins add signal. Group tracks
+        // (and the master bus) additionally start silent by design - they
+        // receive audio exclusively through routing connections.
 
         // Build the pre-fader plugin chain
         for (const auto& entry : track->getPluginEntries())

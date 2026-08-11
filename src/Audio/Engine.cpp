@@ -60,7 +60,6 @@ void Engine::shutdown()
     }
 
     graph.clear();
-    inputNode = nullptr;
     outputNode = nullptr;
     tracks.clear();
     graveyard.clear();
@@ -297,8 +296,8 @@ juce::Result Engine::renderToFile(const juce::File& file, juce::int64 numSamples
 // Audio device callback
 
 void Engine::audioDeviceIOCallbackWithContext(
-    const float* const* inputChannelData,
-    int numInputChannels,
+    const float* const* /*inputChannelData*/,
+    int /*numInputChannels*/,
     float* const* outputChannelData,
     int numOutputChannels,
     int numSamples,
@@ -326,9 +325,9 @@ void Engine::audioDeviceIOCallbackWithContext(
     {
         // The graph runs on every block, playing or paused: while paused the
         // meters keep tracking each track's real-time level (plugin self-noise
-        // and live input stay visible - UiDesign.md §8.2), so a plugin that
-        // keeps injecting analog noise is still metered. The playhead-bound
-        // parts stay transport-gated: automation application, clip playback
+        // stays visible - UiDesign.md §8.2), so a plugin that keeps injecting
+        // analog noise is still metered. The playhead-bound parts stay
+        // transport-gated: automation application, clip playback
         // (TrackProcessor gates renderClips on the playing flag, so the frozen
         // playhead cannot emit a constant tone), position advance, and the
         // device output / monitor write (paused = silent speakers).
@@ -337,21 +336,19 @@ void Engine::audioDeviceIOCallbackWithContext(
         if (transportRunning)
             updateAutomation();
 
-        const auto graphIns = graph.getTotalNumInputChannels();
         const auto graphOuts = graph.getTotalNumOutputChannels();
 
-        // The graph reads device input from the first graphIns channels of the
-        // buffer and writes its output into the first graphOuts channels.
-        // tempBuffer is pre-allocated in audioDeviceAboutToStart; we only view
-        // it here (no allocation on the audio thread).
+        // The graph writes its output into the first graphOuts channels of
+        // the buffer. The graph's input channels carry no signal: the product
+        // has no recording or input-monitoring feature, so the device input
+        // must never reach the mix (an active input device - e.g. for the
+        // Audio settings page's input meter - would otherwise leak into every
+        // track). tempBuffer is pre-allocated in audioDeviceAboutToStart; we
+        // only view it here (no allocation on the audio thread).
         const int samples = juce::jmin(numSamples, tempBuffer.getNumSamples());
         juce::AudioBuffer<float> buffer(tempBuffer.getArrayOfWritePointers(),
                                         tempBuffer.getNumChannels(), 0, samples);
         buffer.clear();
-
-        for (int ch = 0; ch < juce::jmin(graphIns, numInputChannels); ++ch)
-            if (inputChannelData[ch] != nullptr)
-                buffer.copyFrom(ch, 0, inputChannelData[ch], samples);
 
         graph.processBlock(buffer, midiMessages);
 

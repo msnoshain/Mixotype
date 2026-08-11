@@ -339,7 +339,6 @@ private:
     bool applyCommand(const AudioCommand& cmd);
 
     juce::AudioProcessorGraph graph;
-    juce::AudioProcessorGraph::Node::Ptr inputNode;
     juce::AudioProcessorGraph::Node::Ptr outputNode;
 
     // Serialises control-thread mutations (UI + RPC clients). The audio

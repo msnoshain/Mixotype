@@ -905,9 +905,9 @@ void Track::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& mid
     // pre-fader), which is why the fader must stay out of this node.
     //
     // Clips only play while the transport is running: the engine keeps
-    // processing the graph while paused (so plugin self-noise and live input
-    // stay live on the meters), but the frozen playhead must not emit a
-    // constant tone from the paused position.
+    // processing the graph while paused (so plugin self-noise stays live on
+    // the meters), but the frozen playhead must not emit a constant tone
+    // from the paused position.
     if (transportRunning)
         renderClips(buffer, transportPosition);
 }
