@@ -851,9 +851,11 @@ void Track::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& mid
 void Track::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages,
                          juce::int64 transportPosition, bool transportRunning)
 {
-    // Group tracks are transparent to solo: a soloed child must be heard even
-    // though the group itself is not soloed (solo enforcement happens at the
-    // child tracks). The group's own mute still silences its whole sub-tree.
+    // Group tracks are transparent to solo: solo enforcement happens at the
+    // child tracks, whose engine-published effective solo state keeps every
+    // group on the routing chain audible (a soloed child's output chain, and
+    // a manually soloed group's whole sub-tree). The group's own mute still
+    // silences its whole sub-tree.
     if (type == Type::Group)
     {
         if (muted.load())
@@ -866,10 +868,13 @@ void Track::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& mid
     {
         // Effective mute: the track's own mute, or a global solo elsewhere in
         // the mix. The engine computes "any track soloed" once per block
-        // (audio thread, no locks) and publishes it before the graph runs.
+        // (audio thread, no locks) and publishes it before the graph runs;
+        // the per-track effective solo (own flag + routing propagation) is
+        // published the same way, so soloing a track keeps its output chain
+        // audible instead of silencing it.
         const bool anySolo = soloFlagRef != nullptr
                              && soloFlagRef->load(std::memory_order_relaxed);
-        if (muted.load() || (anySolo && !soloed.load()))
+        if (muted.load() || (anySolo && !effectiveSolo.load()))
         {
             buffer.clear();
             return;

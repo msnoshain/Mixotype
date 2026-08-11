@@ -99,6 +99,16 @@ public:
     void setSolo(bool shouldSolo);
     bool isSoloed() const { return soloed.load(); }
 
+    // Effective solo: the track's own manual solo, or solo propagated along
+    // the routing graph. The engine computes it once per block (audio thread,
+    // no locks) and publishes it here: a soloed track keeps every group it
+    // routes into (and their outputs, transitively) effective-soloed, and a
+    // manually soloed group keeps its whole sub-tree effective-soloed. The
+    // audio path uses it to decide audibility; the UI reads it to show the
+    // solo state. Set only by the engine's per-block publish.
+    bool isEffectivelySoloed() const { return effectiveSolo.load(std::memory_order_relaxed); }
+    void setEffectiveSolo(bool value) { effectiveSolo.store(value, std::memory_order_relaxed); }
+
     // Output routing: where this track's audio goes after its plugin chain
     // and fader. -2 = no destination (<None>), -1 = master bus, any other
     // value must be a group track's id (validated by the engine). Read by the
@@ -374,7 +384,8 @@ private:
     std::atomic<float> volume{1.0f};
     std::atomic<float> pan{0.0f};
     std::atomic<bool> muted{false};
-    std::atomic<bool> soloed{false};
+    std::atomic<bool> soloed{false};      // manual solo flag, set by UI/RPC/undo
+    std::atomic<bool> effectiveSolo{false}; // solo + routing propagation, engine-published per block
     std::atomic<float> outputPeak{0.0f};
     std::atomic<int> outputTargetId{-1}; // -2 = none, -1 = master bus, else a group track id
     const std::atomic<bool>* soloFlagRef = nullptr;

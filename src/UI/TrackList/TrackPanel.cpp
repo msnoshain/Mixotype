@@ -784,9 +784,11 @@ void TrackPanel::TrackRow::syncFromTrack()
     // M/S: projections of the engine state, like the mixer strip's buttons -
     // mute/solo can change through RPC, the mixer, undo/redo or the
     // automation, so re-sync every tick (setToggleState without notification
-    // never fires onClick, so no feedback loop).
+    // never fires onClick, so no feedback loop). The solo button shows the
+    // effective solo (own flag + routing propagation), so a soloed track's
+    // output chain lights up too.
     muteBtn.setToggleState(track->isMuted(), juce::dontSendNotification);
-    soloBtn.setToggleState(track->isSoloed(), juce::dontSendNotification);
+    soloBtn.setToggleState(track->isEffectivelySoloed(), juce::dontSendNotification);
 
     const auto params = track->getEnabledAutomationParams();
 

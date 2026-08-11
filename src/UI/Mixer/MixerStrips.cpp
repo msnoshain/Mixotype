@@ -802,7 +802,9 @@ void MixerPanel::TrackStrip::updateFromTrack()
     volumeFader.setValue(gainToNormalized(track->getVolume()), juce::dontSendNotification);
     panSlider.setValue(track->getPan(), juce::dontSendNotification);
     muteBtn.setToggleState(track->isMuted(), juce::dontSendNotification);
-    soloBtn.setToggleState(track->isSoloed(), juce::dontSendNotification);
+    // The solo button shows the effective solo (own flag + routing
+    // propagation), so a soloed track's output chain lights up too.
+    soloBtn.setToggleState(track->isEffectivelySoloed(), juce::dontSendNotification);
     // Value readouts are a projection of the engine too: pan/volume can
     // change through RPC, automation or a readout edit, so re-format the
     // text from the engine every tick (the overlay editor, a separate child,

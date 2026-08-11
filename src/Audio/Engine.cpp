@@ -393,21 +393,76 @@ void Engine::audioDeviceIOCallbackWithContext(
         }
 
         // Publish the solo mix state before the next block: any track in solo
-        // silences the rest. Read from the immutable snapshot (audio thread).
-        // The master bus is skipped: it is a group-type summing destination
-        // and its own solo flag is decorative (soloing it would silence every
-        // input and produce silence; child tracks enforce solo themselves).
-        // Published every block (not only while playing) so the meters keep
-        // respecting solo changes made while paused.
+        // silences the rest. Solo propagates along the routing graph - a
+        // soloed track keeps every group it routes into effective-soloed (so
+        // its own output chain stays audible), and a manually soloed group
+        // keeps its whole sub-tree effective-soloed (the group carries no
+        // clips; its inputs are the only way to hear it). The master bus is
+        // skipped: it is a group-type summing destination and its own solo
+        // flag is decorative (soloing it would silence every input and
+        // produce silence; child tracks enforce solo themselves). Published
+        // every block (not only while playing) so the meters keep respecting
+        // solo changes made while paused.
         {
             bool anySolo = false;
             if (auto* array = audioTrackArray.load(std::memory_order_acquire))
+            {
+                // Phase 1: reset each track's effective solo to its own
+                // manual flag (master is decorative and never starts one).
+                for (auto* track : array->tracks)
+                    track->setEffectiveSolo(track->getId() != masterTrackId && track->isSoloed());
+
+                // Phase 2: a manually soloed group activates its whole
+                // sub-tree (every track routing into it).
+                for (auto* group : array->tracks)
+                {
+                    if (group->getType() != Track::Type::Group
+                        || group->getId() == masterTrackId
+                        || !group->isSoloed())
+                        continue;
+                    for (auto* child : array->tracks)
+                        if (child->getOutputTarget() == group->getId())
+                            child->setEffectiveSolo(true);
+                }
+
+                // Phase 3: propagate upstream along the routing chain to a
+                // fixed point - a soloed track keeps every group it feeds
+                // (and their outputs, transitively) audible. Routing targets
+                // are group tracks by construction; the type check only
+                // guards against corrupt state.
+                bool changed = true;
+                while (changed)
+                {
+                    changed = false;
+                    for (auto* track : array->tracks)
+                    {
+                        if (!track->isEffectivelySoloed())
+                            continue;
+                        const int target = track->getOutputTarget();
+                        if (target < 0) // -1 master / -2 <None>: sinks
+                            continue;
+                        for (auto* group : array->tracks)
+                        {
+                            if (group->getId() == target
+                                && group->getType() == Track::Type::Group
+                                && !group->isEffectivelySoloed())
+                            {
+                                group->setEffectiveSolo(true);
+                                changed = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // The global mute switch still counts manual solos only.
                 for (auto* track : array->tracks)
                     if (track->getId() != masterTrackId && track->isSoloed())
                     {
                         anySolo = true;
                         break;
                     }
+            }
             anySoloActive.store(anySolo, std::memory_order_relaxed);
         }
 
