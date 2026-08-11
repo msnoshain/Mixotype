@@ -347,17 +347,21 @@ void Engine::audioDeviceIOCallbackWithContext(
 
         if (transportRunning)
         {
-            position.fetch_add(samples);
+            const auto prevPos = position.fetch_add(samples);
+            const auto newPos = prevPos + samples;
 
-            // Loop wrap: when the playhead passes the loop end, jump back to
-            // the start. Only live playback loops; offline renders do not wrap.
+            // Loop wrap: only an actual crossing of the loop end wraps back to
+            // the start — the playhead must have been inside (or before) the
+            // region, not starting beyond it. A position manually placed after
+            // the loop end therefore plays through untouched, instead of being
+            // yanked back to the loop start on the first block. Only live
+            // playback loops; offline renders do not wrap.
             if (loopEnabled.load(std::memory_order_relaxed))
             {
+                const auto loopStartVal = loopStart.load(std::memory_order_relaxed);
                 const auto loopEndVal = loopEnd.load(std::memory_order_relaxed);
-                if (loopEndVal > loopStart.load(std::memory_order_relaxed)
-                    && position.load(std::memory_order_relaxed) >= loopEndVal)
-                    position.store(loopStart.load(std::memory_order_relaxed),
-                                   std::memory_order_relaxed);
+                if (loopEndVal > loopStartVal && prevPos < loopEndVal && newPos >= loopEndVal)
+                    position.store(loopStartVal, std::memory_order_relaxed);
             }
 
             // Stop at the end of the timeline: the visible range ends at the

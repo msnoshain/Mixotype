@@ -146,9 +146,10 @@ void ArrangementView::drawRuler(juce::Graphics& g, juce::Rectangle<int> content)
     // Loop region on the ruler (prototype .loop-region: 4px accent bar at the top + boundary lines)
     if (const auto loopX = loopRegionXRange())
     {
-        g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.6f));
+        const auto loopColour = loopRegionColour();
+        g.setColour(loopColour.withAlpha(0.6f));
         g.fillRect(loopX->getStart(), 0.0f, juce::jmax(1.0f, loopX->getLength()), 4.0f);
-        g.setColour(MixotypeLookAndFeel::accentColour);
+        g.setColour(loopColour);
         g.drawLine(loopX->getStart(), 0, loopX->getStart(), (float) rulerHeight, 1.0f);
         g.drawLine(loopX->getEnd(), 0, loopX->getEnd(), (float) rulerHeight, 1.0f);
     }
@@ -593,9 +594,10 @@ void ArrangementView::drawLoopRegion(juce::Graphics& g, juce::Rectangle<int> con
     const auto lanesRect = juce::Rectangle<int>((int) juce::jmax(0.0f, x1), rulerHeight,
                                                 (int) juce::jmax(1.0f, x2 - x1),
                                                 content.getHeight() - rulerHeight);
-    g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.06f));
+    const auto loopColour = loopRegionColour();
+    g.setColour(loopColour.withAlpha(0.06f));
     g.fillRect(lanesRect);
-    g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.5f));
+    g.setColour(loopColour.withAlpha(0.5f));
     g.drawLine(x1, (float) rulerHeight, x1, (float) content.getHeight(), 1.0f);
     g.drawLine(x2, (float) rulerHeight, x2, (float) content.getHeight(), 1.0f);
 }
@@ -605,6 +607,12 @@ std::optional<juce::Range<float>> ArrangementView::loopRegionXRange() const
     if (engine.getLoopEnd() <= engine.getLoopStart())
         return std::nullopt;
     return juce::Range<float>(sampleToX(engine.getLoopStart()), sampleToX(engine.getLoopEnd()));
+}
+
+juce::Colour ArrangementView::loopRegionColour() const
+{
+    return engine.isLoopEnabled() ? MixotypeLookAndFeel::accentColour
+                                  : MixotypeLookAndFeel::textTertiary;
 }
 
 std::vector<AutomationPoint> ArrangementView::selectedCurvePoints(Track& track) const

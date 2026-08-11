@@ -42,10 +42,14 @@ juce::Path TransportBar::TransportButton::makeIcon(Icon type)
 
 void TransportBar::TransportButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
 {
+    // A disabled button (e.g. Loop before a range exists) drops to the plain
+    // surface look: no accent even if a stale toggle state lingers, and the
+    // icon dims to the tertiary colour — the affordance reads as unavailable.
+    const bool on = getToggleState() && isEnabled();
     auto& lf = getLookAndFeel();
     lf.drawButtonBackground(g, *this,
-                            findColour(getToggleState() ? TextButton::buttonOnColourId
-                                                        : TextButton::buttonColourId),
+                            findColour(on ? TextButton::buttonOnColourId
+                                          : TextButton::buttonColourId),
                             highlighted, down);
 
     // Icon-only button: the icon canvas is 10×12 (10×10 for Stop/Loop, 12×12
@@ -58,8 +62,9 @@ void TransportBar::TransportButton::paintButton(juce::Graphics& g, bool highligh
     const float x = (getWidth() - iconW) * 0.5f;
     const float y = (getHeight() - iconH) * 0.5f;
 
-    g.setColour(findColour(getToggleState() ? TextButton::textColourOnId
-                                            : TextButton::textColourOffId));
+    g.setColour(! isEnabled() ? MixotypeLookAndFeel::textTertiary
+                              : findColour(on ? TextButton::textColourOnId
+                                              : TextButton::textColourOffId));
     if (iconType == Icon::Loop)
     {
         // the circular arrow is drawn as a stroke (stroke-width 1.5, per the prototype svg)
@@ -99,6 +104,10 @@ TransportBar::TransportBar(Engine& e, ProjectManager& pm)
 
     loopBtn.setTooltip("Loop");
     loopBtn.setClickingTogglesState(true);
+    // The button stays disabled until a loop range exists (the 30 Hz timer
+    // keeps this in sync); clicking then toggles whether playback is
+    // restricted to the range without clearing it.
+    loopBtn.setEnabled(engine.getLoopEnd() > engine.getLoopStart());
     loopBtn.onClick = [this]
     {
         ProjectManager::UndoScope scope(projectManager);
@@ -238,7 +247,12 @@ void TransportBar::timerCallback()
                               juce::dontSendNotification);
 
     bpmSpinBox.setValue(engine.getBPM(), juce::dontSendNotification);
-    loopBtn.setToggleState(engine.isLoopEnabled(), juce::dontSendNotification);
+    // Loop: the button only becomes active once a range exists (UiDesign.md
+    // §6.9) — the toggle then mirrors the engine's loop-enable state. Both
+    // are projections, so an RPC or ruler change lands here within a tick.
+    const bool rangeExists = engine.getLoopEnd() > engine.getLoopStart();
+    loopBtn.setEnabled(rangeExists);
+    loopBtn.setToggleState(rangeExists && engine.isLoopEnabled(), juce::dontSendNotification);
     // Only Pause reflects the playing state (Play is a command button, not a
     // toggle - showing both pressed would read as a broken pair).
     pauseBtn.setToggleState(engine.isPlaying(), juce::dontSendNotification);

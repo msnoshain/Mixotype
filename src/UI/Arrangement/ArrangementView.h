@@ -19,7 +19,8 @@
 // Editing features:
 //   - Zoom: Ctrl+wheel = horizontal zoom around the mouse; Ctrl+Shift+wheel =
 //     track height zoom; plain wheel = vertical scroll; Shift+wheel = pan.
-//   - Ruler: click = seek, drag = select loop region, right-click = clear loop.
+//   - Ruler: click = seek, drag = select loop region, drag an existing
+//     region's boundary line = resize that edge (snapped), right-click = clear loop.
 //   - Clips: click to select, drag to move, drag edges to trim, right-click
 //     for a context menu (delete / duplicate / gain / fades), Delete to remove.
 //   - Automation: double-click near the curve to add a point, drag to move
@@ -231,7 +232,7 @@ private:
     };
     ClipSelection selectedClip;
 
-    enum class DragMode { None, MoveClip, TrimLeft, TrimRight, AutomationPoint, LoopSelect };
+    enum class DragMode { None, MoveClip, TrimLeft, TrimRight, AutomationPoint, LoopSelect, LoopResize };
     DragMode dragMode = DragMode::None;
 
     struct ClipDragState
@@ -246,11 +247,21 @@ private:
 
     struct LoopDragState
     {
+        // LoopSelect (new region): the drag origin and current x.
+        // LoopResize (edge grab): edge = which boundary line is being dragged,
+        // fixedSample = the other edge, held still while the grabbed one moves.
         int startX = 0;
         int currentX = 0;
         bool moved = false;
+        enum class Edge { None, Start, End };
+        Edge edge = Edge::None;
+        juce::int64 fixedSample = 0;
     };
     std::unique_ptr<LoopDragState> loopDrag;
+    // Which loop edge a ruler x is within grab distance of (None without a
+    // valid region): the hit test shared by mouseDown (start an edge drag)
+    // and mouseMove (resize cursor affordance).
+    LoopDragState::Edge loopEdgeAt(float x) const;
 
     struct HoverPoint
     {
@@ -413,6 +424,10 @@ private:
     }
     // The loop region's pixel range, or nullopt when disabled.
     std::optional<juce::Range<float>> loopRegionXRange() const;
+    // The loop region's colour: accent while the loop is active, the disabled
+    // gray while it is not — the region stays visible as a reference but
+    // reads as inert (UiDesign.md §8.1).
+    juce::Colour loopRegionColour() const;
     // The selected parameter's curve points for a track (empty when none).
     std::vector<AutomationPoint> selectedCurvePoints(Track& track) const;
 

@@ -67,12 +67,25 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
 
     if (e.position.y < rulerHeight)
     {
-        // Ruler: click = seek, drag = loop selection, right-click = clear loop
+        // Ruler: click = seek, drag = loop selection, right-click = clear
+        // loop. A click on an existing region's boundary line instead grabs
+        // that edge for resizing (no seek — the click is a resize, not a jump).
         selectedClip = ClipSelection{};
         if (e.mods.isRightButtonDown())
         {
             engine.setLoopEnabled(false);
             repaint();
+            return;
+        }
+        if (const auto edge = loopEdgeAt((float) e.position.x); edge != LoopDragState::Edge::None)
+        {
+            loopDrag = std::make_unique<LoopDragState>();
+            loopDrag->startX = e.position.x;
+            loopDrag->currentX = e.position.x;
+            loopDrag->edge = edge;
+            loopDrag->fixedSample = edge == LoopDragState::Edge::Start
+                ? engine.getLoopEnd() : engine.getLoopStart();
+            dragMode = DragMode::LoopResize;
             return;
         }
         loopDrag = std::make_unique<LoopDragState>();
@@ -169,6 +182,32 @@ void ArrangementView::mouseDrag(const juce::MouseEvent& e)
             }
             return;
 
+        case DragMode::LoopResize:
+            if (loopDrag != nullptr)
+            {
+                loopDrag->currentX = e.position.x;
+                if (std::abs(e.position.x - loopDrag->startX) > 4)
+                    loopDrag->moved = true;
+                if (loopDrag->moved)
+                {
+                    // Live-resize the grabbed edge; the region commits to the
+                    // engine on every tick (atomic stores). The grabbed edge
+                    // snaps to the grid (snapTime; unchanged when snap is off)
+                    // and never crosses the other edge: a drag past it clamps
+                    // to a 1-sample sliver instead of inverting the region.
+                    const juce::int64 mouseSample = snapTime(juce::jmax<juce::int64>(
+                        0, xToSample((float) e.position.x)));
+                    if (loopDrag->edge == LoopDragState::Edge::Start)
+                        engine.setLoopRegion(juce::jmin(mouseSample, loopDrag->fixedSample - 1),
+                                             loopDrag->fixedSample);
+                    else
+                        engine.setLoopRegion(loopDrag->fixedSample,
+                                             juce::jmax(mouseSample, loopDrag->fixedSample + 1));
+                }
+                repaint();
+            }
+            return;
+
         case DragMode::MoveClip:
         case DragMode::TrimLeft:
         case DragMode::TrimRight:
@@ -201,6 +240,15 @@ void ArrangementView::mouseUp(const juce::MouseEvent& e)
         return;
     }
 
+    // A LoopResize was already committed live per mouseDrag; this only ends
+    // the gesture (a click without a drag leaves the region untouched).
+    if (dragMode == DragMode::LoopResize)
+    {
+        loopDrag.reset();
+        dragMode = DragMode::None;
+        return;
+    }
+
     if (dragMode == DragMode::AutomationPoint)
         commitAutomationDrag();
     else if (dragMode == DragMode::MoveClip || dragMode == DragMode::TrimLeft
@@ -210,10 +258,31 @@ void ArrangementView::mouseUp(const juce::MouseEvent& e)
     dragMode = DragMode::None;
 }
 
+ArrangementView::LoopDragState::Edge ArrangementView::loopEdgeAt(float x) const
+{
+    // Grab tolerance matches the automation-point hit distance; without a
+    // valid region (or with the region off-screen) there is nothing to grab.
+    constexpr float grabDistance = 5.0f;
+    const auto loopX = loopRegionXRange();
+    if (!loopX.has_value())
+        return LoopDragState::Edge::None;
+    if (std::abs(x - loopX->getStart()) <= grabDistance)
+        return LoopDragState::Edge::Start;
+    if (std::abs(x - loopX->getEnd()) <= grabDistance)
+        return LoopDragState::Edge::End;
+    return LoopDragState::Edge::None;
+}
+
 void ArrangementView::mouseMove(const juce::MouseEvent& e)
 {
     if (dragMode != DragMode::None)
         return;
+    // Resize cursor over a loop boundary line in the ruler (the only place
+    // an edge drag can start), hinting the grab affordance.
+    const bool overLoopEdge = e.position.y < rulerHeight
+                              && loopEdgeAt((float) e.position.x) != LoopDragState::Edge::None;
+    setMouseCursor(overLoopEdge ? juce::MouseCursor::LeftRightResizeCursor
+                                : juce::MouseCursor::NormalCursor);
     findHoverPoint(e.position);
     repaint();
 }
