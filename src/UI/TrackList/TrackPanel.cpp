@@ -265,23 +265,17 @@ void TrackPanel::mouseDown(const juce::MouseEvent& e)
     if (e.eventComponent != this && e.eventComponent != &rowsHost)
         return;
 
-    juce::PopupMenu menu;
-    menu.addItem(juce::PopupMenu::Item("Add Audio Track").setID(1));
-    menu.addItem(juce::PopupMenu::Item("Add Group Track").setID(2));
-    UiHelpers::showMenuAtMouse(menu, e, [this](int result)
+    // The add-track menu content (items + creation, one undo gesture) is
+    // shared with the mixer panel's blank area (UiHelpers::showAddTrackMenu);
+    // this panel only follows up by selecting the new track.
+    UiHelpers::showAddTrackMenu(engine, projectManager, e, [this](Track* track)
     {
-        if (result == 0)
+        if (track == nullptr)
             return;
 
-        ProjectManager::UndoScope scope(projectManager);
-        const auto type = (result == 2) ? Track::Type::Group : Track::Type::Audio;
-        auto* track = engine.addTrack(type);
-        if (track != nullptr)
-        {
-            rebuildRows();
-            selectedTrackId = track->getId();
-            if (onTrackSelected) onTrackSelected(selectedTrackId);
-        }
+        rebuildRows();
+        selectedTrackId = track->getId();
+        if (onTrackSelected) onTrackSelected(selectedTrackId);
     });
 }
 
@@ -610,7 +604,9 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
     }
 
     // Right-click on the row: track menu (delete track / delete automation
-    // curves). Note the colour bar is included: the menu takes priority.
+    // curves) plus the shared add-track items below a divider - tracks are
+    // created and destroyed from the same place. Note the colour bar is
+    // included: the menu takes priority.
     if (e.mods.isRightButtonDown())
     {
         juce::PopupMenu menu;
@@ -621,7 +617,23 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
                          {
                              owner.showAutomationDeleteWindow(trackId);
                          }));
-        UiHelpers::showMenuAtMouse(menu, e);
+        menu.addSeparator();
+        UiHelpers::addTrackMenuItems(menu);
+        // Capture the panel, not this row: rebuildRows destroys the rows,
+        // including this one, so every access after it must go through the
+        // panel pointer (the panel owns the rows and survives the rebuild).
+        UiHelpers::showMenuAtMouse(menu, e, [panel = &owner](int result)
+        {
+
+            auto* track = UiHelpers::createTrackFromMenuResult(panel->engine,
+                                                               panel->projectManager, result);
+            if (track == nullptr)
+                return;
+
+            panel->rebuildRows();
+            panel->selectedTrackId = track->getId();
+            if (panel->onTrackSelected) panel->onTrackSelected(panel->selectedTrackId);
+        });
         return;
     }
 

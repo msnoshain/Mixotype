@@ -11,6 +11,7 @@
 #include "../Windows/ChromeWindow.h"
 #include "../Windows/MessageDialog.h"
 #include "../MainContent.h"
+#include "../UiHelpers.h"
 #include "../../Utils/TrackListSync.h"
 
 MixerPanel::MixerPanel(Engine& e, PluginFactory& pf, ProjectManager& pm)
@@ -34,6 +35,14 @@ MixerPanel::MixerPanel(Engine& e, PluginFactory& pf, ProjectManager& pm)
     stripsViewport.setScrollBarThickness(scrollBarThickness);
     stripsViewport.setViewedComponent(&stripsContainer, false);
     addAndMakeVisible(stripsViewport);
+
+    // JUCE delivers mouse events only to the topmost hit-tested component,
+    // not to a parent chain: right-clicks on the container's blank area
+    // (where no strip is laid out) would otherwise vanish. Forwarding makes
+    // this panel the handler for the blank area (right-click = add-track
+    // menu) while the strips keep their own handlers. The header stays
+    // handler-less, so the menu never pops there.
+    stripsContainer.addMouseListener(this, false);
 
     startTimerHz(30);
 }
@@ -141,12 +150,38 @@ void MixerPanel::StripsContainer::paint(juce::Graphics& g)
 
 void MixerPanel::mouseDown(const juce::MouseEvent& event)
 {
+    // Right-click on the strips' blank area - the container background, where
+    // no strip is laid out - pops the same add-track menu as the track list.
+    // Only clicks whose target is the container itself (reached through the
+    // listener registered in the constructor) count: the header and the
+    // strips handle their own clicks, so the menu never pops there.
+    if (event.mods.isRightButtonDown())
+    {
+        if (event.eventComponent == &stripsContainer)
+        {
+            // Menu content + track creation shared with the track list blank
+            // area (UiHelpers::showAddTrackMenu) so both stay in sync; this
+            // panel only rebuilds its strips (the 30 Hz sync loop would pick
+            // the new track up on its own - rebuilding now is just instant
+            // feedback).
+            UiHelpers::showAddTrackMenu(engine, projectManager, event,
+                                        [this](Track* track)
+            {
+                if (track != nullptr)
+                    rebuildStrips();
+            });
+        }
+        return;
+    }
+
     // The drag state is a projection of THIS press: any press outside the top
     // border cancels a leftover flag (a previous press there had no mouseUp
     // to clear it - without this, an interior press would immediately resize
     // the panel on drag). 6px hit area (the prototype's
-    // .mixer-resize-handle is 6px tall).
-    isDraggingTopEdge = (event.position.y < 6);
+    // .mixer-resize-handle is 6px tall). Only presses on the panel itself
+    // count - container presses arrive through the listener with
+    // container-local coordinates, which must not drive the panel's border.
+    isDraggingTopEdge = (event.eventComponent == this && event.position.y < 6);
     if (isDraggingTopEdge)
     {
         dragStartY = event.getScreenPosition().y;

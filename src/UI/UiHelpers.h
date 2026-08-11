@@ -4,6 +4,7 @@
 #include <functional>
 #include "../Audio/Engine.h"
 #include "../Audio/AutomationSystem.h"
+#include "../App/ProjectManager.h"
 #include "../Utils/AudioCommandQueue.h"
 #include "MixotypeLookAndFeel.h"
 
@@ -24,6 +25,59 @@ namespace UiHelpers
             menu.showMenuAsync(options, std::move(onResult));
         else
             menu.showMenuAsync(options);
+    }
+
+    // The add-track items shared by every context menu that creates tracks
+    // (the track list / mixer blank-area menus and the track row menu,
+    // UiDesign.md §6.4/§6.6): the item texts and their menu ids live here so
+    // no entry point can drift apart, and the ids are turned into a real
+    // track by createTrackFromMenuResult.
+    static constexpr int addAudioTrackItemId = 1;
+    static constexpr int addGroupTrackItemId = 2;
+
+    // Appends the two add-track items to an existing menu (the caller adds a
+    // separator first when they follow other items).
+    inline void addTrackMenuItems(juce::PopupMenu& menu)
+    {
+        menu.addItem(juce::PopupMenu::Item("Add Audio Track").setID(addAudioTrackItemId));
+        menu.addItem(juce::PopupMenu::Item("Add Group Track").setID(addGroupTrackItemId));
+    }
+
+    // Turns an add-track menu result into a track, in one undo gesture;
+    // nullptr unless the result is one of the add-track ids above. Only the
+    // explicit ids may create a track: menus that also carry action-only
+    // items report their auto-assigned item id (-1 for lambda items) through
+    // the same result callback, and those must never be read as an add-track
+    // request (their actions run separately).
+    inline Track* createTrackFromMenuResult(Engine& engine, ProjectManager& projectManager,
+                                            int result)
+    {
+        if (result != addAudioTrackItemId && result != addGroupTrackItemId)
+            return nullptr;
+
+        ProjectManager::UndoScope scope(projectManager);
+        return engine.addTrack((result == addGroupTrackItemId) ? Track::Type::Group
+                                                               : Track::Type::Audio);
+    }
+
+    // The blank-area context menu shared by the track list and mixer panels
+    // (UiDesign.md §6.4/§6.6): "Add Audio Track / Add Group Track", creating
+    // the chosen track in one undo gesture. The menu content lives here so
+    // the two entry points can never drift apart; `onTrackCreated` receives
+    // the new track (nullptr when the menu was dismissed or creation failed)
+    // so each caller can do its own follow-up (selecting the row / rebuilding
+    // the strips).
+    inline void showAddTrackMenu(Engine& engine, ProjectManager& projectManager,
+                                 const juce::MouseEvent& e,
+                                 std::function<void(Track*)> onTrackCreated = {})
+    {
+        juce::PopupMenu menu;
+        addTrackMenuItems(menu);
+        showMenuAtMouse(menu, e, [&engine, &projectManager, onTrackCreated](int result)
+        {
+            if (onTrackCreated)
+                onTrackCreated(createTrackFromMenuResult(engine, projectManager, result));
+        });
     }
 
     // Clears one automation curve end-to-end: the curve data goes through the
