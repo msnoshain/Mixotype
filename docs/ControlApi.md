@@ -75,7 +75,7 @@ Mixotype 面向 AI 自动混音：AI agent 通过实时控制接口像专业混�
 | `audio.*` | 主输出监听与电平 | ⑤ |
 | `system.*` | 环境：插件列表、音频设备、延迟 | ⑧ |
 
-**全方法速查**（✅ 已实现 **78 个**；△ 预留 2 个）：
+**全方法速查**（✅ 已实现 **79 个**；△ 预留 2 个）：
 
 | 域 | 方法 |
 |----|------|
@@ -336,8 +336,9 @@ def call(s, method, params=None, next_id=[0]):
 | `track.addSend` | **`trackId`**, **`targetId`** int | 新发送索引 | ✅ |
 | `track.removeSend` | **`trackId`**, **`sendIndex`** | `true` | ✅ |
 | `track.setSendTarget` | **`trackId`**, **`sendIndex`**, **`targetId`** | `true` | ✅ |
-| `track.getSends` | **`trackId`** | `[{index, target, volume, muted}]` | ✅ |
+| `track.getSends` | **`trackId`** | `[{index, target, volume, pan, muted}]` | ✅ |
 | `track.setSendVolume` | **`trackId`**, **`sendIndex`**, `volume?` double 默认 1.0 | `true`（0–2，与自动化 `send:<i>:volume` 写同一原子） | ✅ |
+| `track.setSendPan` | **`trackId`**, **`sendIndex`**, `pan?` double 默认 0.0 | `true`（-1–1，与自动化 `send:<i>:pan` 写同一原子） | ✅ |
 | `track.setSendMute` | **`trackId`**, **`sendIndex`**, `muted?` bool 默认 false | `true` | ✅ |
 | `track.addPlugin` | **`trackId`**, **`pluginPath`** string（用 `system.getPluginList` 返回的 `path`）, `chain?` | 插件在链上的索引 | ✅ |
 | `track.removePlugin` | **`trackId`**, **`pluginIndex`**, `chain?` | `true` | ✅ |
@@ -426,7 +427,7 @@ def call(s, method, params=None, next_id=[0]):
 | `"mute"` | 轨道静音（≥0.5 视为静音） |
 | `"plugin:<i>:<p>"` | 推子前链第 `i` 个插件的第 `p` 个参数（`plugin.getParameters` 的索引；点间线性插值） |
 | `"postfader:<i>:<p>"` | 推子后链第 `i` 个插件的第 `p` 个参数（点间线性插值） |
-| `"send:<i>:volume"` / `"send:<i>:mute"` | 第 `i` 个发送的音量/静音（volume 值语义与轨道 `"volume"` 相同：0.5 = 0 dB、dB 感知插值；mute ≥0.5 视为静音） |
+| `"send:<i>:volume"` / `"send:<i>:pan"` / `"send:<i>:mute"` | 第 `i` 个发送的音量/声像/静音（volume 值语义与轨道 `"volume"` 相同：0.5 = 0 dB、dB 感知插值；pan 值语义与轨道 `"pan"` 相同：0.5 = 居中、线性插值；mute ≥0.5 视为静音） |
 
 **静音语义**（DAW 标准行为）：存在非空曲线时，每 block 由自动化值覆盖对应参数——UI 手动操作与 RPC 设置均被曲线覆盖。
 

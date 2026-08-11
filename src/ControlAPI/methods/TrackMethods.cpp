@@ -240,7 +240,7 @@ namespace
             auto* track = ctx.requireTrack(trackId);
 
             // SendEntryView is a lock-protected snapshot of the heap atomics;
-            // volume/muted are read here so clients see the current levels.
+            // volume/pan/muted are read here so clients see the current levels.
             juce::Array<juce::var> sendList;
             const auto views = track->getSendEntryViews();
             for (int i = 0; i < (int) views.size(); ++i)
@@ -251,6 +251,9 @@ namespace
                 s->setProperty("volume", views[i].volume != nullptr
                                              ? views[i].volume->load(std::memory_order_relaxed)
                                              : 1.0);
+                s->setProperty("pan", views[i].pan != nullptr
+                                          ? views[i].pan->load(std::memory_order_relaxed)
+                                          : 0.0);
                 s->setProperty("muted", views[i].muted != nullptr
                                             ? views[i].muted->load(std::memory_order_relaxed)
                                             : false);
@@ -283,6 +286,29 @@ namespace
                 {"trackId",   ParamSchema::Type::Int,    true},
                 {"sendIndex", ParamSchema::Type::Int,    true},
                 {"volume",    ParamSchema::Type::Double, false}
+            };
+            return s;
+        }
+    };
+
+    class SetSendPanMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            auto* track = ctx.requireTrack(trackId);
+            if (!track->setSendPan(p.getInt("sendIndex", 0),
+                                   static_cast<float>(p.getDouble("pan", 0.0))))
+                throw RpcError(RpcErrorCode::sendNotFound, "Send index out of range");
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",   ParamSchema::Type::Int,    true},
+                {"sendIndex", ParamSchema::Type::Int,    true},
+                {"pan",       ParamSchema::Type::Double, false}
             };
             return s;
         }
@@ -483,6 +509,7 @@ void registerTrackMethods(MethodRegistry& registry)
     registry.add<SetSendTargetMethod>("track.setSendTarget");
     registry.add<GetSendsMethod>("track.getSends");
     registry.add<SetSendVolumeMethod>("track.setSendVolume");
+    registry.add<SetSendPanMethod>("track.setSendPan");
     registry.add<SetSendMuteMethod>("track.setSendMute");
     registry.add<SetColorMethod>("track.setColor");
     registry.add<GetColorsMethod>("track.getColors");

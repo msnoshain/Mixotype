@@ -168,6 +168,13 @@ namespace UiHelpers
         return true;
     }
 
+    // True for the pan-like automation params ("pan" and "send:<i>:pan"):
+    // the same L/R/C readout and input rules as the track pan.
+    inline bool isPanAutomationParam(const juce::String& paramId)
+    {
+        return paramId == "pan" || (paramId.startsWith("send:") && paramId.endsWith(":pan"));
+    }
+
     // True for the mute-like automation params ("mute" and "send:<i>:mute"):
     // a two-state curve (value >= 0.5 = on).
     inline bool isMuteAutomationParam(const juce::String& paramId)
@@ -183,7 +190,7 @@ namespace UiHelpers
     {
         if (isVolumeAutomationParam(paramId))
             return formatFaderValue(value * 2.0f);
-        if (paramId == "pan")
+        if (isPanAutomationParam(paramId))
             return formatPanValue(value * 2.0f - 1.0f);
         if (isMuteAutomationParam(paramId))
             return value >= 0.5f ? "On" : "Off";
@@ -207,7 +214,7 @@ namespace UiHelpers
             value = gain / 2.0f;
             return true;
         }
-        if (paramId == "pan")
+        if (isPanAutomationParam(paramId))
         {
             float pan;
             if (!parsePanInput(raw, pan))

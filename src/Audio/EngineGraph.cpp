@@ -71,8 +71,10 @@ void Engine::rebuildTrackSnapshot()
         {
             SendAutomationTarget target;
             target.volume = const_cast<std::atomic<float>*>(view.volume);
+            target.pan = const_cast<std::atomic<float>*>(view.pan);
             target.muted = const_cast<std::atomic<bool>*>(view.muted);
             target.volumeParamId = "send:" + juce::String(sendIndex) + ":volume";
+            target.panParamId = "send:" + juce::String(sendIndex) + ":pan";
             target.muteParamId = "send:" + juce::String(sendIndex) + ":mute";
             snapshot->sendTargets.push_back(target);
             ++sendIndex;
@@ -217,14 +219,14 @@ void Engine::rebuildGraph()
 
         // Sends: copy the post-plugin / pre-fader signal into each destination
         // (the master bus, or a group track's input). Each path passes through
-        // a SendLevelNode applying that send's own volume/mute (read from the
-        // entry's atomics every block, so send automation works without graph
-        // rebuilds). A missing target is skipped - the engine drops sends on
-        // removal, so this only guards against stale state.
+        // a SendLevelNode applying that send's own volume/pan/mute (read from
+        // the entry's atomics every block, so send automation works without
+        // graph rebuilds). A missing target is skipped - the engine drops
+        // sends on removal, so this only guards against stale state.
         for (const auto& sendEntry : track->getSendEntryViews())
         {
             auto sendLevelNode = graph.addNode(std::make_unique<SendLevelNode>(
-                *sendEntry.volume, *sendEntry.muted));
+                *sendEntry.volume, *sendEntry.pan, *sendEntry.muted));
             connectNodes(prevNode, sendLevelNode);
 
             if (sendEntry.targetId == -1)

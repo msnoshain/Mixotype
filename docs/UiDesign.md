@@ -306,6 +306,16 @@
 | 文字 | 13px 等宽、`--text-primary`（`--text-xs`） |
 | Bypass 指示灯 | **6px LED 圆点**（`BypassDot`）：热区 12px 宽 × 插槽全高、与名称间距 0（Label 内边距归零——JUCE Label 默认 5px 内边距会使名称远离圆点）；**高亮 `--state-success` 绿 = 插件启用**，熄灭 `--text-tertiary` 灰 = 旁路；悬停/按下 1px 圆环（`--border-default`/`--accent`） |
 
+**SendSlot（发送条目，与 insert 条目同构）**：
+
+| 属性 | 值 |
+|------|-----|
+| 结构 | 左侧 **6px LED 圆点**（同 BypassDot 绘制：热区 12px 宽 × 插槽全高）+ 右侧目标名（master 显示 "Master"，group 显示轨道名） |
+| 开关 LED | 点击切换该发送的静音/启用：**绿灯 = 发送启用**，灰灯 = 静音；toggle 状态与引擎 `send muted` 同步（30Hz 引擎投影）——RPC/自动化静音后 LED 同步熄灭 |
+| 左键点击 | 弹出**发送控制弹窗**（SendControlPopup，CallOutBox 锚定插槽）：增益 + 声像两个横向滑杆，各带双击可编辑数值示数；增益滑杆为 dB 对数刻度（与推子同一映射，`GainConversions.h`）、声像滑杆带中央刻度（同混音台 Pan 滑杆）；标题 "Send to \<目标名\>"；30Hz 引擎投影同步（弹窗打开期间 RPC/自动化改动即时反映） |
+| 右键菜单 | **Retarget...**（重定向目标，复用 "+" 的发送目标列表）+ **Remove Send** |
+| 拖拽 | 无（发送不拖动重排） |
+
 ### 5.10 菜单栏（Menu Bar）
 
 | 属性 | 值 |
@@ -611,7 +621,7 @@ Pan 示数行 20px
 | Chevron Down | 下拉箭头 ▾ | 6×4px，1.5px 描边，`--text-secondary`（ComboBox 右侧 10px 区；BpmSpinBox 上下箭头同构，见 §5.11） |
 | Follow | 播放头跟随 →\| | 右向箭头 + 竖线（画布 11×12 填充），关闭 `--text-secondary` / 开启 `--text-on-accent`（ToolBar 方形 toggle 按钮） |
 | Plus | 添加 + | 等宽 14px 文字，`--text-secondary`；悬停 `--bg-hover` 底 + `--text-primary`（混音台区域 "+" 16×16px） |
-| Bypass | 旁路开关 | 6px LED 圆点（插槽内，§5.9）：绿 `--state-success` = 启用、灰 `--text-tertiary` = 旁路 |
+| Bypass | 旁路开关 | 6px LED 圆点（插槽内，§5.9）：绿 `--state-success` = 启用、灰 `--text-tertiary` = 旁路；发送条目复用同一圆点作开关（§5.9，绿 = 发送启用） |
 | Tree Disclosure | 展开/折叠三角 | **6×6px 填充三角**、`--text-secondary`（悬停 `--text-primary`），绘制在 `MixotypeLookAndFeel::drawTreeviewPlusMinusBox`——折叠向右、展开向下，居中于缩进区（不随缩进区尺寸放大） |
 
 ### 7.3 文字型图标
@@ -696,6 +706,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 元素 | 规范 |
 |------|------|
 | 自动化参数选择器 | TreeView 面板底；复选框 14×14 3px 圆角（启用 `--accent`/未启用 `--bg-surface` + `--border-default` 边框）；参数名等宽 13px；分组标题等宽 12px SemiBold 次要色 |
+| 发送控制弹窗（SendControlPopup） | **CallOutBox 锚定发送插槽**（§5.9）：固定 220×100；内容底 `--bg-elevated`、内边距 8px；标题 "Send to \<目标名\>" 13px SemiBold 次要色；两行 24px（标签 40px 次要色 13px 等宽 + 滑杆 + 示数 44px 右对齐）：**Gain** 横向滑杆（dB 对数刻度，同推子映射）+ dB 示数、**Pan** 横向滑杆（中央刻度，同混音台 Pan）+ L/R/C 示数；示数双击弹出覆盖式编辑器（同 §5.4b 输入规则）；关闭 = 点击弹窗外任意处；30Hz 引擎投影（Timer） |
 | 删除自动化曲线窗口 | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 320×520；提示文字与列表等宽 15px（行高 24px）、选中行 `--accent` 30%；内容底 `--bg-elevated` |
 | 消息对话框（MessageDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放；宽度 400（OK 型）/ 440（Yes-No-Cancel 型），高度随消息自动（消息区上限 12 行）；消息正文等宽 15px `--text-primary` 自动换行（保留 `\n` 硬换行）；按钮右下角右对齐：OK / Yes 为 accent 常驻选中态（同欢迎页主按钮手法），No / Cancel 为常态按钮；Esc / X = Cancel，Enter = 确认；模态（打开期间其他窗口不可交互，同原生弹窗行为） |
 | 工具提示 | `--bg-elevated` 底 + `--border-default` 描边 |
@@ -763,6 +774,7 @@ void drawRotarySlider(...)              // 旋钮
 void drawLevelMeter(...)                // 偏好设置音频页输入电平表（§8.4：surface 底 + stateSuccess 填充）
 void drawProgressBar(...)               // 进度条（§5.13d：surface 轨道 + accent 90% 填充，3px 圆角）
 void drawTreeviewPlusMinusBox(...)      // TreeView 折叠三角（§7.2：6×6 填充三角、次要色、方向随展开态）
+void drawCallOutBoxBackground(...)      // CallOutBox 弹窗表面（§2.1：elevated 底 + 1px border 描边 + 阴影）
 bool areScrollbarButtonsVisible()       // false（无箭头按钮）
 int getMinimumScrollbarThumbSize(...)   // 4px
 void drawScrollbar(...)                 // 滑槽/滑块透明度状态

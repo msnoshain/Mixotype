@@ -202,6 +202,24 @@ void MixerPanel::BypassDot::paintButton(juce::Graphics& g, bool isOver, bool isD
 MixerPanel::TrackStrip::SendSlot::SendSlot(int idx, int parentTrackId, MixerPanel& panelOwner)
     : trackId(parentTrackId), sendIndex(idx), owner(panelOwner)
 {
+    // Send on/off LED (UiDesign.md §5.9, same dot as the insert bypass):
+    // green = send active, dimmed = muted. Toggle ON means "muted" so the
+    // LED drawing (lit when OFF) matches the insert slots' semantics.
+    sendLed.setClickingTogglesState(true);
+    sendLed.onClick = [this]
+    {
+        if (auto* track = owner.engine.getTrack(trackId))
+        {
+            ProjectManager::UndoScope scope(owner.projectManager);
+            track->setSendMute(sendIndex, sendLed.getToggleState());
+        }
+    };
+    // The LED covers a small hit area of the slot and would swallow right-
+    // clicks; forward its events so right-clicks reach this slot's menu
+    // (left-clicks keep their mute toggle, see the filter in mouseDown).
+    sendLed.addMouseListener(this, false);
+    addAndMakeVisible(sendLed);
+
     sendLabel.setText("Send", juce::dontSendNotification);
     // §5.10 slot text 12px (monospace, consistent with the whole UI).
     // No horizontal compression: oversized text is clipped rather than
@@ -213,13 +231,15 @@ MixerPanel::TrackStrip::SendSlot::SendSlot(int idx, int parentTrackId, MixerPane
     sendLabel.setBorderSize({});
     sendLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textColour);
     // The label covers the whole slot and swallows mouse events, so forward
-    // them to this slot (left-click = retarget menu, right-click = remove).
+    // them to this slot (left-click = send control popup, right-click =
+    // menu).
     sendLabel.addMouseListener(this, false);
     addAndMakeVisible(sendLabel);
 }
 
 MixerPanel::TrackStrip::SendSlot::~SendSlot()
 {
+    sendLed.removeMouseListener(this);
     sendLabel.removeMouseListener(this);
 }
 
@@ -240,18 +260,33 @@ void MixerPanel::TrackStrip::SendSlot::paint(juce::Graphics& g)
 
 void MixerPanel::TrackStrip::SendSlot::resized()
 {
-    sendLabel.setBounds(getLocalBounds().reduced(6, 1));
+    // Send slot (UiDesign.md §5.9, same layout as the insert slots): padding
+    // 2px 6px; the LED gets a 12px-wide, full-slot-height hit area with the
+    // dot centred, the target name starts right after it.
+    auto area = getLocalBounds().reduced(2, 2).withTrimmedRight(4);
+    sendLed.setBounds(area.removeFromLeft(12));
+    sendLabel.setBounds(area);
 }
 
 void MixerPanel::TrackStrip::SendSlot::mouseDown(const juce::MouseEvent& event)
 {
-    // Right-click: remove-send menu (left-click keeps the retarget menu).
-    // Capture the panel (outlives this slot) plus the ids, not `this`.
+    // Forwarded events from the LED: the button handles its own left-clicks
+    // (mute toggle); right-clicks fall through to this slot's menu.
+    if (event.eventComponent == &sendLed && !event.mods.isRightButtonDown())
+        return;
+
     if (event.mods.isRightButtonDown())
     {
+        // Right-click: retarget / remove menu. Capture the panel (outlives
+        // this slot) plus the ids, not `this`.
         const int tid = trackId;
         const int sidx = sendIndex;
         juce::PopupMenu menu;
+        menu.addItem(juce::PopupMenu::Item("Retarget...")
+                         .setAction([&panel = owner, tid, sidx]
+                         {
+                             panel.showSendMenu(tid, sidx);
+                         }));
         menu.addItem(juce::PopupMenu::Item("Remove Send")
                          .setAction([&panel = owner, tid, sidx]
                          {
@@ -263,7 +298,8 @@ void MixerPanel::TrackStrip::SendSlot::mouseDown(const juce::MouseEvent& event)
         return;
     }
 
-    owner.showSendMenu(trackId, sendIndex);
+    // Left-click: the send control popup (gain + pan, UiDesign.md §5.9).
+    owner.showSendControlPopup(trackId, sendIndex, getScreenBounds());
 }
 
 MixerPanel::AddButton::AddButton()

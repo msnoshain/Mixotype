@@ -328,6 +328,172 @@ void MixerPanel::ValueReadout::startEditing()
                  });
 }
 
+//==============================================================================
+// Send control popup (UiDesign.md §5.9): gain + pan for one send, shown in a
+// CallOutBox anchored at the send slot. Both sliders write the send's own
+// heap atomics (Track::setSendVolume/setSendPan), so no graph rebuild is
+// involved; the 30 Hz timer re-projects the engine state, keeping the popup
+// correct when RPC / automation change the send while it is open.
+
+MixerPanel::SendControlPopup::SendControlPopup(int tid, int sidx, MixerPanel& panelOwner)
+    : trackId(tid), sendIndex(sidx), owner(panelOwner)
+{
+    setSize(preferredWidth, preferredHeight);
+
+    // Title: "Send to <target>" — resolves the target name live so a rename
+    // made before opening shows the current name.
+    juce::String targetName = "?";
+    if (auto* t = owner.engine.getTrack(trackId))
+    {
+        const auto targets = t->getSendTargets();
+        if (sendIndex >= 0 && sendIndex < (int) targets.size())
+        {
+            const int target = targets[sendIndex];
+            if (target == -1)
+                targetName = "Master";
+            else if (auto* targetTrack = owner.engine.getTrack(target))
+                targetName = targetTrack->getName();
+        }
+    }
+    titleLabel.setText("Send to " + targetName, juce::dontSendNotification);
+    titleLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs, juce::Font::bold));
+    titleLabel.setMinimumHorizontalScale(1.0f);
+    titleLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
+    addAndMakeVisible(titleLabel);
+
+    // Row labels (13px secondary, like the slot text).
+    gainLabel.setText("Gain", juce::dontSendNotification);
+    gainLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs));
+    gainLabel.setMinimumHorizontalScale(1.0f);
+    gainLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
+    addAndMakeVisible(gainLabel);
+    panLabel.setText("Pan", juce::dontSendNotification);
+    panLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs));
+    panLabel.setMinimumHorizontalScale(1.0f);
+    panLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
+    addAndMakeVisible(panLabel);
+
+    // Gain slider: the normalized dB position of the mixer fader
+    // (normalizedToGain, GainConversions) in horizontal form; the standard
+    // LAF's left-growing accent fill is the spec'd horizontal slider (§5.4).
+    gainSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    gainSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    gainSlider.setRange(0.0, 1.0, 0.0);
+    ProjectManager::attachUndoGesture(gainSlider, owner.projectManager, undoScope);
+    gainSlider.onValueChange = [this]
+    {
+        if (auto* t = owner.engine.getTrack(trackId))
+            t->setSendVolume(sendIndex, normalizedToGain((float) gainSlider.getValue()));
+    };
+    addAndMakeVisible(gainSlider);
+
+    // Pan slider: centred linear slider with the centre tick (same LAF as
+    // the mixer pan).
+    panLookAndFeel = std::make_unique<PanSliderLookAndFeel>();
+    panSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    panSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    panSlider.setRange(-1.0, 1.0, 0.01);
+    panSlider.setDoubleClickReturnValue(true, 0.0);
+    panSlider.setLookAndFeel(panLookAndFeel.get());
+    ProjectManager::attachUndoGesture(panSlider, owner.projectManager, undoScope);
+    panSlider.onValueChange = [this]
+    {
+        if (auto* t = owner.engine.getTrack(trackId))
+            t->setSendPan(sendIndex, (float) panSlider.getValue());
+    };
+    addAndMakeVisible(panSlider);
+
+    // Double-click-editable readouts (same handlers as the mixer's pan/fader
+    // readouts, UiDesign.md §8.2).
+    gainValue.setEditHandlers(
+        [this]
+        {
+            auto* t = owner.engine.getTrack(trackId);
+            return t != nullptr ? UiHelpers::formatFaderValue(t->getSendVolume(sendIndex))
+                                : juce::String("-inf");
+        },
+        [this](const juce::String& text)
+        {
+            float gain;
+            if (!UiHelpers::parseFaderInput(text, gain))
+                return false;
+            ProjectManager::UndoScope scope(owner.projectManager);
+            if (auto* t = owner.engine.getTrack(trackId))
+                t->setSendVolume(sendIndex, gain);
+            return true;
+        });
+    addAndMakeVisible(gainValue);
+    panValue.setEditHandlers(
+        [this]
+        {
+            auto* t = owner.engine.getTrack(trackId);
+            return t != nullptr ? UiHelpers::formatPanValue(t->getSendPan(sendIndex))
+                                : juce::String("C");
+        },
+        [this](const juce::String& text)
+        {
+            float pan;
+            if (!UiHelpers::parsePanInput(text, pan))
+                return false;
+            ProjectManager::UndoScope scope(owner.projectManager);
+            if (auto* t = owner.engine.getTrack(trackId))
+                t->setSendPan(sendIndex, pan);
+            return true;
+        });
+    addAndMakeVisible(panValue);
+
+    startTimerHz(30);
+}
+
+void MixerPanel::SendControlPopup::resized()
+{
+    // Compact layout: 8px padding, 20px title row, then two 24px control rows
+    // (40px label | slider | 44px readout), 8px gaps.
+    auto area = getLocalBounds().reduced(8);
+    titleLabel.setBounds(area.removeFromTop(20));
+    area.removeFromTop(MixotypeLookAndFeel::space2);
+
+    auto gainRow = area.removeFromTop(24);
+    gainLabel.setBounds(gainRow.removeFromLeft(40));
+    gainRow.removeFromLeft(MixotypeLookAndFeel::space2);
+    gainValue.setBounds(gainRow.removeFromRight(44));
+    gainSlider.setBounds(gainRow);
+    area.removeFromTop(MixotypeLookAndFeel::space2);
+
+    auto panRow = area.removeFromTop(24);
+    panLabel.setBounds(panRow.removeFromLeft(40));
+    panRow.removeFromLeft(MixotypeLookAndFeel::space2);
+    panValue.setBounds(panRow.removeFromRight(44));
+    panSlider.setBounds(panRow);
+}
+
+void MixerPanel::SendControlPopup::timerCallback()
+{
+    // The sliders/readouts are a projection of the engine state (Agents.md
+    // §2.4): RPC, automation or the readout editors can change the send while
+    // the popup is open, so re-project every tick like the mixer strips do.
+    // setValue with dontSendNotification does not fight an in-progress drag:
+    // the engine echoes back exactly what the drag wrote (normalizedToGain /
+    // gainToNormalized are exact inverses).
+    auto* t = owner.engine.getTrack(trackId);
+    if (t == nullptr)
+        return;
+    gainSlider.setValue(gainToNormalized(t->getSendVolume(sendIndex)),
+                        juce::dontSendNotification);
+    panSlider.setValue(t->getSendPan(sendIndex), juce::dontSendNotification);
+    gainValue.updateText(UiHelpers::formatFaderValue(t->getSendVolume(sendIndex)));
+    panValue.updateText(UiHelpers::formatPanValue(t->getSendPan(sendIndex)));
+}
+
+void MixerPanel::showSendControlPopup(int trackId, int sendIndex,
+                                      const juce::Rectangle<int>& anchorBounds)
+{
+    // parentComponent is nullptr so the CallOutBox becomes a desktop window:
+    // the slots live in scrollable, buffered containers that would clip it.
+    auto popup = std::make_unique<SendControlPopup>(trackId, sendIndex, *this);
+    juce::CallOutBox::launchAsynchronously(std::move(popup), anchorBounds, nullptr);
+}
+
 MixerPanel::TrackStrip::TrackStrip(int trackId_, MixerPanel& panelOwner)
     : trackId(trackId_), owner(panelOwner)
 {
@@ -653,6 +819,16 @@ void MixerPanel::TrackStrip::updateFromTrack()
         const bool bypassed = track->isPluginBypassed(i);
         if (insertSlots[i]->bypassBtn.getToggleState() != bypassed)
             insertSlots[i]->bypassBtn.setToggleState(bypassed, juce::dontSendNotification);
+    }
+
+    // Same projection rule for the send LEDs: mute can change through RPC,
+    // automation or the send-control popup, so each LED is re-synced from the
+    // engine every tick.
+    for (int i = 0; i < sendSlots.size(); ++i)
+    {
+        const bool muted = track->isSendMuted(i);
+        if (sendSlots[i]->sendLed.getToggleState() != muted)
+            sendSlots[i]->sendLed.setToggleState(muted, juce::dontSendNotification);
     }
 
     nameLabel.setText(track->getName(), juce::dontSendNotification);

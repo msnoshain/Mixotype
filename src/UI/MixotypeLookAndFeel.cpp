@@ -475,6 +475,31 @@ void MixotypeLookAndFeel::drawProgressBar(juce::Graphics& g, juce::ProgressBar&,
     }
 }
 
+void MixotypeLookAndFeel::drawCallOutBoxBackground(juce::CallOutBox& box, juce::Graphics& g,
+                                                   const juce::Path& path, juce::Image& cachedImage)
+{
+    // CallOutBox popups (UiDesign.md §2.1 --bg-elevated): the default V4
+    // colour scheme's light widgetBackground would paint a light box around
+    // the dark content. Drop shadow + elevated surface + 1px default border
+    // (same popup treatment as the tooltips, §8.5).
+    if (cachedImage.isNull())
+    {
+        cachedImage = { juce::Image::ARGB, box.getWidth(), box.getHeight(), true,
+                        *g.getInternalContext().getPreferredImageTypeForTemporaryImages() };
+        cachedImage.setBackupEnabled(false);
+        juce::Graphics g2(cachedImage);
+        juce::DropShadow(juce::Colours::black.withAlpha(0.7f), 8, { 0, 2 }).drawForPath(g2, path);
+    }
+
+    g.setColour(juce::Colours::black);
+    g.drawImageAt(cachedImage, 0, 0);
+
+    g.setColour(elevatedColour);
+    g.fillPath(path);
+    g.setColour(borderColour);
+    g.strokePath(path, juce::PathStrokeType(1.0f));
+}
+
 bool MixotypeLookAndFeel::areScrollbarButtonsVisible()
 {
     // §5.6: no up/down or left/right arrow buttons

@@ -558,6 +558,15 @@ void Engine::updateAutomation()
                         target.volume->store(curve->getGainValueAtTime(static_cast<double>(currentPos)),
                                              std::memory_order_relaxed);
 
+                // Send pan shares the track-pan semantics: curve values are
+                // normalised 0..1 with 0.5 = centre, mapped onto -1..1.
+                if (const auto* curve = automation.findCurve(trackId, target.panParamId))
+                    if (curve->getNumPoints() > 0)
+                        target.pan->store(static_cast<float>(
+                                              curve->getValueAtTime(static_cast<double>(currentPos))
+                                              * 2.0 - 1.0),
+                                          std::memory_order_relaxed);
+
                 if (const auto* curve = automation.findCurve(trackId, target.muteParamId))
                     if (curve->getNumPoints() > 0)
                         target.muted->store(curve->getValueAtTime(static_cast<double>(currentPos)) >= 0.5f,
@@ -604,7 +613,6 @@ juce::String automationParamDisplayName(Engine& engine, Track& track,
         if (parts.size() >= 3)
         {
             const int sendIndex = parts[1].getIntValue();
-            const bool isVolume = parts[2] == "volume";
             const auto views = track.getSendEntryViews();
             if (sendIndex >= 0 && sendIndex < (int) views.size())
             {
@@ -617,8 +625,16 @@ juce::String automationParamDisplayName(Engine& engine, Track& track,
                 else
                     targetName = "?";
 
-                return "Send " + juce::String(sendIndex + 1) + " (" + targetName + ")"
-                       + (isVolume ? " Volume" : " Mute");
+                // Suffix by the param kind: Volume / Pan / Mute.
+                juce::String suffix;
+                if (parts[2] == "volume")
+                    suffix = " Volume";
+                else if (parts[2] == "pan")
+                    suffix = " Pan";
+                else
+                    suffix = " Mute";
+
+                return "Send " + juce::String(sendIndex + 1) + " (" + targetName + ")" + suffix;
             }
         }
         return paramId;

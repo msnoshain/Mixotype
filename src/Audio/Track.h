@@ -110,7 +110,7 @@ public:
     // A send copies the track's signal (post plugin chain, pre fader) into
     // another destination: -1 = master, or a group track's id. The engine
     // validates destinations and rejects cycles. Each send carries its own
-    // volume and mute, both as heap-allocated atomics so the graph's
+    // volume, pan and mute, all as heap-allocated atomics so the graph's
     // SendLevelNode can reference them (graveyard pattern, like PluginEntry).
     struct SendEntry
     {
@@ -120,18 +120,21 @@ public:
         SendEntry(SendEntry&& other) noexcept
             : targetId(other.targetId),
               volume(std::move(other.volume)),
+              pan(std::move(other.pan)),
               muted(std::move(other.muted))
         {}
         SendEntry& operator= (SendEntry&& other) noexcept
         {
             targetId = other.targetId;
             volume = std::move(other.volume);
+            pan = std::move(other.pan);
             muted = std::move(other.muted);
             return *this;
         }
 
         int targetId = -1;
         std::unique_ptr<std::atomic<float>> volume;  // 0..2, heap so nodes can hold it
+        std::unique_ptr<std::atomic<float>> pan;     // -1..1 (left..right), same as Track::pan
         std::unique_ptr<std::atomic<bool>> muted;
     };
 
@@ -139,11 +142,15 @@ public:
     bool removeSend(int index, juce::int64 currentBlockCount);
     bool removeSendsTo(int targetId, juce::int64 currentBlockCount);
     bool setSendTarget(int index, int targetId);
-    // Per-send level / mute (control threads; the graph's SendLevelNode and the
-    // automation snapshot read the same heap atomics). Returns false when the
-    // index is out of range.
+    // Per-send level / pan / mute (control threads; the graph's SendLevelNode
+    // and the automation snapshot read the same heap atomics). Returns false
+    // when the index is out of range.
     bool setSendVolume(int index, float volume);
+    float getSendVolume(int index) const;
+    bool setSendPan(int index, float pan);
+    float getSendPan(int index) const;
     bool setSendMute(int index, bool muted);
+    bool isSendMuted(int index) const;
     std::vector<int> getSendTargets() const;
     // Read-only view of the send entries (control threads, controlLock held).
     // The pointers reference the owning entries' heap atomics; they stay valid
@@ -153,6 +160,7 @@ public:
     {
         int targetId = -1;
         const std::atomic<float>* volume = nullptr;
+        const std::atomic<float>* pan = nullptr;
         const std::atomic<bool>* muted = nullptr;
     };
     std::vector<SendEntryView> getSendEntryViews() const;
@@ -403,6 +411,7 @@ private:
     std::vector<juce::String> enabledAutomationParams;
     juce::String selectedAutomationParam; // empty = <None>
     std::vector<std::unique_ptr<std::atomic<float>>> sendVolumeGraveyard;
+    std::vector<std::unique_ptr<std::atomic<float>>> sendPanGraveyard;
     std::vector<std::unique_ptr<std::atomic<bool>>> sendMuteGraveyard;
     juce::int64 sendGraveyardClearAfterBlock = 0;
 

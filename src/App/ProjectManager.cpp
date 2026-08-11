@@ -1126,11 +1126,23 @@ juce::ValueTree ProjectManager::buildProjectTree() const
         for (const auto& entry : track->getPostFaderPluginEntries())
             appendPlugin(entry, "post");
 
-        // Sends (post-plugins / pre-fader taps)
-        for (int sendTarget : track->getSendTargets())
+        // Sends (post-plugins / pre-fader taps). Each send carries its own
+        // target plus level/pan/mute (the send-control popup edits them, so
+        // they must survive save/load and undo snapshots like the track
+        // parameters above).
+        for (const auto& view : track->getSendEntryViews())
         {
             juce::ValueTree sendNode(sendTag);
-            sendNode.setProperty("target", sendTarget, nullptr);
+            sendNode.setProperty("target", view.targetId, nullptr);
+            sendNode.setProperty("volume", view.volume != nullptr
+                                               ? view.volume->load(std::memory_order_relaxed)
+                                               : 1.0f, nullptr);
+            sendNode.setProperty("pan", view.pan != nullptr
+                                            ? view.pan->load(std::memory_order_relaxed)
+                                            : 0.0f, nullptr);
+            sendNode.setProperty("muted", view.muted != nullptr
+                                              ? (view.muted->load(std::memory_order_relaxed) ? 1 : 0)
+                                              : 0, nullptr);
             trackNode.appendChild(sendNode, nullptr);
         }
 
@@ -1395,8 +1407,23 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
                 continue;
 
             const int target = static_cast<int>(sendNode.getProperty("target", -1));
-            if (engine.addSendToTrack(id, target) < 0)
+            const int index = engine.addSendToTrack(id, target);
+            if (index < 0)
+            {
                 MIXO_LOG("project: send skipped (track " << id << " -> " << target << ")");
+                continue;
+            }
+            // Restore the per-send level/pan/mute (old projects default to
+            // volume 1.0 / pan centre / unmuted via getProperty defaults).
+            if (auto* restored = engine.getTrack(id))
+            {
+                restored->setSendVolume(index, static_cast<float>(
+                    sendNode.getProperty("volume", 1.0)));
+                restored->setSendPan(index, static_cast<float>(
+                    sendNode.getProperty("pan", 0.0)));
+                restored->setSendMute(index, static_cast<int>(
+                    sendNode.getProperty("muted", 0)) != 0);
+            }
         }
     }
 

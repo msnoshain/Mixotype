@@ -5,7 +5,7 @@
 
 // A small tree picker listing all automatable parameters of one track,
 // grouped into three categories: Basic (volume / pan / mute), Inserts (each
-// plugin's parameters) and Sends (each send's volume / mute). Leaf rows show
+// plugin's parameters) and Sends (each send's volume / pan / mute). Leaf rows show
 // a check box reflecting whether the parameter is already enabled; clicking
 // a row toggles it and reports the change via onToggle(paramId, enabled).
 // The picker itself is a snapshot: the enabled set is captured at open time,

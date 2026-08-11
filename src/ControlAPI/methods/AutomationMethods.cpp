@@ -116,8 +116,8 @@ namespace
     };
 
     // Enumerates every automatable parameter of one track: the three base
-    // parameters, every plugin parameter and every send's volume/mute. The
-    // display names reuse the UI's automationParamDisplayName (Engine.h).
+    // parameters, every plugin parameter and every send's volume/pan/mute.
+    // The display names reuse the UI's automationParamDisplayName (Engine.h).
     class AutomationGetParamsMethod final : public RpcMethod
     {
         juce::var execute(ExecutionContext& ctx, const Params& p) override
@@ -158,7 +158,7 @@ namespace
             const int numSends = track->getNumSends();
             for (int sendIndex = 0; sendIndex < numSends; ++sendIndex)
             {
-                for (const char* suffix : {"volume", "mute"})
+                for (const char* suffix : {"volume", "pan", "mute"})
                 {
                     juce::DynamicObject::Ptr param(new juce::DynamicObject());
                     const juce::String paramId = "send:" + juce::String(sendIndex) + ":" + suffix;

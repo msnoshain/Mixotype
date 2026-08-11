@@ -226,6 +226,13 @@ public:
                                     int titleSpaceX, int titleSpaceW,
                                     const juce::Image* icon,
                                     bool drawTitleTextOnLeft) override;
+
+    // CallOutBox popup surface (UiDesign.md §2.1 --bg-elevated): the default
+    // V4 colour scheme's light widgetBackground would paint a light box
+    // around the dark content. Used by the plugin browser, the automation
+    // param picker and the send control popup (§5.9).
+    void drawCallOutBoxBackground(juce::CallOutBox& box, juce::Graphics& g,
+                                  const juce::Path& path, juce::Image& cachedImage) override;
     juce::Button* createDocumentWindowButton(int buttonType) override;
 
     // Title-bar close button: square, transparent at rest (X in the secondary colour), with a

@@ -254,8 +254,10 @@ private:
     struct SendAutomationTarget
     {
         std::atomic<float>* volume = nullptr;  // SendEntry::volume.get()
+        std::atomic<float>* pan = nullptr;     // SendEntry::pan.get()
         std::atomic<bool>* muted = nullptr;    // SendEntry::muted.get()
         juce::String volumeParamId;            // "send:<i>:volume" prebuilt
+        juce::String panParamId;               // "send:<i>:pan" prebuilt
         juce::String muteParamId;              // "send:<i>:mute" prebuilt
     };
 

@@ -708,6 +708,7 @@ int Track::addSend(int targetId)
     SendEntry entry;
     entry.targetId = targetId;
     entry.volume = std::make_unique<std::atomic<float>>(1.0f);
+    entry.pan = std::make_unique<std::atomic<float>>(0.0f);
     entry.muted = std::make_unique<std::atomic<bool>>(false);
     sends.push_back(std::move(entry));
     return static_cast<int>(sends.size()) - 1;
@@ -722,6 +723,7 @@ bool Track::removeSend(int index, juce::int64 currentBlockCount)
     // The graph's old render sequence may still hold a SendLevelNode
     // referencing these atomics, so retire them lazily (graveyard).
     sendVolumeGraveyard.push_back(std::move(sends[index].volume));
+    sendPanGraveyard.push_back(std::move(sends[index].pan));
     sendMuteGraveyard.push_back(std::move(sends[index].muted));
     sendGraveyardClearAfterBlock = currentBlockCount + 2;
     sends.erase(sends.begin() + index);
@@ -737,6 +739,31 @@ bool Track::setSendVolume(int index, float volume)
     return true;
 }
 
+float Track::getSendVolume(int index) const
+{
+    const juce::ScopedLock lock(controlLock);
+    if (isValidIndex(index, sends.size()))
+        return sends[index].volume->load(std::memory_order_relaxed);
+    return 1.0f;
+}
+
+bool Track::setSendPan(int index, float pan)
+{
+    const juce::ScopedLock lock(controlLock);
+    if (!isValidIndex(index, sends.size()))
+        return false;
+    sends[index].pan->store(juce::jlimit(-1.0f, 1.0f, pan), std::memory_order_relaxed);
+    return true;
+}
+
+float Track::getSendPan(int index) const
+{
+    const juce::ScopedLock lock(controlLock);
+    if (isValidIndex(index, sends.size()))
+        return sends[index].pan->load(std::memory_order_relaxed);
+    return 0.0f;
+}
+
 bool Track::setSendMute(int index, bool muted)
 {
     const juce::ScopedLock lock(controlLock);
@@ -744,6 +771,14 @@ bool Track::setSendMute(int index, bool muted)
         return false;
     sends[index].muted->store(muted, std::memory_order_relaxed);
     return true;
+}
+
+bool Track::isSendMuted(int index) const
+{
+    const juce::ScopedLock lock(controlLock);
+    if (isValidIndex(index, sends.size()))
+        return sends[index].muted->load(std::memory_order_relaxed);
+    return false;
 }
 
 bool Track::removeSendsTo(int targetId, juce::int64 currentBlockCount)
@@ -755,6 +790,7 @@ bool Track::removeSendsTo(int targetId, juce::int64 currentBlockCount)
     for (auto e = it; e != sends.end(); ++e)
     {
         sendVolumeGraveyard.push_back(std::move(e->volume));
+        sendPanGraveyard.push_back(std::move(e->pan));
         sendMuteGraveyard.push_back(std::move(e->muted));
     }
     if (removed)
@@ -788,7 +824,7 @@ std::vector<Track::SendEntryView> Track::getSendEntryViews() const
     std::vector<SendEntryView> views;
     views.reserve(sends.size());
     for (const auto& s : sends)
-        views.push_back({ s.targetId, s.volume.get(), s.muted.get() });
+        views.push_back({ s.targetId, s.volume.get(), s.pan.get(), s.muted.get() });
     return views;
 }
 
@@ -946,6 +982,7 @@ void Track::flushRetired(juce::int64 currentBlockCount)
     if (!sendVolumeGraveyard.empty() && currentBlockCount >= sendGraveyardClearAfterBlock)
     {
         sendVolumeGraveyard.clear();
+        sendPanGraveyard.clear();
         sendMuteGraveyard.clear();
     }
 }

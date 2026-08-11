@@ -42,6 +42,11 @@ public:
     // Pops the send destination list for a track. sendIndex -1 adds a new
     // send; otherwise it retargets (or removes) the given slot.
     void showSendMenu(int trackId, int sendIndex);
+    // Pops the send control dialog (gain + pan) anchored at a send slot
+    // (UiDesign.md §5.9). The popup edits the send's own atomics, so it is
+    // engine-state projected at 30 Hz like every other control.
+    void showSendControlPopup(int trackId, int sendIndex,
+                              const juce::Rectangle<int>& anchorBounds);
     void rebuildStrips();
     // Relayouts all strips without rebuilding them (used while dragging a
     // splitter, whose component must survive the relayout).
@@ -238,6 +243,40 @@ private:
         std::function<bool(const juce::String&)> onCommit;
     };
 
+    // Send control dialog (UiDesign.md §5.9): the CallOutBox content shown
+    // when a send slot is clicked. A gain slider (same dB taper as the mixer
+    // fader) and a pan slider, each with a double-click-editable readout, all
+    // bound to the send's own atomics through the engine with one undo gesture
+    // per drag / edit. A 30 Hz timer re-projects the engine state, so RPC /
+    // automation changes while the popup is open are reflected.
+    class SendControlPopup : public juce::Component, public juce::Timer
+    {
+    public:
+        SendControlPopup(int trackId, int sendIndex, MixerPanel& panelOwner);
+        void resized() override;
+        void timerCallback() override;
+
+        // Fixed content size the CallOutBox uses for its popup.
+        static constexpr int preferredWidth = 220;
+        static constexpr int preferredHeight = 100;
+
+    private:
+        int trackId;
+        int sendIndex;
+        MixerPanel& owner;
+
+        juce::Label titleLabel;
+        juce::Label gainLabel;
+        juce::Slider gainSlider;
+        ValueReadout gainValue;
+        juce::Label panLabel;
+        juce::Slider panSlider;
+        ValueReadout panValue;
+        // Declared before the slider it styles (destruction order).
+        std::unique_ptr<juce::LookAndFeel> panLookAndFeel;
+        std::unique_ptr<ProjectManager::UndoScope> undoScope;
+    };
+
     // Shared fader + pan wiring for both strip types (track strips / master):
     // dB-tapered volume fader (normalizedToGain, GainConversions), centred
     // pan slider and the two value readouts, all bound to the engine through
@@ -298,8 +337,9 @@ private:
         int lastSyncedTarget = -2;
 
         // Sends: the "+" button pops the destination list (via the panel's
-        // showSendMenu); each slot pops the same list to retarget it, plus a
-        // remove entry.
+        // showSendMenu); each slot's LED toggles its mute, left-click opens
+        // the send control popup (showSendControlPopup, gain + pan) and the
+        // right-click menu retargets or removes it.
         juce::String targetNameFor(int target) const;
         void rebuildSendSlots();
 
@@ -325,6 +365,11 @@ private:
             int trackId;
             int sendIndex;
             MixerPanel& owner;
+            // Send on/off LED (UiDesign.md §5.9, same dot as the insert
+            // bypass): green when the send is ACTIVE, dimmed when muted. The
+            // toggle state keeps meaning "muted" (ON = muted), matching the
+            // engine sync and the BypassDot drawing (lit when OFF).
+            BypassDot sendLed;
             juce::Label sendLabel;
         };
 

@@ -24,9 +24,9 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 
 ### 1.1 核心能力
 
-- **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益）；音量/声像/静音/独奏（全局 solo 生效）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/静音）；循环播放（loop 回绕）；**播放到达时间轴末端（工程时长+1 分钟，音频线程从不可变快照推导）自动停止**；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道与音频路由**：`Track::Type::Group` 不承载片段、仅作路由目标；每轨输出可路由到任一编组轨道/master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendLevelNode` 应用**每发送独立音量/静音**；图自动求和与拓扑排序
+- **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益）；音量/声像/静音/独奏（全局 solo 生效）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/声像/静音）；循环播放（loop 回绕）；**播放到达时间轴末端（工程时长+1 分钟，音频线程从不可变快照推导）自动停止**；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道与音频路由**：`Track::Type::Group` 不承载片段、仅作路由目标；每轨输出可路由到任一编组轨道/master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendLevelNode` 应用**每发送独立音量/声像/静音**；图自动求和与拓扑排序
 - **插件宿主**：VST3 扫描（子进程 + 缓存 + 黑名单）、加载、参数读写、旁路、链内排序（上移/下移）、浮动编辑器窗口
-- **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 78 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域、`project.getLoadStatus` 后台加载状态查询）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/静音经 `Track::setSendVolume/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
+- **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 79 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域、`project.getLoadStatus` 后台加载状态查询）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/声像/静音经 `Track::setSendVolume/setSendPan/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
 - **音频监听**：lock-free 环形缓冲，AI 进程可实时读取主输出
 - **工程管理**：**工程目录模式**（`Name/Name.mxp` + `Audio/` 原始素材副本 + `Cache/` SRC 缓存）保存/加载（含 loop/拍号/片段淡化）、**基于快照的 Undo/Redo**、未保存提示、音频导入（**自动 SRC 到播放采样率**；拖放导入为**骨架 clip + 后台 worker 并行加载**，见 §4.3）/导出（范围/位深/采样率可选）、**新建工程对话框**（采样率/位深/拷贝策略）与**自动设备采样率切换**
 - **UI**（结构概览；全部视觉/控件规格以 [UiDesign.md](UiDesign.md) 为唯一权威）：深色主题，**全部颜色/字体/间距/布局 token 集中在 `MixotypeLookAndFeel`**——主题色改 `accentColour` 一处即整体换主题（辅助色计算派生，UiDesign.md §9.4）；主界面分区与各面板规格见 UiDesign.md §6。独立窗体为自定义风格 ChromeWindow 家族（非原生标题栏 DocumentWindow：偏好设置/新建工程/导出/消息对话框/删除自动化曲线窗口），插件编辑器与混音台浮动窗口为真实顶层窗口 PluginWindow/MixerWindow（始终置顶、不进任务栏、未处理按键转发主窗体），进度对话框 ProgressDialog 为无关闭按钮的模态变体（工程打开加载插件/导出时显示进度），规格见 UiDesign.md §5.13/§5.13b/§5.13c/§5.13d。全 UI 使用 MiSans 字体、产品图标 `logo.png` 双通道分发（exe 平台图标经 CMake `ICON_BIG` 配置期生成 + UI 绘制用运行目录副本惰性加载），均为运行目录资源文件、缺失回退，见 UiDesign.md §3.1/§7.4。核心交互：启动开屏页（`StartupSequence` 状态机：音频设备→引擎→插件扫描）、双状态主界面（欢迎页/DAW 面板）、编排视图（片段编辑、自动化包络线编辑、循环区、文件拖放导入——骨架 clip 异步加载）、混音台（固定 94px 轨道条、insert/send 分割条）、轨道列表、插件浏览器、走带栏、全局快捷键
@@ -75,7 +75,7 @@ src/
 │   ├── TrackProcessor.h          # Track 的图包装节点（含播放位置指针，片段混音）
 │   ├── TrackGainNode.h           # 每轨推子节点：volume/pan + 输出电平表（窗口 RMS 计量，推子后插件链在其后取信号）
 │   ├── PluginProcessorNode.h     # 插件实例的图包装节点（含旁路标志指针）
-│   └── SendLevelNode.h           # 每发送增益/静音节点（读 SendEntry 原子，平滑增益）
+│   └── SendLevelNode.h           # 每发送增益/声像/静音节点（读 SendEntry 原子，平滑增益/声像）
 ├── PluginHost/                   # 插件扫描与实例化
 │   ├── PluginScanner.h/cpp       # 插件发现：子进程扫描 + XML 缓存 + 黑名单
 │   ├── PluginFactory.h/cpp       # 插件实例化（按路径/ID/描述）
@@ -88,7 +88,7 @@ src/
 │   ├── MethodRegistry.h          # 方法名 → RpcMethod 注册表（构造时注册，重复注册断言）
 │   ├── ExecutionContext.h/cpp    # 依赖注入（Engine/PluginFactory/ProjectManager/设备/监听）+ requireTrack 等资源助手
 │   ├── Methods.h                 # 各域注册函数声明
-│   ├── methods/                  # 按域分组的方法实现（每方法一个 RpcMethod 子类 + 注册一行；9 域 78 方法）
+│   ├── methods/                  # 按域分组的方法实现（每方法一个 RpcMethod 子类 + 注册一行；9 域 79 方法）
 │   │   ├── ProjectMethods.cpp        ├── HistoryMethods.cpp
 │   │   ├── TransportMethods.cpp      ├── TrackMethods.cpp
 │   │   ├── ClipMethods.cpp           ├── PluginMethods.cpp
@@ -264,7 +264,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 2. `Engine::retiredTrackArrays` — 旧的轨道指针快照（`rebuildTrackSnapshot`；快照含自动化目标数组 `automationSnapshots`——插件参数指针与发送原子指针，随快照一起延迟销毁）
 3. `Track::retiredClipLists` — 旧的 Clip 快照（`swapClipList`）
 4. `Track::pluginGraveyard` + `bypassGraveyard` — 被移除的插件实例**及其旁路标志**（包装节点仍引用标志）
-5. `Track::sendVolumeGraveyard` + `sendMuteGraveyard` — 被移除发送的音量/静音原子（`SendLevelNode` 与自动化快照仍引用）
+5. `Track::sendVolumeGraveyard` + `sendPanGraveyard` + `sendMuteGraveyard` — 被移除发送的音量/声像/静音原子（`SendLevelNode` 与自动化快照仍引用）
 
 **必须遵守**：交换出的旧指针**一律进回收站延迟销毁，绝不立即 delete**——即使它就是控制侧当前副本。音频线程每 block 起始 load 一次指针并持续渲染整个 block；交换后立即删除旧指针会在音频线程处理中途造成 use-after-free 崩溃。即时删除只允许用于**从未发布给音频线程**的初始副本（如 `controlTrackArray` 首次交换前的空数组）。回收站统一由 `flushRetired` 在 block 计数超过阈值后销毁（阈值 = 交换时计数 + 2）。
 
@@ -288,13 +288,13 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 
 ### 4.5 自动化系统
 
-- 每条曲线 `(trackId, paramId) → AutomationCurve`（有序点列，插值：**音量类曲线**（`"volume"`、`"send:<i>:volume"`）在 dB 位置空间插值 `AutomationCurve::interpolateGain`——与编排视图包络线的 dB Y 轴一致，屏幕上的一条直线段即 dB 位置空间线性，播放增益精确落在所画折线上；**其余参数**（pan/mute/插件参数/发送静音）线性插值 `AutomationCurve::interpolate`）。paramId 取值：`"volume"`/`"pan"`/`"mute"`（轨道基础参数）、`"plugin:<i>:<p>"`（推子前链第 i 个插件的第 p 个参数）、`"postfader:<i>:<p>"`（推子后链第 i 个插件的第 p 个参数）、`"send:<i>:volume"`/`"send:<i>:mute"`（第 i 个发送的音量/静音）。
+- 每条曲线 `(trackId, paramId) → AutomationCurve`（有序点列，插值：**音量类曲线**（`"volume"`、`"send:<i>:volume"`）在 dB 位置空间插值 `AutomationCurve::interpolateGain`——与编排视图包络线的 dB Y 轴一致，屏幕上的一条直线段即 dB 位置空间线性，播放增益精确落在所画折线上；**其余参数**（pan/mute/插件参数/发送静音/发送声像）线性插值 `AutomationCurve::interpolate`）。paramId 取值：`"volume"`/`"pan"`/`"mute"`（轨道基础参数）、`"plugin:<i>:<p>"`（推子前链第 i 个插件的第 p 个参数）、`"postfader:<i>:<p>"`（推子后链第 i 个插件的第 p 个参数）、`"send:<i>:volume"`/`"send:<i>:pan"`/`"send:<i>:mute"`（第 i 个发送的音量/声像/静音）。
 - **写路径**：RPC/UI 的 `automation.setPoint/removePoint/clear` → 入 `AudioCommandQueue` → 音频线程 block 起始 drain → `AutomationSystem::applyCommand`（SpinLock try-lock）修改 map。**音频线程是 map 唯一写者** → 控制线程读（`getCurvePoints` 持 SpinLock 拷贝）与音频线程读（免锁，因写者唯一）均安全。
 - **drain 在所有 block 执行（含传输停止时）**：UI 在停止状态下编辑曲线（双击加点/拖点/删点）必须立即可见，若只在播放分支 drain，点不会写入 map（`getCurvePoints` 读不到）。播放分支额外执行 `updateAutomation` 应用曲线。
 - **传输停止时图仍处理**（用户需求：暂停后电平表继续实时反映轨道电平——含持续发声效果器的自生噪声与实时输入）：`audioDeviceIOCallbackWithContext` 在非渲染状态下每 block 都执行 `graph.processBlock`；**片段渲染**（`Track::renderClips`）经 `TrackProcessor` 的 `(playing || rendering)` 门控在暂停时静音（冻结播放头不得原地重复渲染同一帧产生恒定音）、**设备输出与 AudioMonitor 写入**仅在播放分支（暂停时扬声器静音）、`updateAutomation`/播放头推进仅在播放分支。离线渲染（`rendering=true`，传输停止）自驱图处理，片段照常渲染。
 - try-lock 竞争失败 → 命令保留在 `Engine::pendingCommand` 单槽，下个 block 重试。
-- **应用**：`Engine::updateAutomation` 在每 block 渲染前把当前播放位置插值到目标参数——轨道原子（volume/pan/mute，`findCurve` 免锁；pan 曲线值 0..1 重映射为 -1..1，0.5=居中，与 ControlAPI 契约一致；**volume 曲线经 `getGainValueAtTime` 在 dB 位置空间插值后直接得到 `setVolume` 的线性 0..2 增益**——曲线值 0.5=0 dB 单位增益、1.0=+6 dB，播放与编辑器所画折线逐点一致，见 `Utils/GainConversions.h`）、插件参数（`AudioProcessorParameter::setValue`，JUCE 保证线程安全）、发送音量/静音原子（**发送音量与轨道音量同语义**：同样 dB 位置空间插值、曲线值 0.5=0 dB → 增益 1.0，写入 0..2 发送增益原子）。插件与发送目标不直接读 Track 的插件/发送向量（控制线程锁保护），而是经**图构建时发布的自动化目标快照**（`TrackArray::automationSnapshots`，见 §4.1/§4.2）：快照预先构建 paramId 字符串并持有参数/原子裸指针，音频线程零分配；快照随 `rebuildGraph` 与轨道数组一起原子发布，其指针生命周期由延迟回收保证。
-- **发送音量/静音**：`Track::SendEntry`（targetId + 堆分配 volume/muted 原子，graveyard 延迟销毁），图中 `SendLevelNode` 每 block 读原子经 dsp::Gain 平滑应用。
+- **应用**：`Engine::updateAutomation` 在每 block 渲染前把当前播放位置插值到目标参数——轨道原子（volume/pan/mute，`findCurve` 免锁；pan 曲线值 0..1 重映射为 -1..1，0.5=居中，与 ControlAPI 契约一致；**volume 曲线经 `getGainValueAtTime` 在 dB 位置空间插值后直接得到 `setVolume` 的线性 0..2 增益**——曲线值 0.5=0 dB 单位增益、1.0=+6 dB，播放与编辑器所画折线逐点一致，见 `Utils/GainConversions.h`）、插件参数（`AudioProcessorParameter::setValue`，JUCE 保证线程安全）、发送音量/声像/静音原子（**发送音量与轨道音量同语义**：同样 dB 位置空间插值、曲线值 0.5=0 dB → 增益 1.0，写入 0..2 发送增益原子；**发送声像与轨道声像同语义**：曲线值 0..1 重映射为 -1..1、0.5=居中，写入发送声像原子）。插件与发送目标不直接读 Track 的插件/发送向量（控制线程锁保护），而是经**图构建时发布的自动化目标快照**（`TrackArray::automationSnapshots`，见 §4.1/§4.2）：快照预先构建 paramId 字符串并持有参数/原子裸指针，音频线程零分配；快照随 `rebuildGraph` 与轨道数组一起原子发布，其指针生命周期由延迟回收保证。
+- **发送音量/声像/静音**：`Track::SendEntry`（targetId + 堆分配 volume/pan/muted 原子，graveyard 延迟销毁），图中 `SendLevelNode` 每 block 读原子经 dsp::Gain + dsp::Panner 平滑应用（与轨道推子同手法）。
 - **推子后插件参数**：与推子前插件同构，paramId 前缀 `"postfader:<i>:<p>"`；快照、曲线清理（`automationRemovePostFaderPluginCurves`/`automationSwapPostFaderPluginCurves` 命令）、`automationParamDisplayName` 均已覆盖。
 - **删除闭环（曲线清理）**：删除轨道/插件/发送、移动插件时，相关曲线的数据与启用状态必须跟随链结构变化，否则 map 里残留孤儿曲线（`plugin:<i>:`/`send:<i>:`/`postfader:<i>:` 的索引还会错位）。清理走两条路径，均为**控制线程发起**：
   - 删除编组轨道时，指向它的发送被批量移除（`Track::removeSendsTo`）——每条被删发送同样走下方闭包（`pruneAutomationParams("send", i)` + `automationRemoveSendCurves` 命令，索引从大到小逐个清理，重编号保持有效）；`clearAllTracks`（工程加载）直接调 `AutomationSystem::clearAll()`（持 SpinLock、传输停止，文档化的安全条件）。
