@@ -66,7 +66,11 @@ public:
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
     int getSelectedTrackId() const { return selectedTrackId; }
-    void selectTrack(int trackId) { selectedTrackId = trackId; repaint(); }
+    // Selects a track from outside (track list / mixer). Besides setting the
+    // selection it scrolls the lane into view when it is out of the vertical
+    // viewport (UiDesign.md §6.5); clicks inside the arrangement itself set
+    // selectedTrackId directly and never reach here.
+    void selectTrack(int trackId);
 
     // Snap grid: note divisor. 16 = 1/16 note, 8 = 1/8, 4 = 1/4, 2 = 1/2,
     // 1 = whole bar, 0 = off.

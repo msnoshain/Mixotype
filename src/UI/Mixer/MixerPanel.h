@@ -56,9 +56,17 @@ public:
     // Track-selection highlight (UiDesign.md §8.2): the strip of the selected
     // track gets a brighter background. The selection is pushed here from
     // MainContent (the arrangement view is the source of truth; MainContent
-    // syncs this panel at 30 Hz like the track panel). -1 = no selection.
+    // syncs this panel at 30 Hz like the track panel). Setting it also
+    // scrolls the strip into view when it is out of the horizontal viewport
+    // (the selection may have come from the track list or the arrangement
+    // view, where the strip is not visible). -1 = no selection.
     void setSelectedTrack(int trackId);
     int getSelectedTrackId() const { return selectedTrackId; }
+
+    // Fired when the user clicks a strip's blank area (wired to the
+    // arrangement view and the track panel, so the selection syncs
+    // bidirectionally; UiDesign.md §8.2).
+    std::function<void(int)> onTrackSelected;
 
     void setMixerHeight(int newHeight);
     int getMixerHeight() const;
@@ -509,6 +517,12 @@ private:
     // Sizes the strips container (visible width, or the strips' total width
     // when they overflow) and lays the strips out inside it.
     void layoutStrips();
+    // Brings the selected strip into the horizontal viewport: scrolls the
+    // stripsViewport the smallest amount that makes the strip fully visible
+    // (no-op when it already is). Used by setSelectedTrack — the selection
+    // may arrive from the track list or the arrangement view while the strip
+    // is scrolled out of view (UiDesign.md §6.6).
+    void scrollStripIntoView(int trackId);
 
     std::vector<std::unique_ptr<TrackStrip>> strips;
     std::unique_ptr<MasterStrip> masterStrip;

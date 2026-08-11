@@ -594,23 +594,32 @@ void MixerPanel::TrackStrip::mouseDoubleClick(const juce::MouseEvent& e)
 
 void MixerPanel::TrackStrip::mouseDown(const juce::MouseEvent& e)
 {
-    // Right-click on the strip's blank areas (the background where no widget
-    // sits: the section label rows, the level-meter column, the margins -
-    // the strip's controls handle their own clicks) pops the same track
-    // context menu as the track list rows (UiHelpers::showTrackContextMenu,
-    // UiDesign.md §6.4/§6.6): the new track is inserted below this strip's
-    // track. Capture the panel, not this strip: rebuildStrips destroys every
-    // strip, including this one, so the callback must go through the panel.
-    if (!e.mods.isRightButtonDown() || e.eventComponent != this)
+    // Blank-area clicks (the background where no widget sits: the section
+    // label rows, the level-meter column, the margins, the name area - the
+    // strip's controls handle their own clicks). Left-click selects the
+    // track, synced to the arrangement view / track list via onTrackSelected
+    // (UiDesign.md §8.2); right-click pops the same track context menu as
+    // the track list rows (UiHelpers::showTrackContextMenu, UiDesign.md
+    // §6.4/§6.6): the new track is inserted below this strip's track.
+    // Capture the panel, not this strip: rebuildStrips destroys every strip,
+    // including this one, so the callback must go through the panel.
+    if (e.eventComponent != this && e.eventComponent != &nameLabel)
         return;
 
-    UiHelpers::showTrackContextMenu(owner.engine, owner.projectManager, trackId, e,
-                                    owner.automationDeleteWindow,
-                                    [panel = &owner](Track* created)
+    if (e.mods.isRightButtonDown())
     {
-        if (created != nullptr)
-            panel->rebuildStrips();
-    });
+        UiHelpers::showTrackContextMenu(owner.engine, owner.projectManager, trackId, e,
+                                        owner.automationDeleteWindow,
+                                        [panel = &owner](Track* created)
+        {
+            if (created != nullptr)
+                panel->rebuildStrips();
+        });
+        return;
+    }
+
+    owner.setSelectedTrack(trackId);
+    if (owner.onTrackSelected) owner.onTrackSelected(trackId);
 }
 
 void MixerPanel::TrackStrip::startRename()

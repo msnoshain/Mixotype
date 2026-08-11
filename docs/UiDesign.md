@@ -485,6 +485,7 @@
   - 组合行 24px：自动化下拉框通栏（24px 高，左对齐）+ 右侧 24×22px "+" 加号按钮（8px 右边距；点击弹自动化参数选择器，替代原 Add Automation 文字按钮）；**行高 < 92px 时隐藏**（选中曲线仍在编排视图显示）
 - **逐轨道高度与 border 拖拽**：行间 border 为行上下缘各 4px 命中区（透明不自绘、鼠标上下调整指针为唯一提示，与面板宽度拖拽手柄同手法）——拖住拖拽调整高度：拖下缘调整本轨高度、拖上缘调整上方轨道高度，范围 28-320px；Ctrl+Shift+滚轮 = 统一基高缩放（保留单轨相对比例），zoom-to-fit = 全部统一（清空单轨调整）；编排视图左下角预设下拉框同 zoom-to-fit 语义（绝对高度、清空单轨调整，选项见 §6.5）。单轨高度随工程持久化进 `.mxp`（基高 + 各轨有效高度，见 ProjectFileFormat.md §2/§4，经 `ProjectManager` 视图状态回调）——**不进撤销栈**（撤销/重做不改变轨道高度与缩放）
 - 行背景：`--bg-panel`；选中行 `--accent-muted` 填充；静音行黑 30% 压暗；行底 1px `--divider`
+- **行点击选择**：点击行任意位置（色条点击区除外）选中该轨，选择与混音台/编排视图车道双向同步（`onTrackSelected` → 编排视图 `selectTrack`，30Hz 回投，见 §8.2 选择同步）；双击名称区改名
 - **空白处右键 = 添加音轨菜单**（`TrackPanel::mouseDown`）：面板背景任意空白处（含面板头）右键弹出 **Add Audio Track / Add Group Track**，选择后新建对应类型轨道并选中；行内及其子控件各自处理自己的点击，不触发该菜单。菜单内容与轨道创建逻辑**共用一处定义**（`UiHelpers::showAddTrackMenu`，内含 `addTrackMenuItems`/`createTrackFromMenuResult`）——与混音台空白处菜单（§6.6）及行右键菜单同源，各入口不可能分叉
 - **行右键菜单**（`TrackRow::mouseDown`）：**Delete Track** / **Delete Automation Curves...**，下方分割线后追加共享的 **Add Audio Track / Add Group Track**——菜单整体共用 `UiHelpers::showTrackContextMenu`（内含 `addTrackMenuItems`/`createTrackFromMenuResult` 与删除/曲线删除窗口逻辑，与混音台通道条菜单同源，见 §6.6）；选择添加项后新建对应类型轨道并**插入被右键轨的下方**（右键轨的 id 作为插入锚点，空白处菜单则为默认末端追加）且选中，删除与创建集中在同一菜单
 
@@ -522,7 +523,9 @@ Lane 高度范围 28-320px（统一基高，逐轨道高度经轨道列表 borde
 
 **空白处右键 = 添加音轨菜单**（`MixerPanel::mouseDown`）：**轨道条区未排满的留白**（strips 容器空白处，经 `stripsContainer.addMouseListener(this, false)` 转发——JUCE 鼠标事件只送达最深命中组件，不向父链冒泡）右键弹出 **Add Audio Track / Add Group Track**，选择后新建对应类型轨道并立即重建条（30Hz 同步亦会捕捉新轨）；**面板标题行与轨道条内均不触发**——标题行无处理器、各条及其子控件处理自己的点击。菜单内容与轨道创建逻辑**共用一处定义**（`UiHelpers::showAddTrackMenu`，内含 `addTrackMenuItems`/`createTrackFromMenuResult`）——与轨道列表空白处菜单（§6.4）及行/通道条菜单同源。
 
-**通道条空白处右键 = 轨道菜单**（`TrackStrip::mouseDown`）：轨道条自身空白区域（分段标签行文字区、电平表列、条内边距等未被控件覆盖处——控件及其子组件各自处理自己的点击，**不转发**控件事件）右键弹出与轨道列表行右键菜单**完全一致**的菜单：**Delete Track** / **Delete Automation Curves...** + 分割线 + **Add Audio Track / Add Group Track**——整体共用 `UiHelpers::showTrackContextMenu`（与 §6.4 行菜单同源，两处不可能分叉）；新建轨道**插入被右键条所在轨的下方**；删除/新建后条由 30Hz 同步重建。**master 条无此菜单**（master 不可删除）。**推子与声像滑块对右键无响应**（`RightClickSafeSlider`）：JUCE 滑块默认任何按键按下都会跳值到光标处，紧邻右键菜单极易误触，故右键直接忽略。
+**通道条空白处左键 = 选择轨道**（`TrackStrip::mouseDown`）：轨道条自身空白区域（分段标签行文字区、电平表列、条内边距、名称区等未被控件覆盖处——控件及其子组件各自处理自己的点击，**不转发**控件事件）左键选中该轨，选择经 `onTrackSelected` 双向同步到轨道列表行与编排视图车道（编排视图为源头，30Hz 回投，§8.2）；**master 条不可选**（无对应车道/行）。选中后该轨在编排视图/轨道列表因滚动不可见时，其 scroller 跳转显示（§8.2 选择同步）。
+
+**通道条空白处右键 = 轨道菜单**（`TrackStrip::mouseDown`）：同样空白区域右键弹出与轨道列表行右键菜单**完全一致**的菜单：**Delete Track** / **Delete Automation Curves...** + 分割线 + **Add Audio Track / Add Group Track**——整体共用 `UiHelpers::showTrackContextMenu`（与 §6.4 行菜单同源，两处不可能分叉）；新建轨道**插入被右键条所在轨的下方**；删除/新建后条由 30Hz 同步重建。**master 条无此菜单**（master 不可删除）。**推子与声像滑块对右键无响应**（`RightClickSafeSlider`）：JUCE 滑块默认任何按键按下都会跳值到光标处，紧邻右键菜单极易误触，故右键直接忽略。
 
 **Track Strip 内自上而下布局**（固定值）：
 
@@ -677,7 +680,8 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 元素 | 规范 |
 |------|------|
 | 面板头 | 24px，"MIXER" 等宽 12px SemiBold 次要色 + 底部 1px `--divider` |
-| 通道条背景 | `--bg-panel`；**选中态**（选中轨道的条——选中状态与轨道列表行/编排视图同源，经 MainContent 30Hz 投影）：`--strip-selected` 背景（§2.2，panel 微亮 + 弱 accent 调色；**仅背景区分、不加边框**） |
+| 通道条背景 | `--bg-panel`；**选中态**（选中轨道的条）：`--strip-selected` 背景（§2.2，panel 微亮 + 弱 accent 调色；**仅背景区分、不加边框**） |
+| 选择同步 | **三处点击双向同步**：轨道列表行、编排视图车道、通道条空白处（§6.6）任一处左键选中轨道后，另两处立即/30Hz 跟随（编排视图 `selectTrack` 为唯一源头，MainContent 30Hz 回投轨道列表与混音台）。**滚动跳转**：任一处选中后，另一处若因滚动未显示该轨，其 scroller 自动跳转——编排视图垂直滚动到该轨 lane（§6.5），混音台水平滚动到该条；已在视口内则不移动（`selectTrack`/`setSelectedTrack`）。**master 条不可选**（无对应车道/行） |
 | 名称区 | **条底部 24px**（轨道色背景，静音用 muted 变体）、白字 14px Bold——名称区在条底部（贴近推子，与硬件台和主流 DAW 一致；24px 与轨道列表名称文本框同高，见 §6.4） |
 | 分割条 | 4px `--bg-hover`；悬停 `--accent-muted` 35% |
 | 峰值表 | **推子左侧 12px 列**（1px 圆角、`--bg-surface` 底，高度随推子区）；**dB 对数刻度**（`peakToMeterLevel`，`GainConversions.h`）：0 dBFS = 条顶、-60 dBFS = 条底，**常用区段 0~-30 dBFS 占顶部 75%**，**顶部 20% 覆盖 0~-12 dBFS**（参考点 -6/-12/-30 dBFS 位于 0.90/0.80/0.25）——大响度素材的窗口 RMS 电平（一般低于峰值 8~10 dB）仍能进入顶部区；**检测为窗口 RMS**（`LevelDetector.h`：逐 block RMS + **20ms** 单极点平滑，接入 `TrackGainNode` 与 master 总线计量）——响应灵敏又无逐 block 抖动；填充三色带按 dBFS 参考点：绿 < -12 dBFS、黄 -12~-6 dBFS、红 ≥ -6 dBFS（红带在顶端，红/黄带各占 10%） |

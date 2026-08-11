@@ -656,6 +656,47 @@ void ArrangementView::updateScrollbars()
     verticalScroll = vScrollBar.getCurrentRangeStart();
 }
 
+void ArrangementView::selectTrack(int trackId)
+{
+    selectedTrackId = trackId;
+    repaint();
+
+    // The selection can arrive from the track list or the mixer, where the
+    // lane may be scrolled out of the viewport: bring it back (UiDesign.md
+    // §6.5). Clicks inside this view set selectedTrackId directly, so the
+    // view never scrolls itself.
+    const auto tracks = engine.getAllTracks();
+    int lane = -1;
+    for (int i = 0; i < (int) tracks.size(); ++i)
+        if (tracks[i]->getId() == trackId)
+        {
+            lane = i;
+            break;
+        }
+    if (lane < 0 || lane >= (int) laneTops.size())
+        return;
+
+    const double laneTop = laneTops[(size_t) lane];
+    const double laneBottom = laneTop + laneHeights[(size_t) lane];
+    const double viewH = (double) (contentRect().getHeight() - rulerHeight);
+    if (viewH <= 0.0)
+        return;
+
+    // Scroll the smallest amount that makes the lane fully visible: align
+    // its top when it is above the view, its bottom when it is below.
+    double newScroll = verticalScroll;
+    if (laneTop < verticalScroll)
+        newScroll = laneTop;
+    else if (laneBottom > verticalScroll + viewH)
+        newScroll = laneBottom - viewH;
+    if (newScroll == verticalScroll)
+        return;
+
+    setVScroll(newScroll);
+    resized();
+    repaint();
+}
+
 //==============================================================================
 // Zoom / navigation
 

@@ -239,6 +239,41 @@ void MixerPanel::setSelectedTrack(int trackId)
     // repaint does not reliably reach children inside the viewport).
     for (auto& strip : strips)
         strip->repaint();
+
+    // The selection can arrive from the track list or the arrangement view,
+    // where this strip may be scrolled out of the viewport: jump the
+    // horizontal scroller to it (UiDesign.md §6.6).
+    scrollStripIntoView(trackId);
+}
+
+void MixerPanel::scrollStripIntoView(int trackId)
+{
+    TrackStrip* strip = nullptr;
+    for (auto& s : strips)
+        if (s->trackId == trackId)
+        {
+            strip = s.get();
+            break;
+        }
+    if (strip == nullptr)
+        return;
+
+    // The strip's bounds are in the container's coordinates (the container
+    // is the viewport's content); the visible x-range is the viewport
+    // position + width.
+    const auto rect = strip->getBounds();
+    const int vpX = stripsViewport.getViewPositionX();
+    const int vpW = stripsViewport.getViewWidth();
+    if (rect.getX() >= vpX && rect.getRight() <= vpX + vpW)
+        return; // already fully visible
+
+    // Scroll the smallest amount that makes the strip fully visible (left
+    // edge when the strip sits left of the view, right edge when it sits
+    // right; a strip wider than the viewport aligns its left edge).
+    const int newX = rect.getWidth() <= vpW
+                         ? (rect.getX() < vpX ? rect.getX() : rect.getRight() - vpW)
+                         : rect.getX();
+    stripsViewport.setViewPosition(newX, stripsViewport.getViewPositionY());
 }
 
 void MixerPanel::timerCallback()

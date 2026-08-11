@@ -147,12 +147,21 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
     // Wire cross-panel state: selection sync, the snap grid and the
     // arrangement-view auto-follow toggle. The track panel also reads the
     // arrangement view's lane height / scroll so its rows stay glued to the
-    // lanes (frozen-column look).
+    // lanes (frozen-column look). Selection is bidirectional: a click in any
+    // panel (track list row / mixer strip blank area) drives the arrangement
+    // view, the source of truth, which propagates to the others at 30 Hz
+    // (UiDesign.md §8.2). The driven views also scroll to reveal the
+    // selected track when it is out of view (selectTrack / setSelectedTrack).
     trackPanel.setArrangementView(&arrangementView);
     trackPanel.onTrackSelected = [this](int trackId)
     {
         arrangementView.selectTrack(trackId);
         mixerPanel.setSelectedTrack(trackId);
+    };
+    mixerPanel.onTrackSelected = [this](int trackId)
+    {
+        arrangementView.selectTrack(trackId);
+        trackPanel.setSelectedTrack(trackId);
     };
 
     // Project view state (.mxp): the arrangement view's timeline zoom and
@@ -471,9 +480,11 @@ void MainContent::timerCallback()
     if (projectManager.isProjectOpen())
     {
         // Keep the track panel and mixer selection in sync with the
-        // arrangement view (the source of truth for the selection; clicks in
-        // the arrangement lanes change it directly). The mixer strips draw
-        // the accent highlight of the selected channel (UiDesign.md §8.2).
+        // arrangement view (the source of truth for the selection: clicks
+        // anywhere — arrangement lanes, track list rows, mixer strips — are
+        // reflected into it, and this loop propagates the result). The mixer
+        // strips draw the accent highlight of the selected channel
+        // (UiDesign.md §8.2).
         if (trackPanel.getSelectedTrackId() != arrangementView.getSelectedTrackId())
             trackPanel.setSelectedTrack(arrangementView.getSelectedTrackId());
         if (mixerPanel.getSelectedTrackId() != arrangementView.getSelectedTrackId())
