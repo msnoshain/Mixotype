@@ -439,7 +439,7 @@ def call(s, method, params=None, next_id=[0]):
 | `automation.getCurve` | **`trackId`**, **`paramId`** | `[{time, value}]`（time 升序） | ✅ |
 | `automation.removePoint` | **`trackId`**, **`paramId`**, **`pointIndex`** | `true`（异步） | ✅ |
 | `automation.clear` | **`trackId`**, **`paramId`** | `true`（异步） | ✅ |
-| `automation.getParams` | **`trackId`** | `[{paramId, name}]`：基础（volume/pan/mute）+ 每插件每参数 + 每发送 volume/mute；`name` 为人类可读名（如 `"Send 1 (Master) Volume"`） | ✅ 枚举优先——AI 写曲线前先列出该轨全部可自动化参数 |
+| `automation.getParams` | **`trackId`** | `[{paramId, name}]`：基础（volume/pan/mute）+ 每插件每参数 + 每发送 volume/pan/mute；`name` 为人类可读名（如 `"Send 1 (Master) Volume"`） | ✅ 枚举优先——AI 写曲线前先列出该轨全部可自动化参数 |
 | `automation.clearTrack` | **`trackId`** | `true`（异步，清空该轨全部曲线） | ✅ |
 
 ```json

@@ -133,7 +133,7 @@ void AutomationParamPicker::buildCategories()
         root.addSubItem(category);
     }
 
-    // 3. Sends: one row pair (volume / mute) per send
+    // 3. Sends: one row trio (volume / pan / mute) per send
     {
         auto* category = new CategoryItem("Sends");
         category->setOpen(true); // top-level category: expanded
@@ -144,15 +144,21 @@ void AutomationParamPicker::buildCategories()
             {
                 const juce::String volumeParamId =
                     "send:" + juce::String(sendIndex) + ":volume";
+                const juce::String panParamId =
+                    "send:" + juce::String(sendIndex) + ":pan";
                 const juce::String muteParamId =
                     "send:" + juce::String(sendIndex) + ":mute";
 
-                // automationParamDisplayName yields "Send <n> (<target>) Volume"
-                // and "... Mute" for the two ids; reuse it verbatim.
+                // automationParamDisplayName yields "Send <n> (<target>) Volume /
+                // Pan / Mute" for the three ids; reuse it verbatim.
                 category->addSubItem(new ParamItem(
                     volumeParamId,
                     automationParamDisplayName(engine, *track, volumeParamId),
                     isEnabled(volumeParamId), onToggle));
+                category->addSubItem(new ParamItem(
+                    panParamId,
+                    automationParamDisplayName(engine, *track, panParamId),
+                    isEnabled(panParamId), onToggle));
                 category->addSubItem(new ParamItem(
                     muteParamId,
                     automationParamDisplayName(engine, *track, muteParamId),
