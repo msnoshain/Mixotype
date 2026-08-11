@@ -633,8 +633,14 @@ void MainContent::newProjectAction()
                 else
                     MIXO_LOG("project: created " << projectDir.getFullPathName());
 
-                arrangementView.zoomToFit();
+                // Switch to the DAW layout FIRST, then fit: zoomToFit divides
+                // by the view's width, and until updateLayoutForProjectState
+                // sizes the panels the arrangement view is still 0x0 (the
+                // welcome state only lays out the welcome page). Zooming a
+                // zero-width view produced samplesPerPixel=inf, and the
+                // ruler's bar-label step looped forever on it.
                 updateLayoutForProjectState(); // welcome page -> DAW panels
+                arrangementView.zoomToFit();
                 juce::MessageManager::callAsync([this] { newProjectDialog.reset(); });
             });
     });

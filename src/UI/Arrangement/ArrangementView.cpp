@@ -643,8 +643,12 @@ void ArrangementView::zoomToFit()
 {
     const auto tracks = engine.getAllTracks();
     // Same fit the zoom slider's 100% position represents: the timeline end
-    // fills the viewport exactly.
-    zoomFitSpp = (double) timelineEnd() / contentRect().getWidth();
+    // fills the viewport exactly. Guard the pre-layout state (zero width —
+    // the panels are only sized once a project opens): dividing by it would
+    // yield samplesPerPixel = inf, which the ruler's label-step loop spins
+    // on forever (same guard as updateScrollbars).
+    const int contentW = contentRect().getWidth();
+    zoomFitSpp = contentW > 0 ? (double) timelineEnd() / contentW : minSamplesPerPixel;
     samplesPerPixel = juce::jlimit(minSamplesPerPixel, maxZoomSpp(), zoomFitSpp);
     viewStart = 0;
     verticalScroll = 0;
