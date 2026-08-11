@@ -13,6 +13,7 @@
 #include "../MainContent.h"
 #include "../UiHelpers.h"
 #include "../../Utils/TrackListSync.h"
+#include <algorithm>
 
 MixerPanel::MixerPanel(Engine& e, PluginFactory& pf, ProjectManager& pm)
     : engine(e), pluginFactory(pf), projectManager(pm)
@@ -232,18 +233,34 @@ void MixerPanel::setUndockButtonVisible(bool visible)
 
 void MixerPanel::setSelectedTrack(int trackId)
 {
-    if (selectedTrackId == trackId)
-        return;
-    selectedTrackId = trackId;
+    setSelectedTracks({ trackId });
+    // The selection can arrive from the track list or the arrangement view,
+    // where this strip may be scrolled out of the viewport: jump the
+    // horizontal scroller to it (UiDesign.md §6.6).
+    scrollStripIntoView(trackId);
+}
+
+void MixerPanel::setSelectedTracks(const std::vector<int>& ids)
+{
+    if (ids == selectedTracks)
+        return; // nothing changed (30 Hz sync: no repaint churn)
+    selectedTracks = ids;
+    selectedTrackId = selectedTracks.empty() ? -1 : selectedTracks.back();
     // Only the strips draw the highlight; repaint them directly (a parent
     // repaint does not reliably reach children inside the viewport).
     for (auto& strip : strips)
         strip->repaint();
 
-    // The selection can arrive from the track list or the arrangement view,
-    // where this strip may be scrolled out of the viewport: jump the
-    // horizontal scroller to it (UiDesign.md §6.6).
-    scrollStripIntoView(trackId);
+    // The primary track's strip may be scrolled out of the horizontal
+    // viewport (the selection arrived from the track list / arrangement
+    // view): jump the scroller to it (UiDesign.md §6.6).
+    scrollStripIntoView(selectedTrackId);
+}
+
+bool MixerPanel::isTrackSelected(int trackId) const
+{
+    return std::find(selectedTracks.begin(), selectedTracks.end(), trackId)
+           != selectedTracks.end();
 }
 
 void MixerPanel::scrollStripIntoView(int trackId)

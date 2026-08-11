@@ -16,7 +16,8 @@ class ArrangementView;
 // Right-clicking the list background pops the add-track menu (Audio / Group);
 // right-clicking a row pops the track menu (delete track / delete automation
 // curves). Clicking a row selects the track (synced with the arrangement
-// view via onTrackSelected); dragging a row body vertically reorders the
+// view via onTrackClicked; Ctrl+click toggles it in the multi-track
+// selection); dragging a row body vertically reorders the
 // tracks (insertion line drawn over the rows, committed through
 // Engine::moveTrack). Wheel events are forwarded to the arrangement view so
 // the header scrolls/zooms like the lane area. The M/S buttons are
@@ -46,22 +47,34 @@ public:
     // rows align to. Called once by MainContent after construction.
     void setArrangementView(ArrangementView* view) { arrangementView = view; }
 
-    // Highlights the row for this track (selection synced from outside).
-    void setSelectedTrack(int trackId) { selectedTrackId = trackId; repaint(); repaintRows(); }
+    // Highlights the rows of the selected tracks (selection synced from
+    // outside; the arrangement view owns the selection, MainContent pushes it
+    // here at 30 Hz). `selectedTrackId` stays the primary track (the last
+    // clicked one).
+    void setSelectedTrack(int trackId) { setSelectedTracks({ trackId }); }
+    void setSelectedTracks(const std::vector<int>& ids);
     int getSelectedTrackId() const { return selectedTrackId; }
+    const std::vector<int>& getSelectedTracks() const { return selectedTracks; }
+    bool isTrackSelected(int trackId) const;
 
     // Re-renders the rows. They live in a buffered container (rowsHost),
     // whose off-screen image is not invalidated by this component's
     // repaint(), so row content changes (colour, selection) need this.
     void repaintRows() { rowsHost.repaint(); }
 
-    // Fired when the user clicks a row (wired to the arrangement view).
-    std::function<void(int)> onTrackSelected;
+    // Fired when the user clicks a row (wired to the arrangement view):
+    // `addToSelection` = Ctrl held (toggle the track in the multi-selection)
+    // — the arrangement view computes the new selection.
+    std::function<void(int trackId, bool addToSelection)> onTrackClicked;
 
 private:
     Engine& engine;
     ProjectManager& projectManager;
     int selectedTrackId = -1;
+    // Multi-track selection mirror (the arrangement view owns the
+    // selection; MainContent pushes it here at 30 Hz). The rows read it in
+    // paint; the row click handler computes toggles against it.
+    std::vector<int> selectedTracks;
 
     ArrangementView* arrangementView = nullptr;
     // Last layout values: per-row effective lane heights (rows align to the
@@ -166,11 +179,13 @@ private:
 
         // Active border drag (track height resize). The height follows the
         // mouse in SCREEN space: the rows below shift while the border is
-        // dragged, so the row's local y moves under the cursor.
+        // dragged, so the row's local y moves under the cursor. When the
+        // resized track is part of a multi-selection, every selected track
+        // stores its start height and follows the same delta (UiDesign.md
+        // §6.4 multi-track border drag).
         struct ResizeDrag
         {
-            int trackId = -1;
-            double startHeight = 0.0;
+            std::vector<std::pair<int, double>> startHeights;
             int startScreenY = 0;
         };
         std::unique_ptr<ResizeDrag> resizeDrag;

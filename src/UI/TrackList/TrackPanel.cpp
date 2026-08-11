@@ -7,6 +7,7 @@
 #include "../MixotypeLookAndFeel.h"
 #include "../UiHelpers.h"
 #include "../../Utils/TrackListSync.h"
+#include <algorithm>
 
 TrackPanel::TrackPanel(Engine& e, ProjectManager& pm) : engine(e), projectManager(pm)
 {
@@ -171,9 +172,24 @@ void TrackPanel::mouseDown(const juce::MouseEvent& e)
             return;
 
         rebuildRows();
-        selectedTrackId = track->getId();
-        if (onTrackSelected) onTrackSelected(selectedTrackId);
+        if (onTrackClicked) onTrackClicked(track->getId(), false);
     });
+}
+
+void TrackPanel::setSelectedTracks(const std::vector<int>& ids)
+{
+    if (ids == selectedTracks)
+        return; // nothing changed (30 Hz sync: no repaint churn)
+    selectedTracks = ids;
+    selectedTrackId = selectedTracks.empty() ? -1 : selectedTracks.back();
+    repaint();
+    repaintRows();
+}
+
+bool TrackPanel::isTrackSelected(int trackId) const
+{
+    return std::find(selectedTracks.begin(), selectedTracks.end(), trackId)
+           != selectedTracks.end();
 }
 
 void TrackPanel::resized()
@@ -359,9 +375,10 @@ void TrackPanel::TrackRow::paint(juce::Graphics& g)
         return;
 
     // Row background (prototype .track-row): panel colour + bottom divider;
-    // the selected row gets accent-muted.
+    // the selected row(s) get accent-muted (multi-selection fills every
+    // selected row the same way).
     g.fillAll(MixotypeLookAndFeel::panelColour);
-    if (trackId == owner.selectedTrackId)
+    if (owner.isTrackSelected(trackId))
     {
         g.setColour(MixotypeLookAndFeel::accentMuted());
         g.fillRect(getLocalBounds());
@@ -494,8 +511,7 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
             return;
         }
 
-        owner.selectedTrackId = trackId;
-        if (owner.onTrackSelected) owner.onTrackSelected(trackId);
+        if (owner.onTrackClicked) owner.onTrackClicked(trackId, false);
         owner.repaint();
         owner.repaintRows();
         return;
@@ -509,6 +525,12 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
     // the colour bar is included: the menu takes priority.
     if (e.mods.isRightButtonDown())
     {
+        // Right-clicking a track OUTSIDE the selection collapses the
+        // selection to it first, so the menu always acts on what the user
+        // sees selected (a right-clicked multi-selection offers deleting
+        // every selected track).
+        if (!owner.isTrackSelected(trackId) && owner.onTrackClicked)
+            owner.onTrackClicked(trackId, false);
         // Capture the panel, not this row: rebuildRows destroys the rows,
         // including this one, so every access after it must go through the
         // panel pointer (the panel owns the rows and survives the rebuild).
@@ -518,11 +540,9 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
         {
             panel->rebuildRows();
             if (created != nullptr)
-            {
-                panel->selectedTrackId = created->getId();
-                if (panel->onTrackSelected) panel->onTrackSelected(panel->selectedTrackId);
-            }
-        });
+                if (panel->onTrackClicked) panel->onTrackClicked(created->getId(), false);
+        },
+                                        owner.getSelectedTracks());
         return;
     }
 
@@ -545,10 +565,22 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
         if (resizeTrackId >= 0 && owner.arrangementView != nullptr)
         {
             const int targetLane = (resizeTrackId == trackId) ? rowIndex : rowIndex - 1;
-            resizeDrag = std::make_unique<ResizeDrag>(ResizeDrag{
-                resizeTrackId,
-                owner.arrangementView->getLaneHeightAt(targetLane),
-                e.getScreenY() });
+            auto drag = std::make_unique<ResizeDrag>();
+            drag->startScreenY = e.getScreenY();
+            drag->startHeights.emplace_back(
+                resizeTrackId, owner.arrangementView->getLaneHeightAt(targetLane));
+            // Multi-track border drag: when the resized track is part of a
+            // multi-selection, every selected track stores its start height
+            // and follows the same delta (UiDesign.md §6.4).
+            if (owner.isTrackSelected(resizeTrackId) && owner.getSelectedTracks().size() > 1)
+                for (auto& row : owner.rows)
+                {
+                    const int tid = row->trackId;
+                    if (tid != resizeTrackId && owner.isTrackSelected(tid))
+                        drag->startHeights.emplace_back(
+                            tid, owner.arrangementView->getLaneHeightAt(row->rowIndex));
+                }
+            resizeDrag = std::move(drag);
             return;
         }
     }
@@ -578,13 +610,13 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
-    // Anywhere else on the row: select the track, and arm a potential
-    // drag-to-reorder (it activates only after a vertical move threshold in
-    // mouseDrag, so a plain click still just selects).
-    owner.selectedTrackId = trackId;
-    if (owner.onTrackSelected) owner.onTrackSelected(trackId);
-    owner.reorderDrag = std::make_unique<TrackPanel::ReorderDrag>(
-        TrackPanel::ReorderDrag{ trackId, e.getScreenY(), false, -1, -1 });
+    // Anywhere else on the row: select the track (Ctrl toggles it in the
+    // multi-selection), and arm a potential drag-to-reorder — but only for
+    // plain clicks: a Ctrl+click toggles the selection, it never drags.
+    if (owner.onTrackClicked) owner.onTrackClicked(trackId, e.mods.isCtrlDown());
+    if (!e.mods.isCtrlDown())
+        owner.reorderDrag = std::make_unique<TrackPanel::ReorderDrag>(
+            TrackPanel::ReorderDrag{ trackId, e.getScreenY(), false, -1, -1 });
     owner.repaint();
     owner.repaintRows();
 }
@@ -596,14 +628,17 @@ void TrackPanel::TrackRow::mouseDrag(const juce::MouseEvent& e)
         if (owner.arrangementView == nullptr)
             return;
 
-        // The border follows the mouse: the resized track's height = the
-        // height at drag start + mouse travel (dragging down grows the
-        // track). The rows below shift with the border, so the mouse moves
-        // in screen space while the row's local y changes under it — hence
-        // the screen-space delta.
-        const double newHeight = resizeDrag->startHeight
-            + (double) (e.getScreenY() - resizeDrag->startScreenY);
-        owner.arrangementView->setLaneHeightOverride(resizeDrag->trackId, newHeight);
+        // The border follows the mouse: each resized track's height = its
+        // start height + mouse travel (dragging down grows the tracks). The
+        // rows below shift with the border, so the mouse moves in screen
+        // space while the row's local y changes under it — hence the
+        // screen-space delta. One lane-height rebuild for the whole batch.
+        const double delta = (double) (e.getScreenY() - resizeDrag->startScreenY);
+        std::vector<std::pair<int, double>> heights;
+        heights.reserve(resizeDrag->startHeights.size());
+        for (const auto& [tid, startHeight] : resizeDrag->startHeights)
+            heights.emplace_back(tid, startHeight + delta);
+        owner.arrangementView->setLaneHeightOverrides(heights);
         // Re-align the rows immediately (the 30 Hz timer would lag the drag).
         owner.layoutRows();
         owner.repaintRows();

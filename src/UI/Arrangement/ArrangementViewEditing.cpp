@@ -79,6 +79,7 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
         // loop. A click on an existing region's boundary line instead grabs
         // that edge for resizing (no seek — the click is a resize, not a jump).
         selectedClip = ClipSelection{};
+        selectedClips.clear();
         if (e.mods.isRightButtonDown())
         {
             engine.setLoopEnabled(false);
@@ -109,14 +110,24 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
     if (track == nullptr)
         return;
 
-    selectedTrackId = track->getId();
     findHoverPoint(e.position);
+
+    // Ctrl+click toggles the TRACK multi-selection (same modifier semantics
+    // as the track list rows / mixer strips); the clip selection is left
+    // untouched, so the modifier works the same everywhere it lands.
+    if (e.mods.isCtrlDown())
+    {
+        clickTrack(track->getId(), true);
+        return;
+    }
 
     // Automation control points take priority over the clips underneath:
     // the envelope usually crosses the waveform, so grabbing a point must
-    // not start a clip drag.
+    // not start a clip drag. (The lane click still collapses the track
+    // selection first, like every plain lane click.)
     if (hover != nullptr)
     {
+        clickTrack(track->getId(), false);
         // Left-drag moves the point; right-click opens the value text box
         // (typing a readout, Enter / focus loss commits). The delete path is
         // the Delete/Backspace key on a hovered point.
@@ -135,6 +146,7 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
     // just point-wise removal).
     if (!track->getSelectedAutomationParam().isEmpty())
     {
+        clickTrack(track->getId(), false);
         selectedClip = ClipSelection{};
         if (e.mods.isRightButtonDown())
         {
@@ -158,22 +170,60 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
     // Clip hit test (clips are only interactive outside automation edit mode)
     int clipIndex = -1;
     bool onLeft = false, onRight = false;
-    if (findClipAt(e.position, clipIndex, onLeft, onRight))
+    const bool clipHit = findClipAt(e.position, clipIndex, onLeft, onRight);
+
+    if (clipHit)
     {
-        selectedClip = { track->getId(), clipIndex };
+        // Shift+click toggles the clip in the multi-selection (and arms a
+        // move drag, so Shift+click+drag moves the whole selection); the
+        // track selection is left untouched.
+        if (e.mods.isShiftDown())
+        {
+            const ClipSelection sel{ track->getId(), clipIndex };
+            const auto it = std::find(selectedClips.begin(), selectedClips.end(), sel);
+            if (it != selectedClips.end())
+            {
+                selectedClips.erase(it);
+                if (selectedClip == sel)
+                    selectedClip = selectedClips.empty() ? ClipSelection{} : selectedClips.back();
+            }
+            else
+            {
+                selectedClips.push_back(sel);
+                selectedClip = sel;
+                startClipDrag(track->getId(), clipIndex, onLeft, onRight,
+                              (float) e.position.x);
+            }
+            repaint();
+            return;
+        }
+
         if (e.mods.isRightButtonDown())
         {
+            selectedClip = { track->getId(), clipIndex };
+            clickTrack(track->getId(), false);
             showClipMenu(e, track->getId(), clipIndex);
             return;
         }
+
+        // Plain click: collapse the clip selection to this clip and select
+        // its track, then start the drag — a clip inside a multi-selection
+        // drags the whole selection (startClipDrag).
+        clickTrack(track->getId(), false);
+        if (!isClipSelected(track->getId(), clipIndex))
+            selectedClips = { ClipSelection{ track->getId(), clipIndex } };
+        selectedClip = { track->getId(), clipIndex };
         startClipDrag(track->getId(), clipIndex, onLeft, onRight, (float) e.position.x);
         repaint();
         return;
     }
 
-    // Empty lane area: clear the clip selection only (no transport seek -
-    // seeking happens on the ruler, see the ruler branch above).
+    // Empty lane area: select the lane's track and clear the clip selection
+    // (no transport seek - seeking happens on the ruler, see the ruler
+    // branch above).
+    clickTrack(track->getId(), false);
     selectedClip = ClipSelection{};
+    selectedClips.clear();
 }
 
 void ArrangementView::mouseDrag(const juce::MouseEvent& e)
@@ -320,6 +370,11 @@ bool ArrangementView::keyPressed(const juce::KeyPress& key)
             enqueueAutomationRemovePoint(hover->trackId, hover->paramId, hover->pointIndex);
             return true;
         }
+        if (!selectedClips.empty())
+        {
+            deleteSelectedClips();
+            return true;
+        }
         if (selectedClip.trackId >= 0)
         {
             deleteSelectedClip();
@@ -329,7 +384,12 @@ bool ArrangementView::keyPressed(const juce::KeyPress& key)
 
     if (key == juce::KeyPress::escapeKey)
     {
+        // Esc clears both selections (the clip one was the historical
+        // behaviour; the multi-track selection clears the same way).
         selectedClip = ClipSelection{};
+        selectedClips.clear();
+        selectedTracks.clear();
+        selectedTrackId = -1;
         hover.reset();
         repaint();
         return true;
@@ -357,6 +417,24 @@ void ArrangementView::startClipDrag(int trackId, int clipIndex, bool onLeft, boo
     clipDrag->currentStart = dragClip.startTime;
     clipDrag->currentLength = dragClip.length;
 
+    // A body drag on a clip inside a multi-selection moves the whole
+    // selection by one shared offset (the trim modes stay single-clip):
+    // cache every selected clip's original geometry up front.
+    if (!onLeft && !onRight && isClipSelected(trackId, clipIndex)
+        && selectedClips.size() > 1)
+    {
+        clipDrag->movingSelection = true;
+        clipDrag->anchorOriginalStart = dragClip.startTime;
+        clipDrag->batch.reserve(selectedClips.size());
+        for (const auto& sel : selectedClips)
+        {
+            Clip c;
+            if (getClip(sel.trackId, sel.clipIndex, c))
+                clipDrag->batch.push_back(DraggedClip{ sel.trackId, sel.clipIndex,
+                                                       c.startTime, c.length });
+        }
+    }
+
     if (onLeft && !onRight)
         dragMode = DragMode::TrimLeft;
     else if (onRight && !onLeft)
@@ -380,6 +458,26 @@ void ArrangementView::updateClipDrag(const juce::MouseEvent& e)
     {
         case DragMode::MoveClip:
         {
+            if (d.movingSelection)
+            {
+                // The whole selection follows the mouse by one shared offset
+                // (the grab offset was measured against the anchor clip).
+                // No clip may move below zero: the offset clamps so the
+                // earliest clip's start stays >= 0.
+                const juce::int64 rawOffset = (mouseSample - d.grabOffsetSamples)
+                                              - d.anchorOriginalStart;
+                juce::int64 minStart = d.anchorOriginalStart;
+                for (const auto& c : d.batch)
+                    minStart = juce::jmin(minStart, c.start);
+                const juce::int64 offset = juce::jmax<juce::int64>(rawOffset, -minStart);
+                for (const auto& c : d.batch)
+                    engine.resizeClipOnTrack(c.trackId, c.clipIndex, c.start + offset, c.length);
+                d.currentStart = d.anchorOriginalStart + offset;
+                for (const auto& c : d.batch)
+                    if (c.trackId == d.trackId && c.clipIndex == d.clipIndex)
+                        d.currentLength = c.length;
+                return;
+            }
             // Clips can be moved anywhere on the timeline (not just within
             // the source file: past the end the clip plays silence).
             const juce::int64 newStart = juce::jmax<juce::int64>(0, mouseSample - d.grabOffsetSamples);
@@ -422,12 +520,49 @@ void ArrangementView::deleteSelectedClip()
     deleteClip(selectedClip.trackId, selectedClip.clipIndex);
 }
 
+void ArrangementView::deleteSelectedClips()
+{
+    if (selectedClips.empty())
+        return;
+
+    // Removing clips shifts the indices on each track: delete per track in
+    // descending index order so the earlier indices stay valid. One undo
+    // step for the whole batch.
+    ProjectManager::UndoScope scope(projectManager);
+    std::vector<int> trackIds;
+    for (const auto& sel : selectedClips)
+        if (std::find(trackIds.begin(), trackIds.end(), sel.trackId) == trackIds.end())
+            trackIds.push_back(sel.trackId);
+    for (const int tid : trackIds)
+    {
+        std::vector<int> indices;
+        for (const auto& sel : selectedClips)
+            if (sel.trackId == tid)
+                indices.push_back(sel.clipIndex);
+        std::sort(indices.rbegin(), indices.rend()); // descending: high index first
+        for (const int index : indices)
+            engine.removeClipFromTrack(tid, index);
+    }
+    selectedClip = ClipSelection{};
+    selectedClips.clear();
+}
+
 void ArrangementView::deleteClip(int trackId, int clipIndex)
 {
     ProjectManager::UndoScope scope(projectManager);
     engine.removeClipFromTrack(trackId, clipIndex);
     if (selectedClip.trackId == trackId && selectedClip.clipIndex == clipIndex)
         selectedClip = ClipSelection{};
+    const ClipSelection sel{ trackId, clipIndex };
+    const auto it = std::find(selectedClips.begin(), selectedClips.end(), sel);
+    if (it != selectedClips.end())
+        selectedClips.erase(it);
+}
+
+bool ArrangementView::isClipSelected(int trackId, int clipIndex) const
+{
+    return std::find(selectedClips.begin(), selectedClips.end(),
+                     ClipSelection{ trackId, clipIndex }) != selectedClips.end();
 }
 
 void ArrangementView::duplicateClip(int trackId, int clipIndex)
@@ -454,8 +589,23 @@ void ArrangementView::showClipMenu(const juce::MouseEvent& e, int trackId, int c
     Clip clip;
     const bool found = getClip(trackId, clipIndex, clip);
 
+    // Right-clicking a clip inside a multi-selection acts on the whole
+    // selection (the delete item reads "Delete N Clips"); the clip-specific
+    // items below still operate on the right-clicked clip.
+    const bool inSelection = isClipSelected(trackId, clipIndex);
+    const bool multi = inSelection && selectedClips.size() > 1;
+
     juce::PopupMenu menu;
-    menu.addItem("Delete Clip", [this, trackId, clipIndex] { deleteClip(trackId, clipIndex); });
+    menu.addItem(multi
+                     ? "Delete " + juce::String((int) selectedClips.size()) + " Clips"
+                     : "Delete Clip",
+                 [this, multi, trackId, clipIndex]
+                 {
+                     if (multi)
+                         deleteSelectedClips();
+                     else
+                         deleteClip(trackId, clipIndex);
+                 });
     menu.addItem("Duplicate", [this, trackId, clipIndex] { duplicateClip(trackId, clipIndex); });
     menu.addSeparator();
     if (found)

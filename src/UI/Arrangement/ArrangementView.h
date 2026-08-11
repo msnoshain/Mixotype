@@ -66,11 +66,20 @@ public:
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
     int getSelectedTrackId() const { return selectedTrackId; }
-    // Selects a track from outside (track list / mixer). Besides setting the
-    // selection it scrolls the lane into view when it is out of the vertical
-    // viewport (UiDesign.md §6.5); clicks inside the arrangement itself set
-    // selectedTrackId directly and never reach here.
+    // The ordered multi-track selection (last element = the primary track,
+    // getSelectedTrackId); empty when nothing is selected. The view owns the
+    // selection (UiDesign.md §8.2) — the track panel and mixer mirror it at
+    // 30 Hz via MainContent.
+    const std::vector<int>& getSelectedTracks() const { return selectedTracks; }
+    // Replaces the selection with a single track and scrolls its lane into
+    // view when it is out of the vertical viewport (UiDesign.md §6.5).
     void selectTrack(int trackId);
+    // The one entry point for track selection changes, from the lanes, the
+    // track list rows and the mixer strips: plain click replaces the
+    // selection with `trackId`, Ctrl+click (`add`) toggles it in/out of the
+    // multi-selection. Scrolling the clicked lane into view only happens
+    // when the track ends up selected.
+    void clickTrack(int trackId, bool add);
 
     // Snap grid: note divisor. 16 = 1/16 note, 8 = 1/8, 4 = 1/4, 2 = 1/2,
     // 1 = whole bar, 0 = off.
@@ -98,6 +107,10 @@ public:
     // in the track panel); stored as a factor of the uniform base, clamped
     // to the lane-height range.
     void setLaneHeightOverride(int trackId, double height);
+    // Batch variant for the multi-selection border drag: resizes every track
+    // in `heights` (trackId -> absolute height) in one lane-height rebuild,
+    // instead of one rebuild per track.
+    void setLaneHeightOverrides(const std::vector<std::pair<int, double>>& heights);
 
     // Scroll/zoom state consumed by the track panel so its rows stay glued
     // to the lanes (frozen-column look).
@@ -240,17 +253,39 @@ private:
     Timebase timebase = Timebase::Bars; // ruler timebase (toolbar dropdown)
 
     int selectedTrackId = -1;
+    // Ordered multi-track selection (last element = primary); -1/empty when
+    // nothing is selected. Maintained by clickTrack, pruned of deleted
+    // tracks on the timer, mirrored to the track panel / mixer at 30 Hz.
+    std::vector<int> selectedTracks;
 
     // Clip selection / drag state
     struct ClipSelection
     {
         int trackId = -1;
         int clipIndex = -1;
+        bool operator==(const ClipSelection& o) const
+        {
+            return trackId == o.trackId && clipIndex == o.clipIndex;
+        }
     };
     ClipSelection selectedClip;
+    // Ordered multi-clip selection (last element = primary); Shift+click
+    // toggles membership, the Delete key / clip menu act on the whole set.
+    std::vector<ClipSelection> selectedClips;
+    bool isClipSelected(int trackId, int clipIndex) const;
 
     enum class DragMode { None, MoveClip, TrimLeft, TrimRight, AutomationPoint, LoopSelect, LoopResize };
     DragMode dragMode = DragMode::None;
+
+    // One clip in a multi-clip drag: original geometry, so every clip moves
+    // by the same offset from where it started.
+    struct DraggedClip
+    {
+        int trackId = -1;
+        int clipIndex = -1;
+        juce::int64 start = 0;
+        juce::int64 length = 0;
+    };
 
     struct ClipDragState
     {
@@ -259,6 +294,14 @@ private:
         juce::int64 grabOffsetSamples = 0; // click position - clip start
         juce::int64 currentStart = 0;      // live clip edge, kept in sync
         juce::int64 currentLength = 0;     //   by each drag update
+        // Multi-clip move: when the dragged clip belongs to a multi-selection
+        // (Shift+click / an existing selection), the whole selection moves by
+        // one offset. anchorOriginalStart is the anchor clip's start at drag
+        // start — the offset is derived from it, and every clip clamps so
+        // none goes below zero.
+        bool movingSelection = false;
+        juce::int64 anchorOriginalStart = 0;
+        std::vector<DraggedClip> batch;
     };
     std::unique_ptr<ClipDragState> clipDrag;
 
@@ -538,6 +581,13 @@ private:
                                                      const juce::String& paramId,
                                                      float viewWidth) const;
 
+    // Scrolls the lane of `trackId` into the vertical viewport (the smallest
+    // scroll that makes it fully visible; no-op when it already is). Shared
+    // by selectTrack / clickTrack — a selection can arrive from the track
+    // list or the mixer where the lane is scrolled out of view (UiDesign.md
+    // §6.5).
+    void scrollLaneIntoView(int trackId);
+
     void startClipDrag(int trackId, int clipIndex, bool onLeft, bool onRight, float mouseX);
     void updateClipDrag(const juce::MouseEvent& e);
     void commitClipDrag();
@@ -551,6 +601,9 @@ private:
     void openClipValueEditor(const juce::String& title, double minV, double maxV, double initial,
                              const std::function<void(double)>& apply);
     void deleteSelectedClip();
+    // Deletes the whole multi-clip selection in one undo step (the Delete
+    // key / the clip context menu on a selected clip).
+    void deleteSelectedClips();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ArrangementView)
 };

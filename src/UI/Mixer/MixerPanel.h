@@ -53,20 +53,25 @@ public:
     // splitter, whose component must survive the relayout).
     void refreshStripLayouts();
 
-    // Track-selection highlight (UiDesign.md §8.2): the strip of the selected
-    // track gets a brighter background. The selection is pushed here from
-    // MainContent (the arrangement view is the source of truth; MainContent
-    // syncs this panel at 30 Hz like the track panel). Setting it also
-    // scrolls the strip into view when it is out of the horizontal viewport
-    // (the selection may have come from the track list or the arrangement
-    // view, where the strip is not visible). -1 = no selection.
+    // Track-selection highlight (UiDesign.md §8.2): the strip(s) of the
+    // selected track(s) get a brighter background. The selection is pushed
+    // here from MainContent (the arrangement view is the source of truth;
+    // MainContent syncs this panel at 30 Hz like the track panel). Setting
+    // it also scrolls the primary strip into view when it is out of the
+    // horizontal viewport (the selection may have come from the track list
+    // or the arrangement view, where the strip is not visible). -1 = no
+    // selection.
     void setSelectedTrack(int trackId);
+    void setSelectedTracks(const std::vector<int>& ids);
     int getSelectedTrackId() const { return selectedTrackId; }
+    const std::vector<int>& getSelectedTracks() const { return selectedTracks; }
+    bool isTrackSelected(int trackId) const;
 
     // Fired when the user clicks a strip's blank area (wired to the
     // arrangement view and the track panel, so the selection syncs
-    // bidirectionally; UiDesign.md §8.2).
-    std::function<void(int)> onTrackSelected;
+    // bidirectionally; UiDesign.md §8.2): `addToSelection` = Ctrl held
+    // (toggle the track in the multi-selection).
+    std::function<void(int trackId, bool addToSelection)> onTrackClicked;
 
     void setMixerHeight(int newHeight);
     int getMixerHeight() const;
@@ -107,6 +112,10 @@ private:
     // Selected track (ArrangementView-backed, pushed from MainContent);
     // -1 = none. The strips read it in paint to draw the highlight.
     int selectedTrackId = -1;
+    // Multi-track selection mirror (the arrangement view owns the
+    // selection; MainContent pushes it here at 30 Hz). Every selected
+    // strip draws the highlight.
+    std::vector<int> selectedTracks;
 
     // Shared constants for both strip types.
     static constexpr int scrollBarThickness = 8;

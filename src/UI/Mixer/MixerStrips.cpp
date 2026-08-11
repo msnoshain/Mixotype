@@ -597,8 +597,9 @@ void MixerPanel::TrackStrip::mouseDown(const juce::MouseEvent& e)
     // Blank-area clicks (the background where no widget sits: the section
     // label rows, the level-meter column, the margins, the name area - the
     // strip's controls handle their own clicks). Left-click selects the
-    // track, synced to the arrangement view / track list via onTrackSelected
-    // (UiDesign.md §8.2); right-click pops the same track context menu as
+    // track, synced to the arrangement view / track list via onTrackClicked
+    // (UiDesign.md §8.2; Ctrl+click toggles it in the multi-track
+    // selection); right-click pops the same track context menu as
     // the track list rows (UiHelpers::showTrackContextMenu, UiDesign.md
     // §6.4/§6.6): the new track is inserted below this strip's track.
     // Capture the panel, not this strip: rebuildStrips destroys every strip,
@@ -608,18 +609,26 @@ void MixerPanel::TrackStrip::mouseDown(const juce::MouseEvent& e)
 
     if (e.mods.isRightButtonDown())
     {
+        // Right-clicking a strip OUTSIDE the selection collapses the
+        // selection to it first, so the menu always acts on what the user
+        // sees selected (a right-clicked multi-selection offers deleting
+        // every selected track).
+        if (!owner.isTrackSelected(trackId) && owner.onTrackClicked)
+            owner.onTrackClicked(trackId, false);
         UiHelpers::showTrackContextMenu(owner.engine, owner.projectManager, trackId, e,
                                         owner.automationDeleteWindow,
                                         [panel = &owner](Track* created)
         {
             if (created != nullptr)
                 panel->rebuildStrips();
-        });
+        },
+                                        owner.getSelectedTracks());
         return;
     }
 
-    owner.setSelectedTrack(trackId);
-    if (owner.onTrackSelected) owner.onTrackSelected(trackId);
+    // Left-click selects the track; Ctrl toggles it in the multi-selection
+    // (the arrangement view computes the new selection).
+    if (owner.onTrackClicked) owner.onTrackClicked(trackId, e.mods.isCtrlDown());
 }
 
 void MixerPanel::TrackStrip::startRename()
@@ -709,7 +718,7 @@ void MixerPanel::TrackStrip::paint(juce::Graphics& g)
     // Selected-track highlight (UiDesign.md §8.2): the strip of the selected
     // track gets a brighter, faintly accent-tinted background — the same
     // accent-derived selection language as the track list's selected row.
-    const bool isSelected = (trackId == owner.selectedTrackId);
+    const bool isSelected = owner.isTrackSelected(trackId);
 
     // Strip background (prototype .track-strip): panel colour.
     const auto colors = track->getColors();

@@ -150,18 +150,23 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
     // lanes (frozen-column look). Selection is bidirectional: a click in any
     // panel (track list row / mixer strip blank area) drives the arrangement
     // view, the source of truth, which propagates to the others at 30 Hz
-    // (UiDesign.md §8.2). The driven views also scroll to reveal the
-    // selected track when it is out of view (selectTrack / setSelectedTrack).
+    // (UiDesign.md §8.2). Multi-track selection: Ctrl+click toggles the
+    // clicked track in the selection (the panels report the raw click with
+    // the modifier; the arrangement view computes the new selection).
     trackPanel.setArrangementView(&arrangementView);
-    trackPanel.onTrackSelected = [this](int trackId)
+    trackPanel.onTrackClicked = [this](int trackId, bool add)
     {
-        arrangementView.selectTrack(trackId);
-        mixerPanel.setSelectedTrack(trackId);
+        arrangementView.clickTrack(trackId, add);
+        const auto& sel = arrangementView.getSelectedTracks();
+        trackPanel.setSelectedTracks(sel);
+        mixerPanel.setSelectedTracks(sel);
     };
-    mixerPanel.onTrackSelected = [this](int trackId)
+    mixerPanel.onTrackClicked = [this](int trackId, bool add)
     {
-        arrangementView.selectTrack(trackId);
-        trackPanel.setSelectedTrack(trackId);
+        arrangementView.clickTrack(trackId, add);
+        const auto& sel = arrangementView.getSelectedTracks();
+        trackPanel.setSelectedTracks(sel);
+        mixerPanel.setSelectedTracks(sel);
     };
 
     // Project view state (.mxp): the arrangement view's timeline zoom and
@@ -483,12 +488,13 @@ void MainContent::timerCallback()
         // arrangement view (the source of truth for the selection: clicks
         // anywhere — arrangement lanes, track list rows, mixer strips — are
         // reflected into it, and this loop propagates the result). The mixer
-        // strips draw the accent highlight of the selected channel
-        // (UiDesign.md §8.2).
-        if (trackPanel.getSelectedTrackId() != arrangementView.getSelectedTrackId())
-            trackPanel.setSelectedTrack(arrangementView.getSelectedTrackId());
-        if (mixerPanel.getSelectedTrackId() != arrangementView.getSelectedTrackId())
-            mixerPanel.setSelectedTrack(arrangementView.getSelectedTrackId());
+        // strips draw the accent highlight of the selected channel(s)
+        // (UiDesign.md §8.2); the per-panel compare makes this a no-op when
+        // nothing changed.
+        if (trackPanel.getSelectedTracks() != arrangementView.getSelectedTracks())
+            trackPanel.setSelectedTracks(arrangementView.getSelectedTracks());
+        if (mixerPanel.getSelectedTracks() != arrangementView.getSelectedTracks())
+            mixerPanel.setSelectedTracks(arrangementView.getSelectedTracks());
     }
 
     updateWindowTitle();

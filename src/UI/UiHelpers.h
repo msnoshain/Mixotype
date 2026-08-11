@@ -1,7 +1,9 @@
 #pragma once
 #include <JuceHeader.h>
+#include <algorithm>
 #include <cmath>
 #include <functional>
+#include <vector>
 #include "../Audio/Engine.h"
 #include "../Audio/AutomationSystem.h"
 #include "../App/ProjectManager.h"
@@ -119,17 +121,34 @@ namespace UiHelpers
     // slot for the automation-curve deletion dialog. `onTrackCreated`
     // receives the new track after an add (nullptr otherwise) so the caller
     // can rebuild its rows/strips and select the track.
+    // `selectedTracks` is the caller's current multi-selection: when
+    // `trackId` is part of a multi-selection the delete item reads
+    // "Delete N Tracks" and removes every selected track in one undo step
+    // (the other items stay anchored on the right-clicked track).
     inline void showTrackContextMenu(Engine& engine, ProjectManager& projectManager,
                                      int trackId, const juce::MouseEvent& e,
                                      std::unique_ptr<AutomationDeleteWindow>& curvesWindowSlot,
-                                     std::function<void(Track*)> onTrackCreated = {})
+                                     std::function<void(Track*)> onTrackCreated = {},
+                                     const std::vector<int>& selectedTracks = {})
     {
+        const bool deleteSelection = selectedTracks.size() > 1
+            && std::find(selectedTracks.begin(), selectedTracks.end(), trackId)
+                   != selectedTracks.end();
+
         juce::PopupMenu menu;
-        menu.addItem(juce::PopupMenu::Item("Delete Track")
-                         .setAction([&engine, &projectManager, trackId]
+        menu.addItem(juce::PopupMenu::Item(
+                         deleteSelection
+                             ? "Delete " + juce::String((int) selectedTracks.size()) + " Tracks"
+                             : "Delete Track")
+                         .setAction([&engine, &projectManager, trackId, deleteSelection,
+                                     selectedTracks]
                          {
                              ProjectManager::UndoScope scope(projectManager);
-                             engine.removeTrack(trackId);
+                             if (deleteSelection)
+                                 for (const int tid : selectedTracks)
+                                     engine.removeTrack(tid);
+                             else
+                                 engine.removeTrack(trackId);
                          }));
         menu.addItem(juce::PopupMenu::Item("Delete Automation Curves...")
                          .setAction([&engine, &projectManager, trackId, &curvesWindowSlot]

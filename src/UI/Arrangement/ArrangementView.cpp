@@ -232,15 +232,28 @@ void ArrangementView::timerCallback()
     if (ChromeWindow::isAnyWindowBeingDragged())
         return;
 
-    // Drop stale clip selection when the clip was deleted or the track gone.
-    if (selectedClip.trackId >= 0)
+    // Drop stale selections (tracks / clips deleted or the track gone): the
+    // multi-selection can lose members through batch deletes, undo/redo or
+    // project loads without any click-driven prune.
+    for (auto it = selectedTracks.begin(); it != selectedTracks.end();)
+        it = engine.getTrack(*it) == nullptr ? selectedTracks.erase(it) : it + 1;
+    if (selectedTrackId >= 0 && engine.getTrack(selectedTrackId) == nullptr)
+        selectedTrackId = selectedTracks.empty() ? -1 : selectedTracks.back();
+
+    auto clipValid = [this](const ClipSelection& sel)
     {
-        auto* track = engine.getTrack(selectedClip.trackId);
-        if (track == nullptr
-            || selectedClip.clipIndex < 0
-            || selectedClip.clipIndex >= track->getClipCount())
-            selectedClip = ClipSelection{};
-    }
+        auto* track = engine.getTrack(sel.trackId);
+        return track != nullptr && sel.clipIndex >= 0
+               && sel.clipIndex < track->getClipCount();
+    };
+    for (auto it = selectedClips.begin(); it != selectedClips.end();)
+        it = clipValid(*it) ? it + 1 : selectedClips.erase(it);
+    if (!clipValid(selectedClip))
+        selectedClip = ClipSelection{};
+    if (!selectedClips.empty()
+        && !(selectedClip.trackId == selectedClips.back().trackId
+             && selectedClip.clipIndex == selectedClips.back().clipIndex))
+        selectedClip = selectedClips.back();
 
     // Auto-follow: keep the playhead inside the view while playing.
     if (followPlayhead && engine.isPlaying())
@@ -359,12 +372,22 @@ int ArrangementView::nearestHeightPresetId(double height)
 
 void ArrangementView::setLaneHeightOverride(int trackId, double height)
 {
-    // Border drag in the track panel: the requested absolute height becomes
+    setLaneHeightOverrides({ { trackId, height } });
+}
+
+void ArrangementView::setLaneHeightOverrides(
+    const std::vector<std::pair<int, double>>& heights)
+{
+    // Border drag in the track panel: each requested absolute height becomes
     // a factor of the uniform base, so wheel zoom scales every track and
     // keeps the per-track differences. Clamped to the lane-height range.
-    const double factor = juce::jlimit(minLaneHeight / laneHeight, maxLaneHeight / laneHeight,
-                                       height / laneHeight);
-    laneHeightFactors[trackId] = factor;
+    // One rebuild for the whole batch (multi-selection border drag).
+    for (const auto& [trackId, height] : heights)
+    {
+        const double factor = juce::jlimit(minLaneHeight / laneHeight, maxLaneHeight / laneHeight,
+                                           height / laneHeight);
+        laneHeightFactors[trackId] = factor;
+    }
     rebuildLaneHeights();
     resized(); // re-syncs the scrollbar ranges (content height changed)
     repaint();
@@ -658,13 +681,44 @@ void ArrangementView::updateScrollbars()
 
 void ArrangementView::selectTrack(int trackId)
 {
+    selectedTracks = { trackId };
     selectedTrackId = trackId;
     repaint();
 
     // The selection can arrive from the track list or the mixer, where the
     // lane may be scrolled out of the viewport: bring it back (UiDesign.md
-    // §6.5). Clicks inside this view set selectedTrackId directly, so the
-    // view never scrolls itself.
+    // §6.5).
+    scrollLaneIntoView(trackId);
+}
+
+void ArrangementView::clickTrack(int trackId, bool add)
+{
+    if (add)
+    {
+        // Ctrl+click toggles membership in the multi-selection; the clicked
+        // track becomes the primary (moved to the end of the order).
+        const auto it = std::find(selectedTracks.begin(), selectedTracks.end(), trackId);
+        if (it != selectedTracks.end())
+        {
+            selectedTracks.erase(it);
+            if (selectedTrackId == trackId)
+                selectedTrackId = selectedTracks.empty() ? -1 : selectedTracks.back();
+            repaint();
+            return; // toggled off: nothing to scroll into view
+        }
+        selectedTracks.push_back(trackId);
+    }
+    else
+    {
+        selectedTracks = { trackId };
+    }
+    selectedTrackId = trackId;
+    repaint();
+    scrollLaneIntoView(trackId);
+}
+
+void ArrangementView::scrollLaneIntoView(int trackId)
+{
     const auto tracks = engine.getAllTracks();
     int lane = -1;
     for (int i = 0; i < (int) tracks.size(); ++i)

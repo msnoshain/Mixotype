@@ -303,8 +303,7 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
                                            juce::jmax(1.0f, xRange.getLength()),
                                            (float) laneRect.getHeight() - 16);
 
-    const bool isSelected = selectedClip.trackId == track.getId()
-                            && selectedClip.clipIndex == clipIndex;
+    const bool isSelected = isClipSelected(track.getId(), clipIndex);
     // Automation edit mode (a parameter is selected for this track): clips
     // are locked and drawn ghosted — a very dim semi-transparent grey fill
     // (so the lane background and grid lines keep showing through), with the
