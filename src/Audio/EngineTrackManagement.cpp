@@ -10,17 +10,17 @@
 //==============================================================================
 // Track management
 
-Track* Engine::addTrack(Track::Type type)
+Track* Engine::addTrack(Track::Type type, int insertAfterId)
 {
-    return addTrack(type, nextTrackId++);
+    return addTrack(type, nextTrackId++, insertAfterId);
 }
 
-Track* Engine::addTrack(Track::Type type, int explicitId)
+Track* Engine::addTrack(Track::Type type, int explicitId, int insertAfterId)
 {
     Track* ptr = nullptr;
     {
         const juce::ScopedLock lock(engineLock);
-        ptr = createTrackLocked(type, explicitId);
+        ptr = createTrackLocked(type, explicitId, insertAfterId);
     }
 
     // Topology update must run on the message thread (graph requirement) and
@@ -36,7 +36,7 @@ std::vector<Track*> Engine::addTracks(int count, Track::Type type)
     {
         const juce::ScopedLock lock(engineLock);
         for (int i = 0; i < count; ++i)
-            created.push_back(createTrackLocked(type, nextTrackId));
+            created.push_back(createTrackLocked(type, nextTrackId, -1));
     }
     runTopologyUpdate([this] { rebuildGraph(); });
     return created;
@@ -58,7 +58,7 @@ std::vector<Track*> Engine::addTracksWithIds(const std::vector<std::pair<int, Tr
                     break;
                 }
             if (!exists)
-                created.push_back(createTrackLocked(spec.second, spec.first));
+                created.push_back(createTrackLocked(spec.second, spec.first, -1));
         }
     }
     if (!created.empty())
@@ -66,7 +66,7 @@ std::vector<Track*> Engine::addTracksWithIds(const std::vector<std::pair<int, Tr
     return created;
 }
 
-Track* Engine::createTrackLocked(Track::Type type, int explicitId)
+Track* Engine::createTrackLocked(Track::Type type, int explicitId, int insertAfterId)
 {
     auto track = std::make_unique<Track>(explicitId, type);
     track->setSoloReference(&anySoloActive);
@@ -80,7 +80,21 @@ Track* Engine::createTrackLocked(Track::Type type, int explicitId)
     track->setColor(palette[juce::Random::getSystemRandom().nextInt(palette.size())]);
 
     Track* ptr = track.get();
-    tracks.push_back(std::move(track));
+
+    // The track list rows, lanes and mixer strips all follow the vector
+    // order, so "below the current track" is one position after the anchor
+    // track in `tracks`. A missing anchor (or none given - the master bus
+    // id -1 also lands here, it is never a valid anchor) appends at the end.
+    auto insertIt = tracks.end();
+    if (insertAfterId >= 0)
+        for (auto search = tracks.begin(); search != tracks.end(); ++search)
+            if ((*search)->getId() == insertAfterId)
+            {
+                insertIt = search + 1;
+                break;
+            }
+    tracks.insert(insertIt, std::move(track));
+
     if (explicitId >= nextTrackId)
         nextTrackId = explicitId + 1;
     MIXO_LOG("engine: track " << explicitId << " added (" << tracks.size() << " total)");

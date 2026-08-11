@@ -7,6 +7,8 @@
 #include "../App/ProjectManager.h"
 #include "../Utils/AudioCommandQueue.h"
 #include "MixotypeLookAndFeel.h"
+#include "Windows/AutomationDeleteWindow.h"
+#include "Windows/MessageDialog.h"
 
 // Small shared helpers for UI code (header-only: they are trivial wrappers
 // around engine/UI primitives used identically by several panels).
@@ -48,16 +50,20 @@ namespace UiHelpers
     // explicit ids may create a track: menus that also carry action-only
     // items report their auto-assigned item id (-1 for lambda items) through
     // the same result callback, and those must never be read as an add-track
-    // request (their actions run separately).
+    // request (their actions run separately). `insertAfterId` is the track
+    // the menu was invoked on (the row menu, UiDesign.md §6.4): the new
+    // track is placed directly below it; -1 (blank-area menus) appends at
+    // the end.
     inline Track* createTrackFromMenuResult(Engine& engine, ProjectManager& projectManager,
-                                            int result)
+                                            int result, int insertAfterId = -1)
     {
         if (result != addAudioTrackItemId && result != addGroupTrackItemId)
             return nullptr;
 
         ProjectManager::UndoScope scope(projectManager);
         return engine.addTrack((result == addGroupTrackItemId) ? Track::Type::Group
-                                                               : Track::Type::Audio);
+                                                               : Track::Type::Audio,
+                               insertAfterId);
     }
 
     // The blank-area context menu shared by the track list and mixer panels
@@ -77,6 +83,70 @@ namespace UiHelpers
         {
             if (onTrackCreated)
                 onTrackCreated(createTrackFromMenuResult(engine, projectManager, result));
+        });
+    }
+
+    // Opens the multi-select automation-curve deletion dialog for a track
+    // into `slot` (the caller owns the window — it must outlive the menu
+    // gesture; UiDesign.md §8.5). Shows an info dialog instead when the
+    // track has no enabled curves.
+    inline void openAutomationDeleteWindow(Engine& engine, ProjectManager& projectManager,
+                                           int trackId,
+                                           std::unique_ptr<AutomationDeleteWindow>& slot)
+    {
+        auto* track = engine.getTrack(trackId);
+        if (track == nullptr)
+            return;
+
+        const auto params = track->getEnabledAutomationParams();
+        if (params.empty())
+        {
+            MessageDialog::showInfo("Delete Automation Curves",
+                                    "This track has no enabled automation parameters.");
+            return;
+        }
+
+        slot = std::make_unique<AutomationDeleteWindow>(trackId, engine, projectManager,
+                                                        params, [&slot] { slot.reset(); });
+    }
+
+    // The full per-track context menu shared by the track list rows and the
+    // mixer strips (UiDesign.md §6.4/§6.6): Delete Track / Delete Automation
+    // Curves... plus the shared add-track items below a divider. The
+    // add-track items create the new track directly below `trackId` (the
+    // menu is anchored on an existing track; the blank-area menus use
+    // showAddTrackMenu instead). `curvesWindowSlot` is the caller's owned
+    // slot for the automation-curve deletion dialog. `onTrackCreated`
+    // receives the new track after an add (nullptr otherwise) so the caller
+    // can rebuild its rows/strips and select the track.
+    inline void showTrackContextMenu(Engine& engine, ProjectManager& projectManager,
+                                     int trackId, const juce::MouseEvent& e,
+                                     std::unique_ptr<AutomationDeleteWindow>& curvesWindowSlot,
+                                     std::function<void(Track*)> onTrackCreated = {})
+    {
+        juce::PopupMenu menu;
+        menu.addItem(juce::PopupMenu::Item("Delete Track")
+                         .setAction([&engine, &projectManager, trackId]
+                         {
+                             ProjectManager::UndoScope scope(projectManager);
+                             engine.removeTrack(trackId);
+                         }));
+        menu.addItem(juce::PopupMenu::Item("Delete Automation Curves...")
+                         .setAction([&engine, &projectManager, trackId, &curvesWindowSlot]
+                         {
+                             openAutomationDeleteWindow(engine, projectManager, trackId,
+                                                        curvesWindowSlot);
+                         }));
+        menu.addSeparator();
+        addTrackMenuItems(menu);
+        showMenuAtMouse(menu, e,
+                        [&engine, &projectManager, trackId, onTrackCreated](int result)
+        {
+            auto* track = createTrackFromMenuResult(engine, projectManager, result, trackId);
+            if (track == nullptr)
+                return;
+            if (onTrackCreated)
+                onTrackCreated(track);
         });
     }
 

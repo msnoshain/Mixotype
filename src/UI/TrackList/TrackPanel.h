@@ -38,10 +38,6 @@ public:
     void mouseDown(const juce::MouseEvent& e) override;
     void timerCallback() override;
 
-    // Pops the multi-select "delete automation curves" window for a track.
-    // Replaces any window already open for the same track.
-    void showAutomationDeleteWindow(int trackId);
-
     // The arrangement view supplies the lane height / vertical scroll the
     // rows align to. Called once by MainContent after construction.
     void setArrangementView(ArrangementView* view) { arrangementView = view; }
@@ -104,9 +100,6 @@ private:
     private:
         TrackPanel& owner;
         Track* getTrack() const;
-        // Deletes the underlying track (undoable); used by the row's
-        // right-click menu.
-        void deleteTrack();
         juce::Label nameLabel;
         juce::ToggleButton muteBtn{"M"};
         juce::ToggleButton soloBtn{"S"};

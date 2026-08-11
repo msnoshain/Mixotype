@@ -40,8 +40,16 @@ public:
     // strip, and project serialisation iterates getAllTracksIncludingMaster.
     static constexpr int masterTrackId = -1;
 
-    Track* addTrack(Track::Type type = Track::Type::Audio);
-    Track* addTrack(Track::Type type, int explicitId);
+    // Creates a track with the next free id. `insertAfterId` optionally
+    // places the new track directly below the given existing track in the
+    // track order (the track list rows, lanes and mixer strips all follow
+    // the vector order); -1 (the default) appends at the end. The anchor
+    // must be a user track - the master bus (id masterTrackId) is not a
+    // valid anchor and falls back to appending.
+    Track* addTrack(Track::Type type = Track::Type::Audio, int insertAfterId = -1);
+    // Same, with an explicit id instead of the next free one (no default on
+    // insertAfterId: it would shadow the two-argument overload above).
+    Track* addTrack(Track::Type type, int explicitId, int insertAfterId);
     // Bulk creation for drag & drop: creates `count` tracks with ONE
     // topology update at the end (per-track rebuilds would stall the UI when
     // dropping many files onto an empty arrangement). Tracks get consecutive
@@ -249,9 +257,11 @@ public:
     juce::AudioProcessorGraph& getGraph() { return graph; }
 
 private:
-    // Creates one track and appends it to the track vector. engineLock must
-    // be held (shared by addTrack and addTracks); returns the new track.
-    Track* createTrackLocked(Track::Type type, int explicitId);
+    // Creates one track and inserts it into the track vector: directly below
+    // the track with id `insertAfterId` when that anchor exists, otherwise
+    // appended at the end. engineLock must be held (shared by addTrack and
+    // addTracks); returns the new track.
+    Track* createTrackLocked(Track::Type type, int explicitId, int insertAfterId);
 
     // ---- Automation targets ----
     // The audio thread cannot take controlLock to read Track::plugins /

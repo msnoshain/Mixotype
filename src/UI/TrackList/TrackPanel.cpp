@@ -32,200 +32,9 @@ TrackPanel::TrackPanel(Engine& e, ProjectManager& pm) : engine(e), projectManage
 
 TrackPanel::~TrackPanel() { stopTimer(); }
 
-//==============================================================================
-// Automation-curve deletion window: a multi-select list of the track's
-// enabled automation params; the user deletes any subset in one action.
-// Display names are resolved once at open time (no raw Track* is held), so
-// the window is safe even if the track is deleted while it is open.
-
-namespace
-{
-    // One list row = {paramId, display name}; names are pre-resolved so the
-    // model never dereferences a track pointer.
-    struct AutomationParamRow
-    {
-        juce::String paramId;
-        juce::String displayName;
-    };
-
-    std::vector<AutomationParamRow> buildAutomationParamRows(
-        int trackId, Engine& engine, const std::vector<juce::String>& paramIds)
-    {
-        std::vector<AutomationParamRow> rows;
-        rows.reserve(paramIds.size());
-        auto* track = engine.getTrack(trackId);
-        for (const auto& id : paramIds)
-        {
-            juce::String name = id;
-            if (track != nullptr)
-                name = automationParamDisplayName(engine, *track, id);
-            rows.push_back({id, name});
-        }
-        return rows;
-    }
-
-    // Content background of the delete window: elevated colour (UiDesign.md
-    // §2.1 --bg-elevated is the dialog/popup layer).
-    class DeleteWindowPanel : public juce::Component
-    {
-    public:
-        void paint(juce::Graphics& g) override
-        {
-            g.fillAll(MixotypeLookAndFeel::elevatedColour);
-        }
-    };
-}
-
-class AutomationDeleteWindow : public ChromeWindow
-{
-public:
-    AutomationDeleteWindow(int trackId_, Engine& engine_, ProjectManager& pm,
-                           const std::vector<juce::String>& paramIds,
-                           std::function<void()> onClose)
-        : ChromeWindow("Delete Automation Curves", false),
-          trackId(trackId_), engine(engine_), projectManager(pm),
-          onCloseCb(std::move(onClose)),
-          model(buildAutomationParamRows(trackId_, engine_, paramIds))
-    {
-        // Content area is 492px tall: the window is 320x520 total (UiDesign.md
-        // §8.5) minus the 26px title bar and 1px borders, so the list must
-        // leave room for the button row below it.
-        // NOTE: setContentOwned(..., true) resizes the window to the content
-        // component's CURRENT size, so the panel must be sized BEFORE it is
-        // set (a 0x0 panel would collapse the window); the setSize after
-        // setContentOwned is a belt-and-braces override.
-        auto* panel = new DeleteWindowPanel();
-        panel->setSize(320, 492);
-
-        auto* hint = new juce::Label({}, "Select the automation curves to delete:");
-        hint->setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
-        hint->setJustificationType(juce::Justification::centredLeft);
-        hint->setBounds(8, 8, 304, 20);
-        panel->addAndMakeVisible(hint);
-
-        listBox.setModel(&model);
-        listBox.setMultipleSelectionEnabled(true);
-        listBox.setClickingTogglesRowSelection(true);
-        listBox.setRowHeight(24);
-        listBox.setColour(juce::ListBox::backgroundColourId, MixotypeLookAndFeel::panelColour);
-        listBox.setColour(juce::ListBox::textColourId, MixotypeLookAndFeel::textColour);
-        listBox.setBounds(8, 32, 304, 410);
-        panel->addAndMakeVisible(listBox);
-
-        deleteBtn.setBounds(8, 452, 140, 26);
-        deleteBtn.onClick = [this] { deleteSelected(); };
-        panel->addAndMakeVisible(deleteBtn);
-
-        closeBtn.setBounds(156, 452, 70, 26);
-        closeBtn.onClick = [this] { dismiss(); };
-        panel->addAndMakeVisible(closeBtn);
-
-        setContentOwned(panel, true);
-        // Re-assert the size after the content is attached (see the note
-        // above: resize-to-fit may have adjusted it against the content).
-        setSize(320, 520);
-        centreWithSize(320, 520);
-        setVisible(true);
-    }
-
-    void closeButtonPressed() override { dismiss(); }
-
-private:
-    class ParamsModel : public juce::ListBoxModel
-    {
-    public:
-        explicit ParamsModel(std::vector<AutomationParamRow> rows) : rows(std::move(rows)) {}
-        int getNumRows() override { return static_cast<int>(rows.size()); }
-        void paintListBoxItem(int row, juce::Graphics& g, int width, int height,
-                              bool rowIsSelected) override
-        {
-            if (rowIsSelected)
-            {
-                g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.3f));
-                g.fillRect(0, 0, width, height);
-            }
-            g.setColour(MixotypeLookAndFeel::textColour);
-            g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
-            g.drawText(rows[row].displayName, 6, 0, width - 12, height,
-                       juce::Justification::centredLeft);
-        }
-        const std::vector<AutomationParamRow>& getRows() const { return rows; }
-    private:
-        std::vector<AutomationParamRow> rows;
-    };
-
-    void deleteSelected()
-    {
-        const auto selected = listBox.getSelectedRows();
-        if (selected.isEmpty())
-            return;
-
-        // The track may have been deleted while this window was open; its
-        // curves are already gone with it, so there is nothing to clear.
-        auto* track = engine.getTrack(trackId);
-        if (track == nullptr)
-        {
-            dismiss();
-            return;
-        }
-
-        ProjectManager::UndoScope scope(projectManager);
-        const auto& rows = model.getRows();
-        for (int i = 0; i < (int) rows.size(); ++i)
-        {
-            if (!selected.contains(i))
-                continue;
-            // Curve data via the audio-thread queue (playback-safe); the
-            // enabled/selected state follows on the control side.
-            UiHelpers::clearAutomationCurve(engine, trackId, rows[i].paramId);
-        }
-        dismiss();
-    }
-
-    void dismiss()
-    {
-        if (onCloseCb != nullptr)
-        {
-            const auto cb = onCloseCb;
-            onCloseCb = nullptr;
-            // Defer the owner's cleanup (which deletes this window) so this
-            // callback can return first.
-            juce::MessageManager::callAsync(cb);
-        }
-        setVisible(false);
-    }
-
-    int trackId;
-    Engine& engine;
-    ProjectManager& projectManager;
-    std::function<void()> onCloseCb;
-    ParamsModel model;   // member: must outlive the ListBox that references it
-    juce::ListBox listBox;
-    juce::TextButton deleteBtn{"Delete Selected"};
-    juce::TextButton closeBtn{"Close"};
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AutomationDeleteWindow)
-};
-
-void TrackPanel::showAutomationDeleteWindow(int trackId)
-{
-    auto* track = engine.getTrack(trackId);
-    if (track == nullptr)
-        return;
-
-    const auto params = track->getEnabledAutomationParams();
-    if (params.empty())
-    {
-        MessageDialog::showInfo("Delete Automation Curves",
-                                "This track has no enabled automation parameters.");
-        return;
-    }
-
-    automationDeleteWindow = std::make_unique<AutomationDeleteWindow>(
-        trackId, engine, projectManager, params,
-        [this] { automationDeleteWindow.reset(); });
-}
-
+// The multi-select automation-curve deletion dialog used by the row menu is
+// shared with the mixer strips (UiHelpers::showTrackContextMenu /
+// AutomationDeleteWindow, UiDesign.md §8.5).
 void TrackPanel::paint(juce::Graphics& g)
 {
     // Panel header (prototype .track-panel-header): 24px, 12px monospace
@@ -439,12 +248,6 @@ TrackPanel::TrackRow::TrackRow(int trackId_, TrackPanel& panelOwner)
     addAndMakeVisible(addAutomationBtn);
 }
 
-void TrackPanel::TrackRow::deleteTrack()
-{
-    ProjectManager::UndoScope scope(owner.projectManager);
-    owner.engine.removeTrack(trackId);
-}
-
 TrackPanel::TrackRow::~TrackRow()
 {
     // Detach the mouse listeners before this row dies (the widgets are
@@ -605,34 +408,25 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
 
     // Right-click on the row: track menu (delete track / delete automation
     // curves) plus the shared add-track items below a divider - tracks are
-    // created and destroyed from the same place. Note the colour bar is
-    // included: the menu takes priority.
+    // created and destroyed from the same place. The menu content is shared
+    // with the mixer strips (UiHelpers::showTrackContextMenu) so the two can
+    // never drift apart; the add items insert below this row's track. Note
+    // the colour bar is included: the menu takes priority.
     if (e.mods.isRightButtonDown())
     {
-        juce::PopupMenu menu;
-        menu.addItem(juce::PopupMenu::Item("Delete Track")
-                         .setAction([this] { deleteTrack(); }));
-        menu.addItem(juce::PopupMenu::Item("Delete Automation Curves...")
-                         .setAction([this]
-                         {
-                             owner.showAutomationDeleteWindow(trackId);
-                         }));
-        menu.addSeparator();
-        UiHelpers::addTrackMenuItems(menu);
         // Capture the panel, not this row: rebuildRows destroys the rows,
         // including this one, so every access after it must go through the
         // panel pointer (the panel owns the rows and survives the rebuild).
-        UiHelpers::showMenuAtMouse(menu, e, [panel = &owner](int result)
+        UiHelpers::showTrackContextMenu(owner.engine, owner.projectManager, trackId, e,
+                                        owner.automationDeleteWindow,
+                                        [panel = &owner](Track* created)
         {
-
-            auto* track = UiHelpers::createTrackFromMenuResult(panel->engine,
-                                                               panel->projectManager, result);
-            if (track == nullptr)
-                return;
-
             panel->rebuildRows();
-            panel->selectedTrackId = track->getId();
-            if (panel->onTrackSelected) panel->onTrackSelected(panel->selectedTrackId);
+            if (created != nullptr)
+            {
+                panel->selectedTrackId = created->getId();
+                if (panel->onTrackSelected) panel->onTrackSelected(panel->selectedTrackId);
+            }
         });
         return;
     }

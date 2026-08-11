@@ -592,6 +592,27 @@ void MixerPanel::TrackStrip::mouseDoubleClick(const juce::MouseEvent& e)
         startRename();
 }
 
+void MixerPanel::TrackStrip::mouseDown(const juce::MouseEvent& e)
+{
+    // Right-click on the strip's blank areas (the background where no widget
+    // sits: the section label rows, the level-meter column, the margins -
+    // the strip's controls handle their own clicks) pops the same track
+    // context menu as the track list rows (UiHelpers::showTrackContextMenu,
+    // UiDesign.md §6.4/§6.6): the new track is inserted below this strip's
+    // track. Capture the panel, not this strip: rebuildStrips destroys every
+    // strip, including this one, so the callback must go through the panel.
+    if (!e.mods.isRightButtonDown() || e.eventComponent != this)
+        return;
+
+    UiHelpers::showTrackContextMenu(owner.engine, owner.projectManager, trackId, e,
+                                    owner.automationDeleteWindow,
+                                    [panel = &owner](Track* created)
+    {
+        if (created != nullptr)
+            panel->rebuildStrips();
+    });
+}
+
 void MixerPanel::TrackStrip::startRename()
 {
     if (renameOverlay.isEditing())

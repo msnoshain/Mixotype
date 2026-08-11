@@ -7,6 +7,7 @@
 #include <functional>
 
 class PluginWindow;
+class AutomationDeleteWindow;
 
 class MixerPanel : public juce::Component,
                    public juce::Timer,
@@ -289,6 +290,21 @@ private:
                                  std::unique_ptr<ProjectManager::UndoScope>& undoScope,
                                  const std::function<Track*()>& getTrack);
 
+    // Mixer fader / pan slider variant (both strip types): JUCE sliders
+    // respond to ANY mouse button, so a right-click jumps the value to the
+    // cursor - a misfire risk right next to the strip's right-click menu.
+    // Right-clicks are ignored entirely (UiDesign.md §6.6).
+    class RightClickSafeSlider : public juce::Slider
+    {
+    public:
+        using juce::Slider::Slider;
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (!e.mods.isRightButtonDown())
+                juce::Slider::mouseDown(e);
+        }
+    };
+
     class TrackStrip : public juce::Component
     {
     public:
@@ -299,6 +315,11 @@ private:
         void updateFromTrack();
         void updateMeter();
         void showFxMenu();
+        // Right-click on the strip's blank areas (the background between the
+        // widgets: section label rows, level-meter column, margins) pops the
+        // same track context menu as the track list rows (UiDesign.md §6.6);
+        // the strip's widgets handle their own clicks and are not forwarded.
+        void mouseDown(const juce::MouseEvent& event) override;
         // Set by updateFromTrack when the plugin/send slot counts changed;
         // the panel rebuilds this strip AFTER its timer loop has finished
         // (rebuilding mid-iteration would destroy the executing strip).
@@ -388,8 +409,8 @@ private:
         // in the destructor, but the ordering costs nothing).
         std::unique_ptr<juce::LookAndFeel> panSliderLookAndFeel;
         std::unique_ptr<juce::LookAndFeel> faderMeterLookAndFeel;
-        juce::Slider panSlider;
-        juce::Slider volumeFader;
+        RightClickSafeSlider panSlider;
+        RightClickSafeSlider volumeFader;
         // Value readouts below the pan / fader (UiDesign.md §8.2), updated
         // from the 30 Hz sync loop; double-click edits the value.
         ValueReadout panValueLabel;
@@ -447,8 +468,8 @@ private:
         // Declared before the sliders they style (destruction order).
         std::unique_ptr<juce::LookAndFeel> panSliderLookAndFeel;
         std::unique_ptr<juce::LookAndFeel> faderMeterLookAndFeel;
-        juce::Slider panSlider;
-        juce::Slider volumeFader;
+        RightClickSafeSlider panSlider;
+        RightClickSafeSlider volumeFader;
         // Value readouts below the pan / fader (UiDesign.md §8.2), updated
         // from the 30 Hz sync loop; double-click edits the value.
         ValueReadout panValueLabel;
@@ -480,6 +501,10 @@ private:
 
     std::vector<std::unique_ptr<TrackStrip>> strips;
     std::unique_ptr<MasterStrip> masterStrip;
+
+    // The multi-select automation-curve deletion dialog opened by the strip
+    // context menu (owned here so it outlives any single strip).
+    std::unique_ptr<AutomationDeleteWindow> automationDeleteWindow;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MixerPanel)
 };
