@@ -252,6 +252,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 - **`rebuildGraph` 进入时取 `engineLock`**：它遍历 `tracks` 与 `getPluginEntries`，与 RPC 线程持锁的向量修改互斥（`getTrack` 等访问器也取同一把锁，故 rebuildGraph 内部只能直接遍历向量、不得回调 getTrack）；音频线程从不取 engineLock，持锁重建不会卡住音频回调。
 - 渲染序列交换（`RenderSequenceExchange`）保证：音频线程在 block 起始换入新序列，旧序列（含节点）由消息线程延迟回收——这是 §4.2 延迟回收模式的基础。
 - **轨道+自动化快照发布**：`rebuildGraph` 起始调用 `rebuildTrackSnapshot`（消息线程），把轨道指针数组与**自动化目标快照**（每轨的插件参数指针/发送原子指针及预构建 paramId 字符串）一并原子发布。音频线程在 block 起始换入新快照与新渲染序列，二者保持同步；插件/发送变更（`addPlugin`/`addSend` 等）都会触发 rebuildGraph，快照随之刷新。
+- **轨道重排**（`Engine::moveTrack`，轨道头拖拽）：仅改变 `tracks` 向量中用户轨道的顺序（master 固定不动），**unique_ptr 移出再移回、轨道对象全程存活**（音频线程快照仍引用它，无需延迟回收）——图形节点按 trackId 连接、处理顺序由连接拓扑排序决定，向量顺序不影响音频；一次 `rebuildGraph` 发布新顺序，轨道列表/编排视图 lane/混音台条随 30Hz 顺序检测重建，撤销与 `.mxp` 保存以文档顺序记录。
 
 ### 4.2 延迟回收（graveyard）模式——本项目最重要的模式
 

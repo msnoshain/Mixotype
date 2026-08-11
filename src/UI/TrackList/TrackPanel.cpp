@@ -58,6 +58,94 @@ void TrackPanel::paintOverChildren(juce::Graphics& g)
     // column in front of the arrangement view, not a free-floating list.
     g.setColour(MixotypeLookAndFeel::dividerColour);
     g.fillRect(getWidth() - 1, 0, 1, getHeight());
+
+    // Drag-to-reorder indicator: an accent line at the boundary where the
+    // dragged row would land, drawn over the rows (which live in the buffered
+    // rowsHost and would otherwise hide it).
+    if (reorderDrag != nullptr && reorderDrag->moved)
+    {
+        g.setColour(MixotypeLookAndFeel::accentColour);
+        g.fillRect(0, reorderDrag->insertY - 1, getWidth(), 2);
+    }
+}
+
+void TrackPanel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    // Wheel events over the track header never reach the arrangement view
+    // (the two are siblings): forward them so the header behaves like the
+    // lane area — plain wheel scrolls vertically, Shift pans, Ctrl zooms
+    // (at the view's own playhead/view-centre anchor — the header has no x
+    // here) and Ctrl+Shift zooms track heights anchored at the lane under
+    // the cursor.
+    if (arrangementView == nullptr)
+        return;
+    arrangementView->handleWheel(wheel, e.mods.isCtrlDown(), e.mods.isShiftDown(),
+                                 laneForPanelY((float) e.position.y));
+}
+
+int TrackPanel::laneForPanelY(float y) const
+{
+    // Panel y maps 1:1 onto the arrangement view's y (the panel's header
+    // sits exactly on the ruler, both panels are top-aligned): content y =
+    // panel y - header + scroll, then find the lane that contains it. The
+    // header reads as lane 0 and below the last lane the last lane is the
+    // anchor (the arrangement's own laneForY clamps the same way).
+    if (arrangementView == nullptr)
+        return 0;
+    const double contentY = (double) y - ArrangementView::getRulerHeight()
+        + arrangementView->getVerticalScroll();
+    int anchor = 0;
+    for (int i = 0; i < (int) rows.size(); ++i)
+    {
+        const double top = arrangementView->getLaneTopAt(i);
+        if (contentY >= top && contentY < top + arrangementView->getLaneHeightAt(i))
+            return i;
+        if (top <= contentY)
+            anchor = i;
+    }
+    return anchor;
+}
+
+void TrackPanel::updateReorderTarget(int panelY, int draggedLane)
+{
+    if (reorderDrag == nullptr || arrangementView == nullptr)
+        return;
+
+    // The cursor's content-space y (panel y maps 1:1 onto the arrangement's,
+    // see laneForPanelY).
+    const double contentY = (double) (panelY - ArrangementView::getRulerHeight())
+        + arrangementView->getVerticalScroll();
+
+    // Target index = how many OTHER rows' centres lie above the cursor (the
+    // dragged row is excluded, so dropping on its own slot reads as a no-op).
+    // The insertion line sits on the boundary between the last row above and
+    // the first row below the cursor; at the extremes it is the first row's
+    // top / the last row's bottom.
+    int target = 0;
+    double boundaryContentY = 0.0;
+    bool boundaryFound = false;
+    for (int i = 0; i < (int) rows.size(); ++i)
+    {
+        if (i == draggedLane)
+            continue;
+        const double top = arrangementView->getLaneTopAt(i);
+        const double bottom = top + arrangementView->getLaneHeightAt(i);
+        if (contentY >= (top + bottom) / 2.0)
+        {
+            ++target;               // this row stays above the dragged one
+            boundaryContentY = bottom;
+        }
+        else if (!boundaryFound)
+        {
+            boundaryContentY = top; // this row is the first below the dragged one
+            boundaryFound = true;
+        }
+    }
+
+    reorderDrag->targetIndex = target;
+    reorderDrag->insertY = (int) std::round(boundaryContentY
+                                            - arrangementView->getVerticalScroll()
+                                            + ArrangementView::getRulerHeight());
 }
 
 void TrackPanel::mouseDown(const juce::MouseEvent& e)
@@ -285,6 +373,13 @@ void TrackPanel::TrackRow::paint(juce::Graphics& g)
         g.setColour(juce::Colours::black.withAlpha(0.3f));
         g.fillRect(getLocalBounds());
     }
+    if (owner.reorderDrag != nullptr && owner.reorderDrag->trackId == trackId)
+    {
+        // The row being dragged to reorder: dimmed while the panel's
+        // insertion line shows where it would land.
+        g.setColour(juce::Colours::black.withAlpha(0.25f));
+        g.fillRect(getLocalBounds());
+    }
     g.setColour(MixotypeLookAndFeel::dividerColour);
     g.fillRect(0, getHeight() - 1, getWidth(), 1);
 
@@ -483,32 +578,87 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
-    // Anywhere else on the row: select the track
+    // Anywhere else on the row: select the track, and arm a potential
+    // drag-to-reorder (it activates only after a vertical move threshold in
+    // mouseDrag, so a plain click still just selects).
     owner.selectedTrackId = trackId;
     if (owner.onTrackSelected) owner.onTrackSelected(trackId);
+    owner.reorderDrag = std::make_unique<TrackPanel::ReorderDrag>(
+        TrackPanel::ReorderDrag{ trackId, e.getScreenY(), false, -1, -1 });
     owner.repaint();
     owner.repaintRows();
 }
 
 void TrackPanel::TrackRow::mouseDrag(const juce::MouseEvent& e)
 {
-    if (resizeDrag == nullptr || owner.arrangementView == nullptr)
-        return;
+    if (resizeDrag != nullptr)
+    {
+        if (owner.arrangementView == nullptr)
+            return;
 
-    // The border follows the mouse: the resized track's height = the height
-    // at drag start + mouse travel (dragging down grows the track). The rows
-    // below shift with the border, so the mouse moves in screen space while
-    // the row's local y changes under it — hence the screen-space delta.
-    const double newHeight = resizeDrag->startHeight
-        + (double) (e.getScreenY() - resizeDrag->startScreenY);
-    owner.arrangementView->setLaneHeightOverride(resizeDrag->trackId, newHeight);
-    // Re-align the rows immediately (the 30 Hz timer would lag the drag).
-    owner.layoutRows();
-    owner.repaintRows();
+        // The border follows the mouse: the resized track's height = the
+        // height at drag start + mouse travel (dragging down grows the
+        // track). The rows below shift with the border, so the mouse moves
+        // in screen space while the row's local y changes under it — hence
+        // the screen-space delta.
+        const double newHeight = resizeDrag->startHeight
+            + (double) (e.getScreenY() - resizeDrag->startScreenY);
+        owner.arrangementView->setLaneHeightOverride(resizeDrag->trackId, newHeight);
+        // Re-align the rows immediately (the 30 Hz timer would lag the drag).
+        owner.layoutRows();
+        owner.repaintRows();
+        return;
+    }
+
+    // Drag-to-reorder: a row-body drag past a small move threshold becomes
+    // a reorder (the armed state from mouseDown). The insertion line and
+    // target are recomputed from the cursor; the rows themselves only move
+    // on commit, so the frozen lanes stay aligned with the arrangement view
+    // during the drag. Screen-space y: events forwarded from the name label
+    // carry the label's coordinates.
+    if (owner.reorderDrag == nullptr || owner.reorderDrag->trackId != trackId)
+        return;
+    auto& drag = *owner.reorderDrag;
+    if (!drag.moved && std::abs(e.getScreenY() - drag.startScreenY) < 6)
+        return; // still a potential click
+    drag.moved = true;
+    owner.updateReorderTarget(e.getScreenY() - owner.getScreenY(), rowIndex);
+    setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+    owner.repaint();
 }
 
 void TrackPanel::TrackRow::mouseUp(const juce::MouseEvent&)
 {
+    // Commit a drag-to-reorder. A plain click (the armed state never moved)
+    // just clears the arm; the selection from mouseDown stands. The commit
+    // must capture everything first: rebuildRows destroys this row (the rows
+    // follow the new track order).
+    if (owner.reorderDrag != nullptr && owner.reorderDrag->trackId == trackId)
+    {
+        // Reset the cursor first: the commit below may rebuild the rows,
+        // destroying this one (all further access goes through `owner`).
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        if (owner.reorderDrag->moved)
+        {
+            auto* panel = &owner;
+            const int tid = trackId;
+            const int target = owner.reorderDrag->targetIndex;
+            owner.reorderDrag.reset();
+            ProjectManager::UndoScope scope(panel->projectManager);
+            if (panel->engine.moveTrack(tid, target))
+            {
+                panel->rebuildRows();
+                panel->repaintRows();
+                panel->repaint(); // clear the insertion line right away
+            }
+        }
+        else
+        {
+            owner.reorderDrag.reset();
+        }
+        return;
+    }
+
     resizeDrag.reset();
 }
 

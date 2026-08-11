@@ -102,6 +102,16 @@ public:
     // Scroll/zoom state consumed by the track panel so its rows stay glued
     // to the lanes (frozen-column look).
     double getVerticalScroll() const { return verticalScroll; }
+
+    // Wheel-event handling shared by the arrangement itself and the track
+    // panel (which forwards its wheel events here, so the track header
+    // behaves like the lane area): plain wheel = vertical scroll, Shift =
+    // pan, Ctrl = horizontal zoom, Ctrl+Shift = track height zoom.
+    // `anchorLane` anchors the track-height zoom (the lane under the cursor
+    // — the panel computes it from its own y, which maps 1:1 onto this
+    // view's); the horizontal zoom anchors at the view's own playhead / view
+    // centre (a wheel over the track panel has no x coordinate in this view).
+    void handleWheel(const juce::MouseWheelDetails& wheel, bool ctrl, bool shift, int anchorLane);
     static constexpr int getRulerHeight() { return rulerHeight; }
 
     // View state persisted in the .mxp (ProjectFileFormat.md §2/§4): the

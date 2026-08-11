@@ -16,9 +16,12 @@ class ArrangementView;
 // Right-clicking the list background pops the add-track menu (Audio / Group);
 // right-clicking a row pops the track menu (delete track / delete automation
 // curves). Clicking a row selects the track (synced with the arrangement
-// view via onTrackSelected). The M/S buttons are projections of the engine
-// state (synced at 30 Hz), the same track mute/solo the mixer strips operate
-// on.
+// view via onTrackSelected); dragging a row body vertically reorders the
+// tracks (insertion line drawn over the rows, committed through
+// Engine::moveTrack). Wheel events are forwarded to the arrangement view so
+// the header scrolls/zooms like the lane area. The M/S buttons are
+// projections of the engine state (synced at 30 Hz), the same track
+// mute/solo the mixer strips operate on.
 //
 // The rows are laid out as a frozen column ("floating header"): each row is
 // exactly as tall as the corresponding lane in the arrangement view (heights
@@ -36,6 +39,7 @@ public:
     void paintOverChildren(juce::Graphics& g) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     void timerCallback() override;
 
     // The arrangement view supplies the lane height / vertical scroll the
@@ -66,6 +70,29 @@ private:
     std::vector<double> cachedHeights;
     double cachedVerticalScroll = -1.0;
     void layoutRows();
+
+    // Drag-to-reorder (a row's body drag past a small threshold, UiDesign.md
+    // §6.4): the panel owns the state so paintOverChildren can draw the
+    // insertion line over the rows; the dragged row reads it to dim itself.
+    struct ReorderDrag
+    {
+        int trackId = -1;
+        int startScreenY = 0; // drag origin (screen space): move threshold
+        bool moved = false;
+        int targetIndex = -1; // position in the user track order to move to
+        int insertY = -1;     // insertion line y in panel-local space
+    };
+    std::unique_ptr<ReorderDrag> reorderDrag;
+
+    // Recomputes the drag's target index / insertion line from a panel-local
+    // y (the drag cursor). `draggedLane` is the dragged row's lane index —
+    // it is excluded from the boundary math, so dropping on the row's own
+    // slot reads as a no-op.
+    void updateReorderTarget(int panelY, int draggedLane);
+    // The lane under a panel-local y (the wheel-forwarding anchor; y maps
+    // 1:1 onto the arrangement view's y, so this mirrors laneForY — the
+    // header reads as lane 0, below the last lane as the last lane).
+    int laneForPanelY(float y) const;
 
     // Holds the track rows below the header; buffered so rows that scroll
     // out of it (above into the header or below the panel) are clipped.

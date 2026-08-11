@@ -170,6 +170,62 @@ void Engine::removeTrack(int trackId)
     }
 }
 
+bool Engine::moveTrack(int trackId, int newIndex)
+{
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        // Locate the track in the USER track order (the master bus is
+        // skipped — it has a fixed position and is never reordered).
+        int userIndex = -1;
+        int userCount = 0;
+        auto it = tracks.end();
+        for (auto search = tracks.begin(); search != tracks.end(); ++search)
+        {
+            if ((*search)->getId() == masterTrackId)
+                continue;
+            if ((*search)->getId() == trackId)
+            {
+                it = search;
+                userIndex = userCount;
+            }
+            ++userCount;
+        }
+        if (it == tracks.end())
+            return false; // no such user track (or the master bus)
+        newIndex = juce::jlimit(0, userCount - 1, newIndex);
+        if (newIndex == userIndex)
+            return false; // no-op: already at that position
+
+        // Re-insert the track so it becomes the (newIndex)-th user track.
+        // The Track itself must survive: the audio thread's current snapshot
+        // still references it, so the unique_ptr is moved out and back in,
+        // never destroyed (unlike removeTrack's graveyard hand-off).
+        std::unique_ptr<Track> moved = std::move(*it);
+        tracks.erase(it);
+
+        auto insertIt = tracks.end();
+        int seen = 0;
+        for (auto search = tracks.begin(); search != tracks.end(); ++search)
+        {
+            if ((*search)->getId() == masterTrackId)
+                continue;
+            if (seen == newIndex)
+            {
+                insertIt = search;
+                break;
+            }
+            ++seen;
+        }
+        tracks.insert(insertIt, std::move(moved));
+        MIXO_LOG("engine: track " << trackId << " moved to user index " << newIndex);
+    }
+
+    // Publish the new order (lanes/rows/strips rebuild on the next tick).
+    runTopologyUpdate([this] { rebuildGraph(); });
+    return true;
+}
+
 void Engine::clearAllTracks()
 {
     {

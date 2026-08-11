@@ -61,6 +61,12 @@ public:
     // Ids already in use (e.g. the master bus) are skipped.
     std::vector<Track*> addTracksWithIds(const std::vector<std::pair<int, Track::Type>>& specs);
     void removeTrack(int trackId);
+    // Moves a track in the user track order (the order getAllTracks reports
+    // — the track list rows, lanes and mixer strips all follow it) so its
+    // position becomes `newIndex` (0-based). The master bus keeps its fixed
+    // position. Returns false when the track is missing or already at that
+    // index (no graph rebuild in that case).
+    bool moveTrack(int trackId, int newIndex);
     void clearAllTracks();
     Track* getTrack(int trackId);
     Track* getMasterTrack();

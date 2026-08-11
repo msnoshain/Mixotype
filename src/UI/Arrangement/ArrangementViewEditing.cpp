@@ -13,24 +13,32 @@
 
 void ArrangementView::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
+    // Over the lanes the horizontal zoom anchors at the mouse position and
+    // the height zoom at the lane under the cursor.
+    handleWheel(wheel, e.mods.isCtrlDown(), e.mods.isShiftDown(),
+                juce::jmax(0, laneForY((float) e.position.y)));
+}
+
+void ArrangementView::handleWheel(const juce::MouseWheelDetails& wheel, bool ctrl, bool shift,
+                                  int anchorLane)
+{
     if (wheel.deltaY == 0.0f)
         return;
-
-    const bool ctrl = e.mods.isCtrlDown();
-    const bool shift = e.mods.isShiftDown();
 
     if (ctrl && shift)
     {
         // Track height zoom, keeping the lane under the cursor anchored
         zoomTrackHeightAround(std::pow(wheelZoomFactor, wheel.deltaY > 0 ? 1.0 : -1.0),
-                              juce::jmax(0, laneForY((float) e.position.y)));
+                              anchorLane);
     }
     else if (ctrl)
     {
-        // Horizontal zoom around the mouse position
+        // Horizontal zoom around the mouse position; over the track panel the
+        // forwarded event has no x coordinate here, so the view falls back to
+        // its own playhead / view-centre anchor (zoomAnchorX).
         setSamplesPerPixelAround(samplesPerPixel
                                      * std::pow(wheelZoomFactor, wheel.deltaY > 0 ? 1.0 : -1.0),
-                                 e.position.x);
+                                 zoomAnchorX());
     }
     else if (shift)
     {
