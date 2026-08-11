@@ -321,9 +321,11 @@ private:
         void startRename();
         RenameOverlay renameOverlay;
 
-        // Output routing combo. Items are rebuilt only when the set of
+        // Output routing combo. The item list is rebuilt only when the set of
         // destinations (<None> + master + group tracks) changes, so the popup
-        // never flickers or resets while the user interacts with it.
+        // never flickers or resets while the user interacts with it; item
+        // texts are refreshed in place when a group track is renamed, so the
+        // combo never shows a stale name either.
         void rebuildRoutingItems();
         int routingItemIdForTarget(int target) const;
         int routingTargetForItemId(int itemId) const;

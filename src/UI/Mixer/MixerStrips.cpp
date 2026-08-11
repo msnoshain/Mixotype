@@ -192,6 +192,19 @@ namespace
         owner.addAndMakeVisible(viewport);
     }
 
+    // Resolve a send / output target id to its display name: the master bus
+    // is shown as "Master", group tracks by their current name, a stale id
+    // (track already removed) as "?". Called every 30 Hz tick, so the name is
+    // always re-resolved live - a rename must show up without any rebuild.
+    juce::String targetDisplayName(Engine& engine, int target)
+    {
+        if (target == -1)
+            return "Master";
+        if (auto* t = engine.getTrack(target))
+            return t->getName();
+        return "?";
+    }
+
 }
 
 // Shared fader + pan setup for both strip types (track strips / master):
@@ -340,20 +353,15 @@ MixerPanel::SendControlPopup::SendControlPopup(int tid, int sidx, MixerPanel& pa
 {
     setSize(preferredWidth, preferredHeight);
 
-    // Title: "Send to <target>" — resolves the target name live so a rename
-    // made before opening shows the current name.
+    // Title: "Send to <target>" — resolves the target name live (targetDisplayName)
+    // and re-resolves it every tick in timerCallback, so a rename made while
+    // this popup is open updates the title too.
     juce::String targetName = "?";
     if (auto* t = owner.engine.getTrack(trackId))
     {
         const auto targets = t->getSendTargets();
         if (sendIndex >= 0 && sendIndex < (int) targets.size())
-        {
-            const int target = targets[sendIndex];
-            if (target == -1)
-                targetName = "Master";
-            else if (auto* targetTrack = owner.engine.getTrack(target))
-                targetName = targetTrack->getName();
-        }
+            targetName = targetDisplayName(owner.engine, targets[sendIndex]);
     }
     titleLabel.setText("Send to " + targetName, juce::dontSendNotification);
     titleLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs, juce::Font::bold));
@@ -483,6 +491,16 @@ void MixerPanel::SendControlPopup::timerCallback()
     panSlider.setValue(t->getSendPan(sendIndex), juce::dontSendNotification);
     gainValue.updateText(UiHelpers::formatFaderValue(t->getSendVolume(sendIndex)));
     panValue.updateText(UiHelpers::formatPanValue(t->getSendPan(sendIndex)));
+
+    // The title embeds the target's name, which can change (a rename) while
+    // the popup is open: re-resolve it with the rest of the projection.
+    const auto targets = t->getSendTargets();
+    if (sendIndex >= 0 && sendIndex < (int) targets.size())
+    {
+        const juce::String title = "Send to " + targetDisplayName(owner.engine, targets[sendIndex]);
+        if (titleLabel.getText() != title)
+            titleLabel.setText(title, juce::dontSendNotification);
+    }
 }
 
 void MixerPanel::showSendControlPopup(int trackId, int sendIndex,
@@ -599,7 +617,7 @@ void MixerPanel::TrackStrip::startRename()
 void MixerPanel::TrackStrip::rebuildRoutingItems()
 {
     // Destinations: <None> (-2), the master bus (-1), then every group track
-    // in track id order. Rebuilding happens only when this set changed; the
+    // in track id order. The list is rebuilt only when this set changed; the
     // combo is otherwise left untouched so an open popup or pending selection
     // survives.
     std::vector<int> targets = { -2, -1 };
@@ -607,19 +625,31 @@ void MixerPanel::TrackStrip::rebuildRoutingItems()
         if (t->getType() == Track::Type::Group)
             targets.push_back(t->getId());
 
-    if (targets == routingTargets)
+    if (targets != routingTargets)
+    {
+        routingTargets = std::move(targets);
+        outputRouting.clear(juce::dontSendNotification);
+        outputRouting.addItem("<None>", 1);
+        outputRouting.addItem("Master", 2);
+        for (int i = 2; i < (int) routingTargets.size(); ++i)
+            outputRouting.addItem(owner.engine.getTrack(routingTargets[i])->getName(), i + 1);
+
+        // Restore the selection after the rebuild (clear() drops it); do not
+        // re-enter onChange.
+        lastSyncedTarget = -2; // force the sync below to re-apply
         return;
+    }
 
-    routingTargets = std::move(targets);
-    outputRouting.clear(juce::dontSendNotification);
-    outputRouting.addItem("<None>", 1);
-    outputRouting.addItem("Master", 2);
+    // Same destination set, but a group track's name may have changed (rename
+    // via the track list / mixer / RPC / undo): refresh the item texts in
+    // place so every strip's combo shows the current name. changeItemText
+    // leaves the selection and any open popup untouched.
     for (int i = 2; i < (int) routingTargets.size(); ++i)
-        outputRouting.addItem(owner.engine.getTrack(routingTargets[i])->getName(), i + 1);
-
-    // Restore the selection after the rebuild (clear() drops it); do not
-    // re-enter onChange.
-    lastSyncedTarget = -2; // force the sync below to re-apply
+    {
+        const auto name = owner.engine.getTrack(routingTargets[i])->getName();
+        if (outputRouting.getItemText(i) != name)
+            outputRouting.changeItemText(i + 1, name);
+    }
 }
 
 int MixerPanel::TrackStrip::routingItemIdForTarget(int target) const
@@ -825,12 +855,19 @@ void MixerPanel::TrackStrip::updateFromTrack()
 
     // Same projection rule for the send LEDs: mute can change through RPC,
     // automation or the send-control popup, so each LED is re-synced from the
-    // engine every tick.
+    // engine every tick. The slot label shows the send's target name, which
+    // can change (a rename) without the send set changing: re-resolve it too.
+    const auto sendTargets = track->getSendTargets();
     for (int i = 0; i < sendSlots.size(); ++i)
     {
         const bool muted = track->isSendMuted(i);
         if (sendSlots[i]->sendLed.getToggleState() != muted)
             sendSlots[i]->sendLed.setToggleState(muted, juce::dontSendNotification);
+
+        const juce::String targetName = i < (int) sendTargets.size()
+                                            ? targetNameFor(sendTargets[i]) : "?";
+        if (sendSlots[i]->sendLabel.getText() != targetName)
+            sendSlots[i]->sendLabel.setText(targetName, juce::dontSendNotification);
     }
 
     nameLabel.setText(track->getName(), juce::dontSendNotification);
@@ -880,11 +917,7 @@ void MixerPanel::TrackStrip::rebuildSendSlots()
 
 juce::String MixerPanel::TrackStrip::targetNameFor(int target) const
 {
-    if (target == -1)
-        return "Master";
-    if (auto* t = owner.engine.getTrack(target))
-        return t->getName();
-    return "?"; // stale destination (should not happen; engine cleans up)
+    return targetDisplayName(owner.engine, target);
 }
 
 void MixerPanel::TrackStrip::showFxMenu()

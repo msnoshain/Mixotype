@@ -806,6 +806,18 @@ void TrackPanel::TrackRow::syncFromTrack()
         cachedParams = params;
         comboRebuilt = true;
     }
+    else
+    {
+        // Same enabled set, but a display name can change without the set
+        // changing (a send target was renamed): refresh the item texts in
+        // place, keeping the selection and any open popup intact.
+        for (int i = 0; i < (int) params.size(); ++i)
+        {
+            const auto name = automationParamDisplayName(owner.engine, *track, params[i]);
+            if (automationCombo.getItemText(i + 1) != name)
+                automationCombo.changeItemText(i + 2, name);
+        }
+    }
 
     // Keep the selection in step with the track (the picker or undo/redo can
     // change it without touching this combo). Follows the mixer's routing-
