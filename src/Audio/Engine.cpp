@@ -646,3 +646,53 @@ juce::String automationParamDisplayName(Engine& engine, Track& track,
 
     return paramId;
 }
+
+float automationParamCurrentValue(Track& track, const juce::String& paramId)
+{
+    // Track params: convert from the fader's native ranges to curve space.
+    // Volume is a linear gain 0..2 (curve value 0.5 = 0 dB = gain 1.0, see
+    // Engine::updateAutomation), pan -1..1 maps onto 0..1 with 0.5 = centre.
+    if (paramId == "volume")
+        return track.getVolume() * 0.5f;
+    if (paramId == "pan")
+        return (track.getPan() + 1.0f) * 0.5f;
+    if (paramId == "mute")
+        return track.isMuted() ? 1.0f : 0.0f;
+
+    if (paramId.startsWith("plugin:") || paramId.startsWith("postfader:"))
+    {
+        const bool isPost = paramId.startsWith("postfader:");
+        const auto parts = juce::StringArray::fromTokens(paramId, ":", "");
+        if (parts.size() >= 3)
+        {
+            const int pluginIndex = parts[1].getIntValue();
+            const int paramIndex = parts[2].getIntValue();
+            auto* plugin = isPost ? track.getPostFaderPlugin(pluginIndex)
+                                  : track.getPlugin(pluginIndex);
+            if (plugin != nullptr)
+            {
+                const auto& parameters = plugin->getParameters();
+                if (paramIndex >= 0 && paramIndex < parameters.size())
+                    return parameters[paramIndex]->getValue();
+            }
+        }
+        return 0.5f;
+    }
+
+    if (paramId.startsWith("send:"))
+    {
+        const auto parts = juce::StringArray::fromTokens(paramId, ":", "");
+        if (parts.size() >= 3)
+        {
+            const int sendIndex = parts[1].getIntValue();
+            const juce::String suffix = parts[2];
+            if (suffix == "volume")
+                return track.getSendVolume(sendIndex) * 0.5f;
+            if (suffix == "pan")
+                return (track.getSendPan(sendIndex) + 1.0f) * 0.5f;
+            if (suffix == "mute")
+                return track.isSendMuted(sendIndex) ? 1.0f : 0.0f;
+        }
+    }
+    return 0.5f;
+}

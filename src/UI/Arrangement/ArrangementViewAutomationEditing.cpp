@@ -47,13 +47,14 @@ void ArrangementView::mouseDoubleClick(const juce::MouseEvent& e)
     // far from the curve (e.g. over a locked clip) does nothing. The hit
     // test reuses the painted polyline (envelopeVertices), so the insertable
     // zone is exactly the visible line; before the first point exists the
-    // dashed baseline (the 0 dB / 0.5 line) is the curve's placeholder.
+    // dashed baseline (drawn at the parameter's current value) is the curve's
+    // placeholder.
     const int lane = laneForY((float) e.position.y);
     const auto points = selectedCurvePoints(*track);
     const float viewWidth = (float) contentRect().getWidth();
     if (points.empty())
     {
-        const float y = yForValue(lane, 0.5f, paramId);
+        const float y = yForValue(lane, automationParamCurrentValue(*track, paramId), paramId);
         if (std::abs(y - (float) e.position.y) > pointHitTolerance)
             return;
     }
@@ -74,7 +75,13 @@ void ArrangementView::mouseDoubleClick(const juce::MouseEvent& e)
     // The value maps from THIS lane's y range (laneTopY..laneTopY+laneHeight);
     // a view-top-anchored formula would be wrong for every lane but the first.
     const double time = (double) juce::jmax<juce::int64>(0, xToSample((float) e.position.x));
-    const float value = valueForY(lane, (float) e.position.y, paramId);
+    // First point of a fresh curve: snap to the parameter's current value
+    // (the dashed baseline's position), so the curve starts from the
+    // fader / pan / effect's existing setting rather than a default 0.5.
+    // Later points keep the mouse's value.
+    const float value = points.empty()
+        ? automationParamCurrentValue(*track, paramId)
+        : valueForY(lane, (float) e.position.y, paramId);
 
     ProjectManager::UndoScope scope(projectManager);
     enqueueAutomationSetPoint(track->getId(), paramId, time, value);

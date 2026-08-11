@@ -301,6 +301,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
   - **曲线数据**（`AutomationSystem` map）：经命令队列派发新命令类型（`automationClearTrack`/`automationRemovePluginCurves`/`automationRemoveSendCurves`/`automationSwapPluginCurves`）由音频线程在 block 起始执行——与常规写入同构，播放中删除也安全；`pruneIndexedCurves` 重建 map（整条曲线 `std::move`，无逐点拷贝）。
   - **启用/选中状态**（`Track::enabledAutomationParams`）：控制线程直接改（`pruneAutomationParams`/`swapAutomationParamIndexes`，controlLock 下）。
   - UI 层"删除曲线"（编排视图右键空白 / 轨道列表下拉框右键）清除曲线数据（`automationClear` 命令）并 `removeEnabledAutomationParam`；下拉框取消勾选仅"停用显示"，不清数据。
+- **新曲线初始值**：编排视图为空曲线绘制的虚线基线位于参数**当前值**处——`automationParamCurrentValue`（Engine.cpp，与 `automationParamDisplayName` 同层）实时读推子原子/插件参数/发送原子并换算到曲线空间（volume 增益 0..2 → /2、pan -1..1 → (v+1)/2、插件参数直接取归一化值，与 `updateAutomation` 的映射一致）；双击基线上的**首个控制点值即当前值**（曲线初始值取推子/pan/效果器已设值，而非默认 0.5），时间取鼠标位置。基线跟随当前值，推子/旋钮变化后基线随之移动。
 - 注意：drain 时 map 插入是**音频线程上稀有的小分配**——这是对"音频线程零分配"规则的一个有界例外（仅当有命令到达时，每命令一次，µs 级），已文档化接受；链结构清理命令同理（每次链编辑一条命令，重建 map 一次）。
 
 ### 4.6 lock-free 命令队列（规格 S6）

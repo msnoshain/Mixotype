@@ -371,3 +371,12 @@ private:
 // Resolves plugin / send names live (reads the track on each call), so the
 // names stay correct after plugin-chain or rename changes.
 juce::String automationParamDisplayName(Engine& engine, Track& track, const juce::String& paramId);
+
+// Current value of an automation parameter in curve space (0..1), read live
+// from the track's fader (volume/pan/mute), plugin parameters and send levels
+// (the send/plugin conversions match Engine::updateAutomation's mappings).
+// Used by the arrangement view as the initial value of a fresh curve: the
+// dashed baseline and the first double-click point sit at the parameter's
+// current setting instead of a default 0.5. Falls back to 0.5 when the target
+// is unavailable (plugin still loading, send out of range).
+float automationParamCurrentValue(Track& track, const juce::String& paramId);

@@ -509,10 +509,13 @@ void ArrangementView::drawAutomation(juce::Graphics& g, Track& track, int lane,
         // No points yet (or no curve selected): when a parameter IS selected,
         // draw a dashed neutral baseline so the envelope lane is visible
         // before the first point is added (double-click the lane to add one).
+        // The baseline sits at the parameter's CURRENT value (fader / pan /
+        // plugin knob / send level), so the curve starts from the existing
+        // setting and the first double-click point lands on it (UiDesign.md §8.1).
         const auto paramId = track.getSelectedAutomationParam();
         if (paramId.isEmpty())
             return;
-        const float y = yForValue(lane, 0.5f, paramId);
+        const float y = yForValue(lane, automationParamCurrentValue(track, paramId), paramId);
         g.setColour(colors.automationLine.withAlpha(0.35f));
         const float dashLengths[] = { 4.0f, 4.0f };
         g.drawDashedLine(juce::Line<float>(0.0f, y, (float) content.getWidth(), y),
