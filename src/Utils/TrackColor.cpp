@@ -10,6 +10,11 @@ TrackColorSet TrackColor::deriveFromBase(juce::Colour baseColor)
     // lightness difference, not from desaturation.
     set.waveform = hslAdjust(baseColor, 0.0f, 1.0f, 0.2f);
     set.waveformLine = hslAdjust(baseColor, 0.0f, 0.9f, -0.2f);
+    // The automation envelope and control points (UiDesign.md §8.1): the
+    // same bright saturated variant as the clip fill, with the saturation
+    // boosted a step further so the curve stands out against the ghosted
+    // grey clips.
+    set.automationLine = hslAdjust(baseColor, 0.0f, 1.25f, 0.2f);
     set.trackBackground = hslAdjust(baseColor, 0.0f, 0.7f, -0.6f);
     set.trackHeader = baseColor.withAlpha(0.8f);
     set.faderAccent = hslAdjust(baseColor, 0.0f, 1.0f, 0.1f);

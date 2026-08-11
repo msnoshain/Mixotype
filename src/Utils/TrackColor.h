@@ -7,6 +7,7 @@ struct TrackColorSet
     juce::Colour base;
     juce::Colour waveform;     // clip fill (greyed-out base colour)
     juce::Colour waveformLine; // waveform drawn on top of the clip fill (saturated base colour)
+    juce::Colour automationLine; // automation envelope / control points (waveform with extra saturation)
     juce::Colour trackBackground;
     juce::Colour trackHeader;
     juce::Colour faderAccent;

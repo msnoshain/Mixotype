@@ -249,14 +249,11 @@ void ArrangementView::drawLane(juce::Graphics& g, int lane, Track& track, juce::
         drawClip(g, track, clip, i, lane, content);
     });
 
-    // Automation edit mode (a parameter is selected for this track): the
-    // clips are locked and dimmed to grey so the envelope above stays the
-    // visual focus and the waveform reads as a background.
-    if (!track.getSelectedAutomationParam().isEmpty())
-    {
-        g.setColour(juce::Colours::black.withAlpha(0.35f));
-        g.fillRect(laneRect);
-    }
+    // Automation edit mode needs no lane-level dimming: when a parameter is
+    // selected for the track the clips are drawn ghosted (no fill, grey
+    // border and waveform — see drawClip), so the lane background and grid
+    // lines show through and the envelope in the track colour stays the
+    // visual focus.
 
     // Bottom divider line (prototype .lane border-bottom --divider)
     g.setColour(MixotypeLookAndFeel::dividerColour);
@@ -308,14 +305,26 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
 
     const bool isSelected = selectedClip.trackId == track.getId()
                             && selectedClip.clipIndex == clipIndex;
-    g.setColour(colors.waveform.withAlpha(0.75f));
+    // Automation edit mode (a parameter is selected for this track): clips
+    // are locked and drawn ghosted — a very dim semi-transparent grey fill
+    // (so the lane background and grid lines keep showing through), with the
+    // border and waveform in a bright grey (UiDesign.md §8.1). Selection is
+    // impossible in this mode (ArrangementViewEditing), so the accent
+    // selection border is skipped too.
+    const bool automationGhost = !track.getSelectedAutomationParam().isEmpty();
+    g.setColour(automationGhost ? MixotypeLookAndFeel::surfaceColour.withAlpha(0.6f)
+                                : colors.waveform.withAlpha(0.75f));
     g.fillRoundedRectangle(clipRect, MixotypeLookAndFeel::radiusSm);
-    g.setColour(isSelected ? MixotypeLookAndFeel::accentColour
-                           : juce::Colours::white.withAlpha(0.08f));
-    g.drawRoundedRectangle(clipRect, MixotypeLookAndFeel::radiusSm, isSelected ? 2.0f : 1.0f);
+    g.setColour(automationGhost ? MixotypeLookAndFeel::textSecondary
+               : (isSelected ? MixotypeLookAndFeel::accentColour
+                             : juce::Colours::white.withAlpha(0.08f)));
+    g.drawRoundedRectangle(clipRect, MixotypeLookAndFeel::radiusSm,
+                           (automationGhost || !isSelected) ? 1.0f : 2.0f);
 
     if (clip.samples != nullptr && clipRect.getWidth() > 2.0f)
-        drawWaveformInto(g, clip, clipRect, colors.waveformLine);
+        drawWaveformInto(g, clip, clipRect,
+                         automationGhost ? MixotypeLookAndFeel::textSecondary
+                                         : colors.waveformLine);
 
     // Skeleton clip awaiting its background import: a rotating arc spinner
     // at the clip's centre (the view repaints at 30 Hz, so it animates).
@@ -332,14 +341,20 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
         g.strokePath(arc, juce::PathStrokeType(2.0f));
     }
 
-    // Fade curves
-    if (clip.fadeInSamples > 0 && clipRect.getWidth() > 4.0f)
-        drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.fadeInSamples), true);
-    if (clip.fadeOutSamples > 0 && clipRect.getWidth() > 4.0f)
-        drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.length - clip.fadeOutSamples), false);
+    // Fade curves (skipped in ghost mode: the dark shading would dim the
+    // lane and grid the clip is meant to let through)
+    if (!automationGhost)
+    {
+        if (clip.fadeInSamples > 0 && clipRect.getWidth() > 4.0f)
+            drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.fadeInSamples), true);
+        if (clip.fadeOutSamples > 0 && clipRect.getWidth() > 4.0f)
+            drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.length - clip.fadeOutSamples), false);
+    }
 
-    // Clip label
-    g.setColour(juce::Colours::black.withAlpha(0.6f));
+    // Clip label (grey in ghost mode — the black text needs the coloured
+    // fill behind it to read)
+    g.setColour(automationGhost ? MixotypeLookAndFeel::textSecondary
+                                : juce::Colours::black.withAlpha(0.6f));
     g.setFont(juce::Font(MixotypeLookAndFeel::smallFontSize));
     g.drawText(juce::File(clip.filePath).getFileName(),
                clipRect.removeFromTop(16), juce::Justification::centred);
@@ -482,7 +497,12 @@ void ArrangementView::drawAutomation(juce::Graphics& g, Track& track, int lane,
                                      juce::Rectangle<int> content)
 {
     // The curve to display comes from the track's automation dropdown
-    // (track list); an empty selection means no curve.
+    // (track list); an empty selection means no curve. The envelope is
+    // painted in the track colour (the saturation-boosted waveform variant
+    // `automationLine`, UiDesign.md §8.1/§8.6) instead of the global accent,
+    // so each curve reads as belonging to its track — and stands out against
+    // the ghosted grey clips.
+    const auto& colors = track.getColors();
     auto points = selectedCurvePoints(track);
     if (points.empty())
     {
@@ -493,7 +513,7 @@ void ArrangementView::drawAutomation(juce::Graphics& g, Track& track, int lane,
         if (paramId.isEmpty())
             return;
         const float y = yForValue(lane, 0.5f, paramId);
-        g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.35f));
+        g.setColour(colors.automationLine.withAlpha(0.35f));
         const float dashLengths[] = { 4.0f, 4.0f };
         g.drawDashedLine(juce::Line<float>(0.0f, y, (float) content.getWidth(), y),
                          dashLengths, 2, 4.0f, 1.0f);
@@ -515,7 +535,7 @@ void ArrangementView::drawAutomation(juce::Graphics& g, Track& track, int lane,
                   { return a.time < b.time; });
     }
 
-    // Envelope line (prototype .automation-envelope: accent, 1.5px, 0.8
+    // Envelope line (prototype .automation-envelope: track colour, 1.5px, 0.8
     // opacity): a polyline through the control points. The y-axis mapping is
     // already parameter-specific (dB for volume, linear for the rest), so
     // straight screen segments are exactly the interpolation the engine
@@ -534,11 +554,11 @@ void ArrangementView::drawAutomation(juce::Graphics& g, Track& track, int lane,
             line.lineTo(vertices[i]);
     }
 
-    g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.8f));
+    g.setColour(colors.automationLine.withAlpha(0.8f));
     g.strokePath(line, juce::PathStrokeType(1.5f));
 
-    // Points (prototype .automation-point): 6px circle, accent fill + 1px
-    // primary outline; 1.3x scale-up and brightening on hover
+    // Points (prototype .automation-point): 6px circle, track-colour fill +
+    // 1px primary outline; 1.3x scale-up and brightening on hover
     for (int i = 0; i < (int) points.size(); ++i)
     {
         const auto& pt = points[i];
@@ -551,8 +571,8 @@ void ArrangementView::drawAutomation(juce::Graphics& g, Track& track, int lane,
                                && hover->paramId == paramId && hover->pointIndex == i;
         const float size = isHovered ? 8.0f : 6.0f;
         const auto pointRect = juce::Rectangle<float>(x - size * 0.5f, y - size * 0.5f, size, size);
-        g.setColour(isHovered ? MixotypeLookAndFeel::accentHover()
-                              : MixotypeLookAndFeel::accentColour);
+        g.setColour(isHovered ? colors.automationLine.brighter(0.08f)
+                              : colors.automationLine);
         g.fillEllipse(pointRect);
         g.setColour(MixotypeLookAndFeel::textColour);
         g.drawEllipse(pointRect, 1.0f);
