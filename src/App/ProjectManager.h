@@ -186,6 +186,28 @@ public:
     // device. Requires a stopped transport.
     void closeProject();
 
+    // ---- Clean unused files (Project menu "Clean Cache...") ----
+    // What a cache-clean pass removed (or would remove): per-folder file
+    // counts and the total freed bytes.
+    struct CleanSummary
+    {
+        int audioFiles = 0;
+        int cacheFiles = 0;
+        int peakFiles = 0;
+        juce::int64 freedBytes = 0;
+        int totalFiles() const { return audioFiles + cacheFiles + peakFiles; }
+    };
+
+    // Scans Audio/, Cache/ and Peak/ for files not referenced by the current
+    // project state or by any undo/redo snapshot and reports them without
+    // deleting (the menu's confirmation preview). Requires a saved project (a
+    // project directory). Control threads only.
+    juce::Result previewUnusedFiles(CleanSummary& summary) const;
+    // Deletes exactly those files (re-scanned, so a snapshot created between
+    // the preview and the delete protects its files too). Returns the removal
+    // summary. Control threads only.
+    juce::Result cleanUnusedFiles(CleanSummary& summary);
+
     // True once any undoable mutation happened after the last save/load/new;
     // never dirty while no project is open.
     bool isDirty() const { return dirty && projectOpen; }
@@ -337,6 +359,11 @@ private:
     juce::Result applyProjectTree(const juce::ValueTree& tree);
     // Pushes the pending action (before+after) onto the undo stack.
     void pushUndoEntry(const juce::String& before, const juce::String& after);
+    // Shared scan behind previewUnusedFiles / cleanUnusedFiles: collects every
+    // clip path referenced by the current state and by all undo/redo
+    // snapshots, then removes the Audio//Cache//Peak/ files that match none
+    // of them (deleting them when `remove` is set, counting them otherwise).
+    juce::Result collectUnusedFiles(CleanSummary& summary, bool remove) const;
     // max(clip.start + clip.length) + 2 s of tail, in samples.
     juce::int64 calculateProjectLength() const;
     // max(clip.start + clip.length) across all tracks, in samples.

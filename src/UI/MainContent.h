@@ -57,8 +57,8 @@ private:
     enum MenuIds
     {
         newProject = 1, openProject, closeProject, saveProject, saveProjectAs,
-        importAudio, exportAudio, preferences, zoomToFit, zoomIn, zoomOut,
-        undoAction, redoAction, quitApp
+        importAudio, exportAudio, preferences, projectSettings, cleanCache,
+        zoomToFit, zoomIn, zoomOut, undoAction, redoAction, quitApp
     };
 
     // Top toolbar (standard juce::Toolbar system, see ToolBarFactory): module
@@ -206,7 +206,13 @@ private:
     void saveProjectAction(bool saveAs);
     void importAudioAction();
     void exportAudioAction();
-    void openPreferences();
+    // Opens the Preferences window; `projectPage` starts it on the Projects
+    // page (the Project menu's "Project Settings...") instead of Audio.
+    void openPreferences(bool projectPage);
+    // Project menu "Clean Cache...": previews the unreferenced files in
+    // Audio/, Cache/ and Peak/, asks for confirmation, then deletes them
+    // (ProjectManager::previewUnusedFiles / cleanUnusedFiles).
+    void cleanCacheAction();
     // Launches the standard "Save Project" file chooser (Untitled.mxp, *.mxp);
     // `onSave` runs on the message thread with the final target when the user
     // picked one (the extension defaults to .mxp). Cancelling runs nothing.

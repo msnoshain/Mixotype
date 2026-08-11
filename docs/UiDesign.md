@@ -689,7 +689,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 |------|------|
 | 窗口 | **自定义风格窗体 ChromeWindow**（§5.13）标题 "Preferences"、720×520、可调整大小（无右下角缩放手柄） |
 | 内容结构 | **左侧 tab 列表 + 页面区**：tab 列宽 160px、行高 **36px**、等宽 **16px** 左对齐（左侧 12px 内边距）；激活项 `--accent` 底 + `--text-on-accent` 文字，非激活项透明底 + `--text-primary` 文字、悬停 `--bg-hover`——同插件浏览器 tab 的状态手法（§5.12）旋转为纵向；tab 列右缘 1px `--divider` 与页面区分隔。页面区填满剩余区域，内容底 `--bg-elevated`（表单页统一，§8.8） |
-| 页面 | 四个 tab：**Audio / General / Projects / Plugins**（默认选中 Audio）。各页内容见下；每页一个**常驻实例**，切换只改可见性（Audio 页的设备状态不因切页丢失），点击切换无过渡动画 |
+| 页面 | 四个 tab：**Audio / General / Projects / Plugins**（默认选中 Audio；**Project 菜单 "Project Settings..." 直接打开 Projects 页**——`PreferencesWindow::showProjectSettingsPage`）。各页内容见下；每页一个**常驻实例**，切换只改可见性（Audio 页的设备状态不因切页丢失），点击切换无过渡动画 |
 | 设置持久化 | General（语言/主题色/明暗）与 Plugins（扫描路径）写入程序目录 `preferences.xml`（`AppSettings`，即时保存）；**Projects 页编辑的是当前工程的属性**（采样率/位深/时长），随工程持久化进 `.mxp`，不写入 preferences.xml |
 | 音频页 | 原音频设置弹窗内容：状态栏 + 设备表单（见下） |
 | 通用页（General） | 表单行：**Language**（ComboBox：English / 简体中文 / 日本語）、**Theme Colour**（色板行：6 个 24×24 圆角预设色块、8px 间距、垂直居中；选中色块 2px `--accent` 描边、悬停 `--text-tertiary` 描边）、**Appearance**（CheckBox "Dark Mode"，§5.2b）。三个控件均持久化但**暂不生效**（语言切换/主题换肤/明暗切换功能未实现） |

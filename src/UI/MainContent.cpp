@@ -8,6 +8,20 @@
 
 namespace
 {
+    // Compact human-readable byte size for the cache-clean messages
+    // ("12.3 MB"), never reaching zero-padded precision.
+    juce::String formatBytes(juce::int64 bytes)
+    {
+        constexpr double kb = 1024.0, mb = kb * 1024, gb = mb * 1024;
+        if (bytes >= (juce::int64) gb)
+            return juce::String(bytes / gb, 1) + " GB";
+        if (bytes >= (juce::int64) mb)
+            return juce::String(bytes / mb, 1) + " MB";
+        if (bytes >= (juce::int64) kb)
+            return juce::String(bytes / kb, 1) + " KB";
+        return juce::String(bytes) + " B";
+    }
+
     // Runs an offline export on a worker thread: the render dominates the
     // export time and would freeze the message thread for seconds, which
     // would also freeze the modal progress window (no repaints, no timer
@@ -248,7 +262,7 @@ MainContent::~MainContent()
 
 juce::StringArray MainContent::getMenuBarNames()
 {
-    return { "File", "Edit", "View" };
+    return { "File", "Edit", "View", "Project" };
 }
 
 juce::PopupMenu MainContent::getMenuForIndex(int topLevelMenuIndex, const juce::String&)
@@ -293,6 +307,17 @@ juce::PopupMenu MainContent::getMenuForIndex(int topLevelMenuIndex, const juce::
         menu.addItem(juce::PopupMenu::Item("Zoom to Fit").setID(zoomToFit)
                          .setEnabled(hasProject));
     }
+    else if (topLevelMenuIndex == 3) // Project
+    {
+        // Project-scoped actions: the settings page edits the CURRENT project
+        // (disabled without one, like Save), the cache clean needs a saved
+        // project directory (Audio//Cache//Peak/ live next to the .mxp).
+        menu.addItem(juce::PopupMenu::Item("Project Settings...").setID(projectSettings)
+                         .setEnabled(hasProject));
+        menu.addItem(juce::PopupMenu::Item("Clean Cache...").setID(cleanCache)
+                         .setEnabled(hasProject
+                                     && projectManager.getCurrentFile().existsAsFile()));
+    }
 
     return menu;
 }
@@ -308,7 +333,9 @@ void MainContent::menuItemSelected(int menuItemID, int)
         case saveProjectAs: saveProjectAction(true); break;
         case importAudio:   importAudioAction(); break;
         case exportAudio:   exportAudioAction(); break;
-        case preferences:  openPreferences(); break;
+        case preferences:  openPreferences(false); break;
+        case projectSettings: openPreferences(true); break;
+        case cleanCache:    cleanCacheAction(); break;
         case zoomIn:        arrangementView.zoomHorizontal(1.0 / 1.25); break;
         case zoomOut:       arrangementView.zoomHorizontal(1.25); break;
         case zoomToFit:     arrangementView.zoomToFit(); break;
@@ -804,18 +831,73 @@ void MainContent::closeProjectAction()
     });
 }
 
-void MainContent::openPreferences()
+void MainContent::openPreferences(bool projectPage)
 {
-    if (preferencesWindow != nullptr)
+    if (preferencesWindow == nullptr)
     {
-        preferencesWindow->setVisible(true);
-        preferencesWindow->toFront(true);
+        preferencesWindow = std::make_unique<PreferencesWindow>(deviceManager,
+                                                                pluginFactory.getScanner(),
+                                                                projectManager);
+        if (projectPage)
+            preferencesWindow->showProjectSettingsPage();
+        return; // the constructor shows the window
+    }
+
+    if (projectPage)
+        preferencesWindow->showProjectSettingsPage();
+    preferencesWindow->setVisible(true);
+    preferencesWindow->toFront(true);
+}
+
+void MainContent::cleanCacheAction()
+{
+    // Unsaved projects have no project directory (Audio//Cache//Peak/ live
+    // next to the .mxp); the menu item is disabled then, but guard anyway.
+    if (!projectManager.isProjectOpen() || !projectManager.getCurrentFile().existsAsFile())
+        return;
+
+    // Preview first, so the confirmation can state what would be removed.
+    ProjectManager::CleanSummary preview;
+    const auto previewError = projectManager.previewUnusedFiles(preview);
+    if (previewError.failed())
+    {
+        showError(previewError);
+        return;
+    }
+    if (preview.totalFiles() == 0)
+    {
+        MessageDialog::showInfo("Clean Cache",
+                                "All audio, cache and peak files are still referenced - "
+                                "nothing to clean.");
         return;
     }
 
-    preferencesWindow = std::make_unique<PreferencesWindow>(deviceManager,
-                                                            pluginFactory.getScanner(),
-                                                            projectManager);
+    MessageDialog::showYesNoCancel(
+        "Clean Cache",
+        "Remove " + juce::String(preview.totalFiles()) + " unreferenced file(s) ("
+            + formatBytes(preview.freedBytes) + ") from the Audio/, Cache/ and "
+            "Peak/ folders?\n\nFiles referenced by the project or by any undo/redo "
+            "step are kept.",
+        [this](MessageDialog::Result choice)
+        {
+            if (choice != MessageDialog::Result::yes)
+                return; // No / Cancel keep everything
+
+            // Deletion re-scans, so a snapshot created while the dialog was up
+            // (e.g. an RPC edit) protects its files too.
+            ProjectManager::CleanSummary summary;
+            const auto error = projectManager.cleanUnusedFiles(summary);
+            if (error.failed())
+            {
+                showError(error);
+                return;
+            }
+            MIXO_LOG("project: cleaned " << summary.totalFiles() << " unreferenced file(s)");
+            MessageDialog::showInfo("Clean Cache",
+                                    "Removed " + juce::String(summary.totalFiles())
+                                        + " unreferenced file(s) ("
+                                        + formatBytes(summary.freedBytes) + ").");
+        });
 }
 
 void MainContent::importFileIntoSelectedTrack(const juce::File& file)

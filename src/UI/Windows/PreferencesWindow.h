@@ -19,6 +19,10 @@ public:
                       ProjectManager& projectManager);
     ~PreferencesWindow() override;
 
+    // Switches to the Projects page (the Project menu's "Project Settings..."
+    // opens straight on it; see §8.4). No-op when already on that page.
+    void showProjectSettingsPage() { content.showPage(Page::Projects); }
+
 private:
     enum class Page { Audio, General, Projects, Plugins }; // display order
 
@@ -170,10 +174,12 @@ private:
         void paint(juce::Graphics& g) override;
         void resized() override;
         void timerCallback() override;
-
-    private:
+        // Switches the visible page (tab clicks and the PreferencesWindow
+        // entry point both take this path). Public: the enclosing window
+        // (showProjectSettingsPage) must be able to reach it.
         void showPage(Page page);
 
+    private:
         TabList tabList;
         AudioSettingsPanel audioPage;
         GeneralPage generalPage;

@@ -391,6 +391,102 @@ void ProjectManager::pushUndoEntry(const juce::String& before, const juce::Strin
     redoStack.clear(); // a new action invalidates the redo history
 }
 
+//==============================================================================
+// Clean unused files (Audio/, Cache/, Peak/)
+
+juce::Result ProjectManager::previewUnusedFiles(CleanSummary& summary) const
+{
+    return collectUnusedFiles(summary, false);
+}
+
+juce::Result ProjectManager::cleanUnusedFiles(CleanSummary& summary)
+{
+    return collectUnusedFiles(summary, true);
+}
+
+juce::Result ProjectManager::collectUnusedFiles(CleanSummary& summary, bool remove) const
+{
+    if (!projectOpen || !getCurrentFile().existsAsFile())
+        return juce::Result::fail(
+            "Save the project first - unsaved projects have no audio folder");
+
+    const juce::File projectDir = getCurrentFile().getParentDirectory();
+    const juce::File audioFolder = projectDir.getChildFile("Audio");
+    const juce::File cacheFolder = projectDir.getChildFile("Cache");
+    const juce::File peakFolder = projectDir.getChildFile("Peak");
+
+    // 1. Every clip path referenced by the current state or by any undo/redo
+    // snapshot: undoing restores an earlier state, so a file referenced only
+    // there must survive too. The cache/peak keys are derived from these.
+    std::set<juce::File> referencedAudio;
+    const auto collectFromSnapshot = [&](const juce::String& xml)
+    {
+        const auto tree = juce::ValueTree::fromXml(xml);
+        for (const auto& track : tree)
+        {
+            if (!track.hasType(trackTag))
+                continue;
+            for (const auto& clipNode : track)
+                if (clipNode.hasType(clipTag))
+                    referencedAudio.insert(resolveProjectFile(
+                        clipNode.getProperty("file", "").toString()));
+        }
+    };
+    collectFromSnapshot(captureStateXml());
+    for (const auto& entry : undoStack)
+    {
+        collectFromSnapshot(entry.first);
+        collectFromSnapshot(entry.second);
+    }
+    for (const auto& after : redoStack)
+        collectFromSnapshot(after);
+
+    // 2. The SRC/peak cache keys of those files: Cache/<key>@<rate>.wav and
+    // Peak/<key>@<rate>.pk are keyed by the source fingerprint
+    // (AudioFileUtils::cacheKeyFor), so an entry whose key matches any
+    // referenced file is kept regardless of the rate suffix.
+    std::set<juce::String> referencedKeys;
+    for (const auto& file : referencedAudio)
+        referencedKeys.insert(AudioFileUtils::cacheKeyFor(file));
+
+    // 3. Sweep a folder. Audio/ originals are matched by absolute path (their
+    // names are not keyed); cache/peak entries by the key part before the
+    // first '@' (the rate suffix, and anything not matching the pattern,
+    // counts as unreferenced).
+    const auto sweep = [&](const juce::File& folder, int& removed)
+    {
+        if (!folder.isDirectory())
+            return;
+        for (const auto& file : folder.findChildFiles(juce::File::findFiles, false))
+        {
+            const bool referenced = file.isAChildOf(audioFolder)
+                ? referencedAudio.count(file) > 0
+                : referencedKeys.count(file.getFileName().upToFirstOccurrenceOf(
+                      "@", false, false)) > 0;
+            if (referenced)
+                continue;
+            const juce::int64 size = file.getSize();
+            if (remove)
+            {
+                if (file.deleteFile())
+                {
+                    ++removed;
+                    summary.freedBytes += size;
+                }
+            }
+            else
+            {
+                ++removed;
+                summary.freedBytes += size;
+            }
+        }
+    };
+    sweep(audioFolder, summary.audioFiles);
+    sweep(cacheFolder, summary.cacheFiles);
+    sweep(peakFolder, summary.peakFiles);
+    return juce::Result::ok();
+}
+
 int ProjectManager::getPendingClipCount() const
 {
     // Counts skeleton clips (loading flag, no samples yet) across all tracks.
