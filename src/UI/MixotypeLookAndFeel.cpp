@@ -318,10 +318,12 @@ void MixotypeLookAndFeel::drawTreeviewPlusMinusBox(juce::Graphics& g,
     // Compact disclosure triangle (UiDesign.md §7.2): the default V4 arrow
     // scales to the whole indent box (10×12 at the 14px indent / 24px row)
     // and looks oversized, so draw a 6px filled triangle in the secondary
-    // colour instead, pointing right when closed and down when open.
+    // colour instead, pointing right when closed and down when open. Note
+    // the y-axis grows downwards, so a down-pointing triangle has its apex
+    // at y=1 (bottom) and its base along y=0 (top).
     juce::Path path;
     if (isItemOpen)
-        path.addTriangle(0.0f, 1.0f, 0.5f, 0.0f, 1.0f, 1.0f); // point down
+        path.addTriangle(0.0f, 0.0f, 0.5f, 1.0f, 1.0f, 0.0f); // apex at bottom: point down
     else
         path.addTriangle(0.0f, 0.0f, 1.0f, 0.5f, 0.0f, 1.0f); // point right
 
