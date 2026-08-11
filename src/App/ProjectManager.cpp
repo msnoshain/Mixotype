@@ -312,7 +312,42 @@ juce::Result ProjectManager::restoreStateXml(const juce::String& xml)
     const auto tree = juce::ValueTree::fromXml(xml);
     if (!tree.hasType(projectTag))
         return juce::Result::fail("Not a Mixotype project snapshot");
-    return applyProjectTree(tree);
+
+    // Undo/redo fast restore: the snapshot usually differs from the current
+    // state in a few parameters while the clip audio and the plugin
+    // instances are still fully loaded in memory. Pool them so
+    // applyProjectTree restores the snapshot in place instead of re-loading
+    // every clip from disk and re-creating every plugin - the old path made
+    // undo look exactly like reopening the project (skeleton clips flashed
+    // in one by one and the "Loading Plugins" dialog popped).
+    RestorePool pool;
+    for (auto* track : engine.getAllTracks())
+    {
+        if (track->getType() == Track::Type::Group)
+            continue; // group tracks never hold clips
+        track->forEachClip([&](int, const Clip& clip)
+        {
+            if (clip.loading || clip.samples == nullptr)
+                return; // still loading: the background loader handles it
+            pool.clips.emplace(resolveProjectFile(clip.filePath).getFullPathName(),
+                               RestorePool::PooledClip{clip.samples, clip.peaks});
+        });
+    }
+    pool.plugins = engine.takeAllLivePluginInstances();
+
+    const auto result = applyProjectTree(tree, &pool);
+
+    // Instances no restored skeleton claimed (the snapshot dropped the
+    // plugin): retire them lazily like a removed plugin - the old graph
+    // sequence may still reference them until it is retired.
+    std::vector<std::unique_ptr<juce::AudioProcessor>> unused;
+    for (auto& p : pool.plugins)
+        if (p.instance != nullptr)
+            unused.push_back(std::move(p.instance));
+    if (!unused.empty())
+        engine.retirePluginInstances(std::move(unused));
+
+    return result;
 }
 
 void ProjectManager::beginUndoAction()
@@ -1285,7 +1320,7 @@ juce::ValueTree ProjectManager::buildProjectTree() const
     return root;
 }
 
-juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
+juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree, RestorePool* pool)
 {
     const auto t0 = juce::Time::getMillisecondCounter();
     engine.clearAllTracks();
@@ -1397,15 +1432,34 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
             clip.level = static_cast<float>(clipNode.getProperty("level", 1.0));
             clip.fadeInSamples = static_cast<int>(clipNode.getProperty("fadeIn", 0));
             clip.fadeOutSamples = static_cast<int>(clipNode.getProperty("fadeOut", 0));
-            // Skeleton: the audio (+ waveform peaks) loads on the background
-            // import thread, one file at a time, so opening a project (and
-            // undo/redo, which restore through this same path) never blocks
-            // the message thread on the clip data. The saved length is
-            // authoritative — clips may be trimmed or extend past the source
-            // end (the tail plays silence) — and survives the load via
-            // Clip::lengthFromProject.
+            // The saved length is authoritative — clips may be trimmed or
+            // extend past the source end (the tail plays silence) — and
+            // survives the load via Clip::lengthFromProject.
             clip.lengthFromProject = true;
-            clip.loading = true;
+            // Undo/redo fast restore: when the clip's audio is still in
+            // memory (the snapshot restores within the same project), reuse
+            // it instead of placing a skeleton that would re-read the file
+            // from disk (Cache/ SRC + Peak/) one at a time — that made undo
+            // look exactly like reopening the project. The resolved path
+            // matches the background loader's resolution, so the key is
+            // exact.
+            if (pool != nullptr)
+            {
+                const auto it = pool->clips.find(
+                    resolveProjectFile(clip.filePath).getFullPathName());
+                if (it != pool->clips.end())
+                {
+                    clip.samples = it->second.samples;
+                    clip.peaks = it->second.peaks;
+                }
+            }
+            if (clip.samples == nullptr)
+            {
+                // Skeleton: the audio (+ waveform peaks) loads on the
+                // background import thread, one file at a time, so opening a
+                // project never blocks the message thread on the clip data.
+                clip.loading = true;
+            }
             engine.addClipToTrack(id, clip);
         }
 
@@ -1414,7 +1468,9 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
         // processNextPendingPlugin), so opening a project whose plugins take
         // seconds to instantiate never freezes the UI. The saved parameters
         // and state travel with the skeleton entry; fillPluginSkeleton
-        // restores them onto the instance.
+        // restores them onto the instance. Undo/redo restores skip the
+        // deferred path: the pooled live instance (restoreStateXml) fills
+        // the skeleton right away, so the plugin chain stays intact.
         for (const auto& pluginNode : trackNode)
         {
             if (!pluginNode.hasType(pluginTag))
@@ -1461,6 +1517,31 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree)
             else
                 engine.setPluginBypass(id, index, bypassed);
 
+            // Undo/redo fast restore: re-fill the skeleton with the pooled
+            // live instance instead of re-creating the plugin (VST3 creation
+            // is slow and popped the "Loading Plugins" dialog on every
+            // undo). fillPluginSkeletonOnTrack applies the snapshot's saved
+            // params/state onto the reused instance, rebuilds the graph and
+            // clears the loading flag — the same end state the deferred
+            // instantiation produces.
+            std::unique_ptr<juce::AudioProcessor> pooled;
+            if (pool != nullptr)
+            {
+                for (auto& p : pool->plugins)
+                {
+                    if (p.instance != nullptr && p.trackId == id
+                        && p.postFader == isPost && p.pluginId == pluginId)
+                    {
+                        pooled = std::move(p.instance);
+                        break;
+                    }
+                }
+            }
+            if (pooled != nullptr)
+            {
+                engine.fillPluginSkeletonOnTrack(id, isPost, pluginId, std::move(pooled));
+            }
+            else
             {
                 // The 30 Hz scan pops this queue on the message thread while
                 // applyProjectTree is still running (project.load on an RPC

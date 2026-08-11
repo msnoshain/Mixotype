@@ -384,6 +384,23 @@ int Track::addPluginSkeleton(const juce::String& pluginId,
     return static_cast<int>(plugins.size()) - 1;
 }
 
+void Track::takeLivePluginInstances(std::vector<PooledPluginInstance>& out)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    const auto take = [&out, this](std::vector<PluginEntry>& chain, bool postFader)
+    {
+        for (auto& entry : chain)
+        {
+            if (entry.instance == nullptr)
+                continue; // skeleton entry: nothing to pool
+            out.push_back({id, postFader, entry.pluginId, std::move(entry.instance)});
+        }
+    };
+    take(plugins, false);
+    take(postFaderPlugins, true);
+}
+
 bool Track::fillPluginSkeleton(const juce::String& pluginId,
                                std::unique_ptr<juce::AudioProcessor> plugin)
 {

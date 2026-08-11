@@ -491,6 +491,33 @@ void Engine::removePluginSkeletonFromTrack(int trackId, bool postFader, const ju
             audioBlockCount.load(std::memory_order_relaxed));
 }
 
+std::vector<Track::PooledPluginInstance> Engine::takeAllLivePluginInstances()
+{
+    std::vector<Track::PooledPluginInstance> pool;
+    {
+        const juce::ScopedLock lock(engineLock);
+
+        // All tracks including the master bus (its chain is cleared by
+        // clearAllTracks during the restore; the pool keeps the instances).
+        for (auto& track : tracks)
+            track->takeLivePluginInstances(pool);
+    }
+    return pool;
+}
+
+void Engine::retirePluginInstances(std::vector<std::unique_ptr<juce::AudioProcessor>> instances)
+{
+    if (instances.empty())
+        return;
+
+    const juce::ScopedLock lock(engineLock);
+
+    for (auto& instance : instances)
+        pluginGraveyard.push_back(std::move(instance));
+    pluginGraveyardClearAfterBlock.store(
+        audioBlockCount.load(std::memory_order_relaxed) + 2, std::memory_order_relaxed);
+}
+
 void Engine::removePluginFromTrack(int trackId, int index)
 {
     {

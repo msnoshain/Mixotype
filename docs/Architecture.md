@@ -349,13 +349,13 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 
 ### 4.11 工程文件
 
-格式规范见 [ProjectFileFormat.md](ProjectFileFormat.md)。要点：ValueTree→XML；轨道按原 id 重建；插件按扫描 ID 以**骨架恢复、消息线程逐个实例化**（见 §4.4，避免重型插件把打开卡在消息线程）并恢复参数/状态（Base64）/旁路；加载要求传输停止（自动化直接写 map 的前提）；**片段以骨架 clip 放置、音频与波形峰值由后台导入 worker 并行加载**（与拖放导入同一机制，消息线程不被音频 I/O 阻塞；撤销/重做恢复经同一路径）。
+格式规范见 [ProjectFileFormat.md](ProjectFileFormat.md)。要点：ValueTree→XML；轨道按原 id 重建；插件按扫描 ID 以**骨架恢复、消息线程逐个实例化**（见 §4.4，避免重型插件把打开卡在消息线程）并恢复参数/状态（Base64）/旁路；加载要求传输停止（自动化直接写 map 的前提）；**片段以骨架 clip 放置、音频与波形峰值由后台导入 worker 并行加载**（与拖放导入同一机制，消息线程不被音频 I/O 阻塞）。**撤销/重做恢复（`restoreStateXml`）不走骨架路径**：恢复前把内存中仍存活的片段音频与插件实例收集为池（`RestorePool`，片段按解析后路径、插件按轨道/链/id 匹配），恢复时直接复用，未命中项（快照新增）才退回骨架/延迟实例化；未匹配的插件实例经引擎 graveyard 延迟回收。
 
 `load()` 可运行在 UI 消息线程（菜单打开）或 **RPC 线程**（`project.load`）。RPC 路径下消息线程未被占用，30Hz 片段扫描会在 `applyProjectTree` 执行期间并发启动（入队骨架、实例化插件），因此 `currentFile` 在 `applyProjectTree` **之前**发布并经 `currentFileLock` 保护、`pendingPlugins` 队列与 `importQueue` 同用锁——扫描早启动反而让加载与工程恢复并行（打开总耗时不变）。
 
 **视图状态（随 .mxp 持久化，格式见 ProjectFileFormat.md §2/§4）**：播放位置在加载路径恢复（引擎原子写，任意线程安全；撤销/重做不移动播放头）；时间轴缩放与轨道高度经 `ProjectManager::viewStateBuilder/viewStateApplier` 回调与 UI 交换——保存时 `viewStateBuilder` 可能运行在 RPC 线程，编排视图用 30Hz 定时器镜像到**加锁快照**供其读取；加载时 `viewStateApplier` 经 `callAsync` 延迟到消息线程应用（并校验加载的文件仍是当前工程，防过期应用）。视图状态**不在撤销快照内**（`buildProjectTree` 只含引擎状态）。
 
-**工程目录模式**：`.mxp` 位于工程目录根，`Audio/` 存**原始素材副本**（导入时按工程设置 `copyAudioOnImport` 决定是否拷贝，拷贝时 clip 保存**相对路径** `Audio/xxx.wav`，否则绝对路径），`Cache/` 存 SRC 重采样缓存（文件名 = 源路径+大小+mtime 的 FNV-1a 哈希 + `@目标采样率.wav`；命中直接读、损坏/缺失自动重转；源文件变更自动失效——哈希含 mtime），`Peak/` 存**波形峰值缓存**（`ClipPeaks` 三级 min/max 金字塔，块 256/4096/65536 采样，`<hash>@<率>.pk`，键与 SRC 缓存相同；编排视图按当前缩放选最粗且块 ≤ 1 像素的层级，每像素列读 1–16 个 min/max 块；加载/导入时读缓存或从已载缓冲计算并写盘，撤销恢复同路径复用）。
+**工程目录模式**：`.mxp` 位于工程目录根，`Audio/` 存**原始素材副本**（导入时按工程设置 `copyAudioOnImport` 决定是否拷贝，拷贝时 clip 保存**相对路径** `Audio/xxx.wav`，否则绝对路径），`Cache/` 存 SRC 重采样缓存（文件名 = 源路径+大小+mtime 的 FNV-1a 哈希 + `@目标采样率.wav`；命中直接读、损坏/缺失自动重转；源文件变更自动失效——哈希含 mtime），`Peak/` 存**波形峰值缓存**（`ClipPeaks` 三级 min/max 金字塔，块 256/4096/65536 采样，`<hash>@<率>.pk`，键与 SRC 缓存相同；编排视图按当前缩放选最粗且块 ≤ 1 像素的层级，每像素列读 1–16 个 min/max 块；加载/导入时读缓存或从已载缓冲计算并写盘；撤销/重做恢复复用内存中 peaks，仅未命中片段读盘）。
 
 **清理缓存（Project 菜单）**：`ProjectManager::previewUnusedFiles`/`cleanUnusedFiles` 收集**当前工程状态 + 全部 undo/redo 快照**（`captureStateXml` + 各快照 XML 解析）中的 clip 存储路径为"被引用"集合：`Audio/` 文件按解析后的绝对路径匹配，`Cache/`/`Peak/` 条目按文件名 `<hash>@<rate>` 的哈希前缀匹配（对被引用源文件计算 `AudioFileUtils::cacheKeyFor`，命中即保留、与 rate 后缀无关）。未被引用的文件被删除；UI 先预览（文件数 + 释放字节）经确认后执行，删除时**重扫**——弹窗期间新产生的快照同样受保护。要求已保存工程（无工程目录报错）；仅动磁盘，不进撤销栈、不标脏。
 
@@ -397,7 +397,7 @@ audioInput → TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFade
 | 自动化曲线形状 | 无贝塞尔/平直段（现仅直折线；音量曲线已为 dB 感知插值，其余参数线性插值，见 §4.5） | 曲线点增加插值模式字段 |
 | 录音 | 无输入录制 | Transport 增加 record 状态 + 录制 Clip |
 | 片段交叉淡化/分割 | 已有移动/裁剪/复制/删除/增益/淡入淡出；无交叉淡化与分割 | ArrangementView 增加右键"分割"与双片段交叉淡化 |
-| 撤销粒度 | 整工程快照（插件需重新实例化，大工程较慢） | 命令式增量撤销 |
+| 撤销粒度 | 整工程快照（撤销/重做复用内存中片段音频与插件实例，仅快照新增项重新加载/实例化） | 命令式增量撤销 |
 | 命令 drain 稀有分配 | 自动化 map 插入在音频线程 | 预分配曲线槽位或控制线程预构建节点 |
 | 工程全量音频就绪耗时 | 打开即响应（骨架 clip），但全部 clip 音频在后台 4 worker 并行加载，多轨大工程全就绪需数秒至数十秒（Debug 构建更慢）；未就绪片段播放为静音 | AI 工作流经 `project.getLoadStatus` 轮询等待 `fullyLoaded` 后再开始；如需内存有界可演进为淘汰策略 |
 | 插件实例化阻塞消息线程 | VST3 创建必须在消息线程（JUCE 硬性约束），工程打开采用延迟实例化（§4.4）后单个重型插件创建期间（数秒级）UI 仍短暂无响应 | 进程外插件托管（子进程隔离 + 加载不卡主进程）为远期方向 |

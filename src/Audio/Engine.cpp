@@ -542,6 +542,10 @@ void Engine::timerCallback()
     if (!graveyard.empty() && blockCount >= graveyardClearAfterBlock.load(std::memory_order_relaxed))
         graveyard.clear();
 
+    if (!pluginGraveyard.empty()
+        && blockCount >= pluginGraveyardClearAfterBlock.load(std::memory_order_relaxed))
+        pluginGraveyard.clear();
+
     if (!retiredTrackArrays.empty() && blockCount >= trackArrayRetireAfterBlock)
     {
         for (auto* arr : retiredTrackArrays)

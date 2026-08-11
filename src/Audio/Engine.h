@@ -120,6 +120,21 @@ public:
     // instantiation; no graph rebuild (the skeleton was never in the graph).
     void removePluginSkeletonFromTrack(int trackId, bool postFader, const juce::String& pluginId);
 
+    // ---- Undo/redo plugin reuse (fast restore) ----
+    // Restoring an undo/redo snapshot must not re-instantiate every plugin
+    // (VST3 creation is slow and pops the "Loading Plugins" dialog on every
+    // undo): takeAllLivePluginInstances() moves every live instance out of
+    // its entry so restoreStateXml can re-fill the restored skeletons with
+    // them instead (matched by track / chain / pluginId). Requires a stopped
+    // transport. The entries keep their bypass flags, which die with the
+    // track. Instances no restored skeleton claimed must go back through
+    // retirePluginInstances() - the old graph sequence may still reference
+    // them until it is retired, so they must not be destroyed immediately.
+    std::vector<Track::PooledPluginInstance> takeAllLivePluginInstances();
+    // Retires pooled instances that ended up unmatched (see above), lazily,
+    // after the audio thread has switched to the rebuilt graph.
+    void retirePluginInstances(std::vector<std::unique_ptr<juce::AudioProcessor>> instances);
+
     // Clips (control threads; the caller loads the audio data)
     bool addClipToTrack(int trackId, const Clip& clip);
     bool removeClipFromTrack(int trackId, int index);
@@ -312,6 +327,12 @@ private:
     std::vector<std::unique_ptr<Track>> graveyard;
     std::atomic<juce::int64> graveyardClearAfterBlock{0};
     std::atomic<juce::int64> audioBlockCount{0};
+
+    // Instances pooled for an undo/redo restore that no restored skeleton
+    // claimed: destroyed lazily like the track graveyard (the old graph
+    // sequence may still reference them until it is retired).
+    std::vector<std::unique_ptr<juce::AudioProcessor>> pluginGraveyard;
+    std::atomic<juce::int64> pluginGraveyardClearAfterBlock{0};
 
     TrackArray* controlTrackArray = new TrackArray(); // control-thread copy
     std::atomic<TrackArray*> audioTrackArray{nullptr}; // audio-thread snapshot

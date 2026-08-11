@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <functional>
+#include <map>
 #include <set>
 #include "../Audio/Engine.h"
 #include "../PluginHost/PluginFactory.h"
@@ -351,12 +352,38 @@ private:
     // graph rebuild) on the message thread; called from the 30 Hz scan.
     void processNextPendingPlugin();
 
+    // Undo/redo fast restore: engine state still in memory, pooled by
+    // restoreStateXml before applyProjectTree clears the tracks. A restored
+    // snapshot reuses it instead of re-loading every clip from disk and
+    // re-creating every plugin - the old path made undo look exactly like
+    // reopening the project (skeletons flashed in one by one and the
+    // "Loading Plugins" dialog popped). Project load() passes no pool: the
+    // incoming project lives in a different directory, so clip-path identity
+    // does not hold, and its plugins must be instantiated fresh.
+    struct RestorePool
+    {
+        // Resolved clip path -> loaded audio (shared, never copied).
+        struct PooledClip
+        {
+            std::shared_ptr<juce::AudioBuffer<float>> samples;
+            std::shared_ptr<ClipPeaks> peaks;
+        };
+        std::map<juce::String, PooledClip> clips;
+        // Live plugin instances moved out of their entries (see
+        // Engine::takeAllLivePluginInstances); entries no restored skeleton
+        // claims are retired via Engine::retirePluginInstances.
+        std::vector<Track::PooledPluginInstance> plugins;
+    };
+
     // Builds the ValueTree from the live engine state (message thread).
     juce::ValueTree buildProjectTree() const;
     // Recreates engine state from a parsed ValueTree (message thread). Clips
     // are placed as skeletons (loading = true); the background import thread
-    // fills in their audio via scanAndEnqueueLoadingClips.
-    juce::Result applyProjectTree(const juce::ValueTree& tree);
+    // fills in their audio via scanAndEnqueueLoadingClips. `pool` (undo/redo
+    // restore only) carries the clip audio and plugin instances still in
+    // memory, so the restore reuses them instead of re-reading every clip
+    // from disk and re-creating every plugin (see restoreStateXml).
+    juce::Result applyProjectTree(const juce::ValueTree& tree, RestorePool* pool = nullptr);
     // Pushes the pending action (before+after) onto the undo stack.
     void pushUndoEntry(const juce::String& before, const juce::String& after);
     // Shared scan behind previewUnusedFiles / cleanUnusedFiles: collects every

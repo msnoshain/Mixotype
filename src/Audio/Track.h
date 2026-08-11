@@ -287,6 +287,24 @@ public:
     int getNumPlugins() const;
     juce::AudioProcessor* getPlugin(int index);
     juce::String getPluginId(int index) const;
+    // Undo/redo restore pooling: a live instance moved out of its entry so
+    // the restored skeleton can be re-filled with it instead of re-creating
+    // the plugin (VST3 creation is slow and popped the "Loading Plugins"
+    // dialog on every undo). The entry is left without an instance; its
+    // bypass flag stays behind and dies with the track (graveyard
+    // discipline - the old graph nodes still reference it).
+    struct PooledPluginInstance
+    {
+        int trackId = -1;
+        bool postFader = false;
+        juce::String pluginId;
+        std::unique_ptr<juce::AudioProcessor> instance;
+    };
+    // Moves the live instance of every filled plugin entry out of both chains
+    // (pre first) into `out`. Control threads, controlLock held; requires a
+    // stopped transport (nothing may read the instances mid-block).
+    void takeLivePluginInstances(std::vector<PooledPluginInstance>& out);
+
     // Deferred instantiation (project open): places a skeleton entry (no
     // instance, saved params/state attached) so project open never blocks on
     // VST3 creation; fillPluginSkeleton swaps the instance in once the
