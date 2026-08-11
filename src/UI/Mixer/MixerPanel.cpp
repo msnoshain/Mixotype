@@ -230,6 +230,17 @@ void MixerPanel::setUndockButtonVisible(bool visible)
     undockButton.setVisible(visible);
 }
 
+void MixerPanel::setSelectedTrack(int trackId)
+{
+    if (selectedTrackId == trackId)
+        return;
+    selectedTrackId = trackId;
+    // Only the strips draw the highlight; repaint them directly (a parent
+    // repaint does not reliably reach children inside the viewport).
+    for (auto& strip : strips)
+        strip->repaint();
+}
+
 void MixerPanel::timerCallback()
 {
     // Skip the per-tick sync while a window drag runs in the message loop:

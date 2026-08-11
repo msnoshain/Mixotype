@@ -53,6 +53,12 @@ public:
     static juce::Colour accentMuted(float alpha = 0.25f) { return accentColour.withAlpha(alpha); } // --accent-muted
     static juce::Colour textOnAccent() { return juce::Colours::white; }       // --text-on-accent
 
+    // Selected mixer strip background (UiDesign.md §8.2): the panel colour
+    // brightened with a faint accent tint, so the selected channel reads
+    // brighter than its neighbours (same accent-derived selection language
+    // as the track list's accent-muted row fill).
+    static juce::Colour selectedStripColour() { return panelColour.interpolatedWith(accentColour, 0.07f); }
+
     // Backwards-compatible alias: fader/slider track background = --bg-surface (UiDesign.md §5.4)
     static const juce::Colour faderTrackColour;
 

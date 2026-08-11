@@ -697,10 +697,16 @@ void MixerPanel::TrackStrip::paint(juce::Graphics& g)
     if (track == nullptr)
         return;
 
+    // Selected-track highlight (UiDesign.md §8.2): the strip of the selected
+    // track gets a brighter, faintly accent-tinted background — the same
+    // accent-derived selection language as the track list's selected row.
+    const bool isSelected = (trackId == owner.selectedTrackId);
+
     // Strip background (prototype .track-strip): panel colour.
     const auto colors = track->getColors();
     const bool isMuted = track->isMuted();
-    g.fillAll(MixotypeLookAndFeel::panelColour);
+    g.fillAll(isSelected ? MixotypeLookAndFeel::selectedStripColour()
+                         : MixotypeLookAndFeel::panelColour);
 
     // Name area (bottom 20px, matching nameLabel's bounds in resized): painted
     // with the track's own colour, like the colour bar in the track list

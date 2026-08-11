@@ -53,6 +53,13 @@ public:
     // splitter, whose component must survive the relayout).
     void refreshStripLayouts();
 
+    // Track-selection highlight (UiDesign.md §8.2): the strip of the selected
+    // track gets a brighter background. The selection is pushed here from
+    // MainContent (the arrangement view is the source of truth; MainContent
+    // syncs this panel at 30 Hz like the track panel). -1 = no selection.
+    void setSelectedTrack(int trackId);
+    int getSelectedTrackId() const { return selectedTrackId; }
+
     void setMixerHeight(int newHeight);
     int getMixerHeight() const;
 
@@ -88,6 +95,10 @@ private:
     // list plays the role of the track strips' send list).
     int userInsertH = -1;
     int userFaderH = -1;
+
+    // Selected track (ArrangementView-backed, pushed from MainContent);
+    // -1 = none. The strips read it in paint to draw the highlight.
+    int selectedTrackId = -1;
 
     // Shared constants for both strip types.
     static constexpr int scrollBarThickness = 8;

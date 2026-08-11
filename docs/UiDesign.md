@@ -54,6 +54,7 @@
 | `--accent-hover` | `#7E6FF0` | `accentHover()` = `accentColour.brighter(0.08f)` | 强调色悬停态（**计算派生**） |
 | `--accent-muted` | `#6C5CE7` @ 25% | `accentMuted(alpha=0.25f)` = `accentColour.withAlpha(alpha)` | 选中行背景、焦点环、拖拽手柄悬停（**计算派生**） |
 | `--text-on-accent` | `#FFFFFF` | `textOnAccent()` | 强调色背景上的文字（**计算派生**） |
+| `--strip-selected` | 由 `--bg-panel` 派生 | `selectedStripColour()` = `panelColour.interpolatedWith(accentColour, 0.07f)` | 选中通道条背景（§8.2：panel 微亮 + 弱 accent 调色，**计算派生**） |
 
 ### 2.3 功能状态色（语义化，禁止他用）
 
@@ -676,6 +677,7 @@ M（静音）、S（独奏）、Add Automation 均为文字按钮，无位图。
 | 元素 | 规范 |
 |------|------|
 | 面板头 | 24px，"MIXER" 等宽 12px SemiBold 次要色 + 底部 1px `--divider` |
+| 通道条背景 | `--bg-panel`；**选中态**（选中轨道的条——选中状态与轨道列表行/编排视图同源，经 MainContent 30Hz 投影）：`--strip-selected` 背景（§2.2，panel 微亮 + 弱 accent 调色；**仅背景区分、不加边框**） |
 | 名称区 | **条底部 24px**（轨道色背景，静音用 muted 变体）、白字 14px Bold——名称区在条底部（贴近推子，与硬件台和主流 DAW 一致；24px 与轨道列表名称文本框同高，见 §6.4） |
 | 分割条 | 4px `--bg-hover`；悬停 `--accent-muted` 35% |
 | 峰值表 | **推子左侧 12px 列**（1px 圆角、`--bg-surface` 底，高度随推子区）；**dB 对数刻度**（`peakToMeterLevel`，`GainConversions.h`）：0 dBFS = 条顶、-60 dBFS = 条底，**常用区段 0~-30 dBFS 占顶部 75%**，**顶部 20% 覆盖 0~-12 dBFS**（参考点 -6/-12/-30 dBFS 位于 0.90/0.80/0.25）——大响度素材的窗口 RMS 电平（一般低于峰值 8~10 dB）仍能进入顶部区；**检测为窗口 RMS**（`LevelDetector.h`：逐 block RMS + **20ms** 单极点平滑，接入 `TrackGainNode` 与 master 总线计量）——响应灵敏又无逐 block 抖动；填充三色带按 dBFS 参考点：绿 < -12 dBFS、黄 -12~-6 dBFS、红 ≥ -6 dBFS（红带在顶端，红/黄带各占 10%） |

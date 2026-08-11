@@ -152,6 +152,7 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
     trackPanel.onTrackSelected = [this](int trackId)
     {
         arrangementView.selectTrack(trackId);
+        mixerPanel.setSelectedTrack(trackId);
     };
 
     // Project view state (.mxp): the arrangement view's timeline zoom and
@@ -469,9 +470,14 @@ void MainContent::timerCallback()
 
     if (projectManager.isProjectOpen())
     {
-        // Keep the track panel selection in sync with the arrangement view
+        // Keep the track panel and mixer selection in sync with the
+        // arrangement view (the source of truth for the selection; clicks in
+        // the arrangement lanes change it directly). The mixer strips draw
+        // the accent highlight of the selected channel (UiDesign.md §8.2).
         if (trackPanel.getSelectedTrackId() != arrangementView.getSelectedTrackId())
             trackPanel.setSelectedTrack(arrangementView.getSelectedTrackId());
+        if (mixerPanel.getSelectedTrackId() != arrangementView.getSelectedTrackId())
+            mixerPanel.setSelectedTrack(arrangementView.getSelectedTrackId());
     }
 
     updateWindowTitle();
