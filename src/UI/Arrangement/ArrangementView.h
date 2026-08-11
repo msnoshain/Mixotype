@@ -467,8 +467,29 @@ private:
     void setHScroll(double start);
     void setVScroll(double start);
 
-    void drawRuler(juce::Graphics& g, juce::Rectangle<int> content);
-    void drawLane(juce::Graphics& g, int lane, Track& track, juce::Rectangle<int> content);
+    // Visible ruler tick positions at the current zoom, computed once per
+    // paint and shared by the ruler and the lane grid, so the grid lines sit
+    // exactly on the ruler ticks (UiDesign.md §8.1). The three levels mirror
+    // the ruler's tick hierarchy: labelled = bars with numbers / time labels,
+    // unlabelled = bars without numbers (only while bars are wide enough),
+    // beats = beat ticks (only while beats are wide enough).
+    struct RulerTickPositions
+    {
+        // Pixel x plus the tick's sample position (the ruler derives the
+        // bar number / mm:ss label from the sample).
+        struct Tick { float x; juce::int64 sample; };
+        std::vector<Tick> labelled;
+        std::vector<Tick> unlabelled;
+        std::vector<Tick> beats;
+    };
+    RulerTickPositions computeRulerTickPositions(int contentWidth) const;
+    // Vertical grid lines at the ruler tick positions, painted into an area
+    // rect (a lane, or the trailing space below the last lane).
+    void drawGridInto(juce::Graphics& g, const RulerTickPositions& ticks,
+                      juce::Rectangle<int> areaRect);
+    void drawRuler(juce::Graphics& g, juce::Rectangle<int> content, const RulerTickPositions& ticks);
+    void drawLane(juce::Graphics& g, int lane, Track& track, juce::Rectangle<int> content,
+                  const RulerTickPositions& ticks);
     void drawClip(juce::Graphics& g, Track& track, const Clip& clip, int clipIndex, int lane,
                   juce::Rectangle<int> content);
     void drawWaveformInto(juce::Graphics& g, const Clip& clip, juce::Rectangle<float> clipRect,

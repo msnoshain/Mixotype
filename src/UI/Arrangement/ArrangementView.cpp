@@ -425,7 +425,10 @@ void ArrangementView::paint(juce::Graphics& g)
 
     const auto content = contentRect();
 
-    drawRuler(g, content);
+    // Tick positions are computed once and shared by the ruler and the lane
+    // grid, so the grid lines always sit exactly on the ruler ticks.
+    const auto ticks = computeRulerTickPositions(content.getWidth());
+    drawRuler(g, content, ticks);
 
     const auto tracks = engine.getAllTracks();
     // Visible lane range: walk the cumulative lane tops (per-track heights
@@ -454,7 +457,24 @@ void ArrangementView::paint(juce::Graphics& g)
     g.saveState();
     g.reduceClipRegion(0, rulerHeight, content.getWidth(), content.getHeight() - rulerHeight);
     for (int lane = firstLane; lane <= lastLane; ++lane)
-        drawLane(g, lane, *tracks[lane], content);
+        drawLane(g, lane, *tracks[lane], content, ticks);
+
+    // The grid continues past the last lane: the trailing area below the
+    // tracks keeps the timeline reference down to the viewport bottom (no
+    // lane backs it, so no lane painted it).
+    if (lastLane >= firstLane)
+    {
+        const int trailingTop = laneRectFor(lastLane, content).getBottom();
+        if (trailingTop < content.getHeight())
+            drawGridInto(g, ticks, juce::Rectangle<int>(0, trailingTop, content.getWidth(),
+                                                        content.getHeight() - trailingTop));
+    }
+    else if (firstLane == 0)
+    {
+        // No lanes at all (empty project): the grid covers the whole area.
+        drawGridInto(g, ticks, juce::Rectangle<int>(0, rulerHeight, content.getWidth(),
+                                                    content.getHeight() - rulerHeight));
+    }
 
     // Loop region shading over the lanes
     drawLoopRegion(g, content);

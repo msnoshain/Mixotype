@@ -8,15 +8,19 @@
 #include <algorithm>
 #include <cmath>
 
-void ArrangementView::drawRuler(juce::Graphics& g, juce::Rectangle<int> content)
+ArrangementView::RulerTickPositions ArrangementView::computeRulerTickPositions(int contentWidth) const
 {
-    // Ruler (prototype .ruler): panel background + 1px divider line at the bottom
-    const auto r = juce::Rectangle<int>(0, 0, content.getWidth(), rulerHeight);
-    g.setColour(MixotypeLookAndFeel::panelColour);
-    g.fillRect(r);
-    g.setColour(MixotypeLookAndFeel::dividerColour);
-    g.fillRect(0, rulerHeight - 1, r.getWidth(), 1);
-
+    // The exact tick positions drawRuler paints, computed once per paint and
+    // shared with the lane grid so the two can never drift apart. The
+    // density rules live here only: in bars mode the bar labels step by
+    // powers of two to keep adjacent labels >= 40px apart (the same spacing
+    // as the old bars/time auto-switch threshold, so numbers never overlap);
+    // beat ticks appear only while beats are >= 16px wide and unlabelled-bar
+    // ticks only while bars are >= 8px wide (below that, lines would blur
+    // into noise); in time mode the step is the smallest 1/2/5×10^k seconds
+    // keeping labels >= ~80px apart (a largest-step-below-target selection
+    // could crowd labels together between table steps).
+    RulerTickPositions ticks;
     const double sampleRate = engine.getEffectiveSampleRate();
 
     // Bar/beat grid from the BPM and time signature
@@ -25,22 +29,15 @@ void ArrangementView::drawRuler(juce::Graphics& g, juce::Rectangle<int> content)
     const int den = juce::jmax(1, engine.getTimeSignatureDen());
     const double beatsPerBar = 4.0 * num / den; // in quarter-note beats
     const double barSamples = beatsPerBar * beatSamples;
+    const double rightEdgeSample = xToSample((float) contentWidth);
 
     if (timebase == Timebase::Bars)
     {
-        // Bar numbers with beat ticks inside. Iterate bar INDEXES (not
-        // accumulated sample times): bar n starts at n * barSamples, so the
-        // number always equals index + 1 - the old "increment per drawn bar"
-        // labelling drifted by one once the first bar scrolled out of view
-        // (its label was skipped, so the second bar inherited "1").
-        //
-        // Density control when zoomed out (fixed timebase = the mode never
-        // switches, so the ruler must adapt within it): the bar labels step
-        // by powers of two to keep adjacent labels >= 40px apart (the same
-        // spacing as the old bars/time auto-switch threshold), so numbers
-        // never overlap. Unlabelled bars keep a short 6px tick; when bars
-        // are narrower than 8px even those are dropped — a solid block of
-        // lines would just blur into noise.
+        // Iterate bar INDEXES (not accumulated sample times): bar n starts at
+        // n * barSamples, so the number always equals index + 1 - the old
+        // "increment per drawn bar" labelling drifted by one once the first
+        // bar scrolled out of view (its label was skipped, so the second bar
+        // inherited "1").
         const double barWidth = barSamples / samplesPerPixel;
         int labelStep = 1;
         while ((double) labelStep * barWidth < 40.0)
@@ -48,35 +45,26 @@ void ArrangementView::drawRuler(juce::Graphics& g, juce::Rectangle<int> content)
 
         const bool showBeats = beatSamples / samplesPerPixel >= 16.0;
         const bool showShortTicks = barWidth >= 8.0;
-        const double rightEdgeSample = xToSample((float) content.getWidth());
         const juce::int64 firstBarIdx = juce::jmax<juce::int64>(0,
             (juce::int64) (viewStart / barSamples));
         const juce::int64 lastBarIdx = juce::jmax<juce::int64>(firstBarIdx,
             (juce::int64) (rightEdgeSample / barSamples) + 1);
 
-        // Labelled main ticks: every labelStep-th bar gets a number + 12px
-        // tick, only when its line is inside the view.
+        // Labelled bars: every labelStep-th bar gets a number + 12px tick,
+        // only when its line is inside the view.
         for (juce::int64 barIdx = ((firstBarIdx + labelStep - 1) / labelStep) * labelStep;
              barIdx <= lastBarIdx; barIdx += labelStep)
         {
             const juce::int64 t = (juce::int64) ((double) barIdx * barSamples);
             const float x = sampleToX(t);
-            if (x >= 0.0f && x <= (float) content.getWidth())
-            {
-                // Bar: number (mono 12px, secondary colour) + 12px tick at the bottom (prototype .ruler-mark.bar)
-                g.setColour(MixotypeLookAndFeel::textSecondary);
-                g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
-                g.drawText(juce::String(barIdx + 1), x + 3, 2, 40, 14,
-                           juce::Justification::centredLeft);
-                g.setColour(MixotypeLookAndFeel::textTertiary);
-                g.fillRect(x, (float) (rulerHeight - 12), 1.0f, 12.0f);
-            }
+            if (x >= 0.0f && x <= (float) contentWidth)
+                ticks.labelled.push_back({ x, t });
         }
 
         // Secondary ticks: beat ticks (only while beats are wide enough) and
         // short ticks for unlabelled bars (only while bars are wide enough).
         // The beats of a partially visible bar at the left edge are still
-        // drawn — they must not vanish with their bar's label.
+        // included — they must not vanish with their bar's label.
         if (showBeats || (labelStep > 1 && showShortTicks))
         {
             for (juce::int64 barIdx = firstBarIdx; barIdx <= lastBarIdx; ++barIdx)
@@ -84,23 +72,19 @@ void ArrangementView::drawRuler(juce::Graphics& g, juce::Rectangle<int> content)
                 const juce::int64 t = (juce::int64) ((double) barIdx * barSamples);
                 if (showBeats)
                 {
-                    // Beat ticks: 6px short tick at the bottom (prototype .ruler-mark.beat)
-                    g.setColour(MixotypeLookAndFeel::borderSubtle);
                     for (int b = 1; b < (int) beatsPerBar; ++b)
                     {
-                        const float bx = sampleToX(t + (juce::int64) (b * beatSamples));
-                        if (bx > 0.0f && bx < (float) content.getWidth())
-                            g.fillRect(bx, (float) (rulerHeight - 6), 1.0f, 6.0f);
+                        const juce::int64 bt = t + (juce::int64) (b * beatSamples);
+                        const float bx = sampleToX(bt);
+                        if (bx > 0.0f && bx < (float) contentWidth)
+                            ticks.beats.push_back({ bx, bt });
                     }
                 }
                 if (labelStep > 1 && barIdx % labelStep != 0)
                 {
                     const float x = sampleToX(t);
-                    if (x >= 0.0f && x <= (float) content.getWidth())
-                    {
-                        g.setColour(MixotypeLookAndFeel::textTertiary);
-                        g.fillRect(x, (float) (rulerHeight - 6), 1.0f, 6.0f);
-                    }
+                    if (x >= 0.0f && x <= (float) contentWidth)
+                        ticks.unlabelled.push_back({ x, t });
                 }
             }
         }
@@ -109,8 +93,7 @@ void ArrangementView::drawRuler(juce::Graphics& g, juce::Rectangle<int> content)
     {
         // Time ticks (mm:ss). Pick the smallest 1/2/5×10^k step whose
         // spacing stays >= ~80px at the current zoom, so the labels never
-        // overlap when zoomed out (a largest-step-below-target selection
-        // could crowd labels together between table steps).
+        // overlap when zoomed out.
         const double desiredSecs = 90.0 * samplesPerPixel / sampleRate;
         const double stepSecs[] = { 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900,
                                     1800, 3600, 7200, 14400, 21600, 43200, 86400 };
@@ -127,19 +110,68 @@ void ArrangementView::drawRuler(juce::Graphics& g, juce::Rectangle<int> content)
         const double tickSamples = tickSecs * sampleRate;
         // Floor so the tick at the left edge of the view is included.
         const juce::int64 firstTick = (viewStart / (juce::int64) tickSamples) * (juce::int64) tickSamples;
-        g.setColour(MixotypeLookAndFeel::textTertiary);
-        for (juce::int64 t = firstTick; t < xToSample((float) content.getWidth()); t += (juce::int64) tickSamples)
-        {
-            const float x = sampleToX(t);
-            g.fillRect(x, (float) (rulerHeight - 6), 1.0f, 6.0f);
+        for (juce::int64 t = firstTick; t < rightEdgeSample; t += (juce::int64) tickSamples)
+            ticks.labelled.push_back({ sampleToX(t), t });
+    }
+    return ticks;
+}
 
-            const double seconds = t / sampleRate;
+void ArrangementView::drawRuler(juce::Graphics& g, juce::Rectangle<int> content,
+                                const RulerTickPositions& ticks)
+{
+    // Ruler (prototype .ruler): panel background + 1px divider line at the bottom
+    const auto r = juce::Rectangle<int>(0, 0, content.getWidth(), rulerHeight);
+    g.setColour(MixotypeLookAndFeel::panelColour);
+    g.fillRect(r);
+    g.setColour(MixotypeLookAndFeel::dividerColour);
+    g.fillRect(0, rulerHeight - 1, r.getWidth(), 1);
+
+    const double sampleRate = engine.getEffectiveSampleRate();
+    const double beatSamples = samplesPerBeat();
+    const double barSamples = beatSamples
+        * (4.0 * engine.getTimeSignatureNum() / juce::jmax(1, engine.getTimeSignatureDen()));
+
+    if (timebase == Timebase::Bars)
+    {
+        // Bar numbers (mono 14px, secondary colour) above the main 12px
+        // ticks (prototype .ruler-mark.bar). The number comes from the
+        // tick's sample (bar index = sample / barSamples), carried by the
+        // shared tick computation so the ruler and the grid stay in lockstep.
+        g.setColour(MixotypeLookAndFeel::textSecondary);
+        g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
+        for (const auto& t : ticks.labelled)
+            g.drawText(juce::String((juce::int64) (t.sample / barSamples) + 1),
+                       t.x + 3, 2, 40, 14, juce::Justification::centredLeft);
+
+        // Main ticks (labelled bars) and short ticks (unlabelled bars) share
+        // the tertiary colour; both sit at the ruler bottom.
+        g.setColour(MixotypeLookAndFeel::textTertiary);
+        for (const auto& t : ticks.labelled)
+            g.fillRect(t.x, (float) (rulerHeight - 12), 1.0f, 12.0f);
+        for (const auto& t : ticks.unlabelled)
+            g.fillRect(t.x, (float) (rulerHeight - 6), 1.0f, 6.0f);
+
+        // Beat ticks (prototype .ruler-mark.beat): subtle border colour
+        g.setColour(MixotypeLookAndFeel::borderSubtle);
+        for (const auto& t : ticks.beats)
+            g.fillRect(t.x, (float) (rulerHeight - 6), 1.0f, 6.0f);
+    }
+    else
+    {
+        // Time ticks (mm:ss): a 6px tick + label per tick, same style as the
+        // bars-mode main ticks.
+        g.setColour(MixotypeLookAndFeel::textTertiary);
+        for (const auto& t : ticks.labelled)
+        {
+            g.fillRect(t.x, (float) (rulerHeight - 6), 1.0f, 6.0f);
+
+            const double seconds = t.sample / sampleRate;
             const int mins = (int) (seconds / 60.0);
             const int secs = (int) seconds % 60;
             g.setColour(MixotypeLookAndFeel::textSecondary);
             g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
             g.drawText(juce::String::formatted("%d:%02d", mins, secs),
-                       juce::Rectangle<float>(x + 3, 3, 60, 14), juce::Justification::centredLeft);
+                       juce::Rectangle<float>(t.x + 3, 3, 60, 14), juce::Justification::centredLeft);
         }
     }
 
@@ -164,7 +196,26 @@ void ArrangementView::drawRuler(juce::Graphics& g, juce::Rectangle<int> content)
     }
 }
 
-void ArrangementView::drawLane(juce::Graphics& g, int lane, Track& track, juce::Rectangle<int> content)
+void ArrangementView::drawGridInto(juce::Graphics& g, const RulerTickPositions& ticks,
+                                   juce::Rectangle<int> areaRect)
+{
+    // Vertical grid lines at the ruler tick positions (UiDesign.md §8.1),
+    // drawn under the clips so they read in the empty lane areas (and in the
+    // trailing space below the last lane). Each bar's first line (the bar /
+    // time tick) is the primary grid level: a step brighter than the beat
+    // lines, so the bar grid reads at a glance without dominating the lanes.
+    g.setColour(MixotypeLookAndFeel::borderColour);
+    for (const auto& t : ticks.labelled)
+        g.fillRect(t.x, (float) areaRect.getY(), 1.0f, (float) areaRect.getHeight());
+    for (const auto& t : ticks.unlabelled)
+        g.fillRect(t.x, (float) areaRect.getY(), 1.0f, (float) areaRect.getHeight());
+    g.setColour(MixotypeLookAndFeel::borderSubtle);
+    for (const auto& t : ticks.beats)
+        g.fillRect(t.x, (float) areaRect.getY(), 1.0f, (float) areaRect.getHeight());
+}
+
+void ArrangementView::drawLane(juce::Graphics& g, int lane, Track& track, juce::Rectangle<int> content,
+                               const RulerTickPositions& ticks)
 {
     auto laneRect = laneRectFor(lane, content);
 
@@ -183,6 +234,11 @@ void ArrangementView::drawLane(juce::Graphics& g, int lane, Track& track, juce::
         g.setColour(juce::Colours::black.withAlpha(0.3f));
         g.fillRect(laneRect);
     }
+
+    // Vertical grid lines at the ruler tick positions (UiDesign.md §8.1),
+    // under the clips so they read in the empty lane areas. Drawn after the
+    // mute dim so the timeline reference stays readable on muted tracks.
+    drawGridInto(g, ticks, laneRect);
 
     // Clips (read from the live list without copying it)
     track.forEachClip([&](int i, const Clip& clip)
@@ -242,6 +298,9 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
 
     // Clip (prototype .clip): 8px inset top and bottom, 2px rounded corners,
     // 1px semi-transparent white border; theme-coloured border when selected.
+    // The fill is translucent so the vertical grid lines behind the clip stay
+    // readable (UiDesign.md §8.1); the opaque waveform lines above still
+    // carry the audio content.
     const auto xRange = clipXRange(clip);
     auto clipRect = juce::Rectangle<float>(xRange.getStart(), (float) laneRect.getY() + 8,
                                            juce::jmax(1.0f, xRange.getLength()),
@@ -249,7 +308,7 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
 
     const bool isSelected = selectedClip.trackId == track.getId()
                             && selectedClip.clipIndex == clipIndex;
-    g.setColour(colors.waveform.withAlpha(0.9f));
+    g.setColour(colors.waveform.withAlpha(0.75f));
     g.fillRoundedRectangle(clipRect, MixotypeLookAndFeel::radiusSm);
     g.setColour(isSelected ? MixotypeLookAndFeel::accentColour
                            : juce::Colours::white.withAlpha(0.08f));
