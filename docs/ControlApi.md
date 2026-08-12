@@ -331,7 +331,7 @@ def call(s, method, params=None, next_id=[0]):
 | `track.setColor` | **`trackId`**, `color?` uint32 默认 `0xFF4FC3F7` | `true` | ✅ |
 | `track.getColors` | **`trackId`** | `{base, waveform, waveformLine, trackBackground, trackHeader, faderAccent, muted}`（各为 ARGB uint32） | ✅ |
 | `track.setOutput` | **`trackId`**, `outputTargetId?` int 默认 -1 | `true`（非法目标静默拒绝） | ✅ |
-| `track.getLevels` | **`trackId`** | `{outputPeak}` float（窗口 RMS 电平——逐 block RMS + 20ms 检测窗口平滑，UiDesign.md §8.2） | ✅ |
+| `track.getLevels` | **`trackId`** | `{outputPeak}` float（窗口 RMS 电平，见 UiDesign.md §8.2） | ✅ |
 | `track.list` | — | `[{id, name, type}]` | ✅ 枚举优先——AI 第一步总是先列出工程中的轨道（**不含 master 总线**；master 经 `trackId:-1` 显式寻址，见下注） |
 | `track.addSend` | **`trackId`**, **`targetId`** int | 新发送索引 | ✅ |
 | `track.removeSend` | **`trackId`**, **`sendIndex`** | `true` | ✅ |
@@ -366,7 +366,7 @@ def call(s, method, params=None, next_id=[0]):
 
 **域定位**：片段是时间轴上**独立于轨道的对象**；当前实现模型中片段由宿主轨道持有（不可变快照 + 原子交换，见 Architecture.md §4.3），因此所有方法以 `trackId + clipIndex` 定位——与 `automation.*` 的 `trackId + paramId` 同构。未来片段提升为独立对象（跨轨引用/共享片段）时方法签名不变。
 
-音频数据在导入时读入内存（控制线程）：源文件先按需**拷贝原始音频**到工程 `Audio/` 目录（若工程已保存为工程目录模式且文件不在目录内），再 **SRC 到工程采样率**（源采样率与工程不一致时；重采样缓存见 Architecture.md §4.x，缓存命中时免转换），片段时间轴坐标以工程采样率为准。片段可放在时间轴任意位置，`start + length` 允许超过源文件长度（超出部分播放为静音）。**编组轨道不能持有片段**（`clip.import` 返回 `-32009`）。
+音频数据在导入时读入内存（控制线程）：源文件先按需**拷贝原始音频**到工程 `Audio/` 目录（若工程已保存为工程目录模式且文件不在目录内），再 **SRC 到工程采样率**（源采样率与工程不一致时；重采样缓存见 Architecture.md §4.11，缓存命中时免转换），片段时间轴坐标以工程采样率为准。片段可放在时间轴任意位置，`start + length` 允许超过源文件长度（超出部分播放为静音）。**编组轨道不能持有片段**（`clip.import` 返回 `-32009`）。
 
 | 方法 | 参数 | 返回 | 状态 |
 |------|------|------|------|
@@ -589,13 +589,7 @@ call(s, "project.export", {"path": r"C:\projects\mix1.wav"})
 
 ### 9.2 分发流程
 
-`dispatch()` 全程持 `commandLock` 串行化所有命令（多客户端不并发改引擎；UI 线程不取该锁，由引擎自身 `engineLock` 协调）。流程固定：
-
-1. 解析请求：非对象 → `-32600`；缺 `method` → `-32600`；`params` 缺省等价于 `{}`。
-2. 注册表查找方法名：未命中 → `-32601`。
-3. `validateParams` 按方法的 `ParamSchema` 契约校验：缺必填/类型不符 → `-32602`。
-4. `method->execute(ctx, params)` 执行，返回 `result` 值。
-5. 捕获 `RpcError` → 统一构建错误信封。
+`dispatch()` 全程持 `commandLock` 串行化所有命令（多客户端不并发改引擎；UI 线程不取该锁）。固定流程——解析请求 → 注册表查找 → `validateParams` 按 `ParamSchema` 契约校验 → 执行 → `RpcError` 统一转错误信封（各步错误码见 §5，机制见 [Architecture.md](Architecture.md) §4.8）。
 
 方法实现**不接触请求 id、不构建信封**——只返回 result 或抛 `RpcError(code, message)`。
 

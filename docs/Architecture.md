@@ -143,7 +143,7 @@ src/
     ├── AppSettings.h/cpp         # 应用偏好设置（preferences.xml 惰性加载/即时保存：General 语言·主题色·明暗、Plugins 扫描路径；Preferences 弹窗读写，扫描子进程启动时读。工程级设置（采样率/位深/时长）不在此处——随工程存 .mxp）
     ├── AppLogger.h/cpp           # 文件日志（轮转）
     ├── GainConversions.h         # dB 对数刻度转换（推子/电平表/自动化共用）
-    ├── LevelDetector.h           # 电平表窗口 RMS 检测（逐 block RMS + 20ms 单极点平滑，实时安全）
+    ├── LevelDetector.h           # 电平表窗口 RMS 检测（实时安全；算法见 §4.1）
     └── CrashHandler.h/cpp        # 纯 Win32 崩溃捕获（minidump+符号栈）
 ```
 
@@ -303,7 +303,7 @@ TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │
   - 删除编组轨道时，指向它的发送被批量移除（`Track::removeSendsTo`）——每条被删发送同样走下方闭包（`pruneAutomationParams("send", i)` + `automationRemoveSendCurves` 命令，索引从大到小逐个清理，重编号保持有效）；`clearAllTracks`（工程加载）直接调 `AutomationSystem::clearAll()`（持 SpinLock、传输停止，文档化的安全条件）。
   - **曲线数据**（`AutomationSystem` map）：经命令队列派发新命令类型（`automationClearTrack`/`automationRemovePluginCurves`/`automationRemoveSendCurves`/`automationSwapPluginCurves`）由音频线程在 block 起始执行——与常规写入同构，播放中删除也安全；`pruneIndexedCurves` 重建 map（整条曲线 `std::move`，无逐点拷贝）。
   - **启用/选中状态**（`Track::enabledAutomationParams`）：控制线程直接改（`pruneAutomationParams`/`swapAutomationParamIndexes`，controlLock 下）。
-  - UI 层"删除曲线"（编排视图右键空白 / 轨道列表下拉框右键 / **自动化参数选择器点灭已启用项**）清除曲线数据（`automationClear` 命令）并 `removeEnabledAutomationParam`；选择器点灭先弹确认对话框（`MessageDialog`，"Delete Automation Curve"），确认后走同一删除路径，取消则复选框保持勾选。**删除时参数落位曲线首点**：`automationClear` 在音频线程 erase 前先把曲线第一个点（时间最小编号 0）的值写入参数目标（轨道原子 / 快照插件参数 / 发送原子，`Engine::settleAutomationParam`，与 `updateAutomation` 同一映射）——落位与 erase 在同一 drain pass，本 block 的 `updateAutomation` 已看不到曲线、不会覆盖落位值；空曲线（无点）不落位。RPC `automation.clear` 走同一命令，同样落位。
+  - UI 层"删除曲线"（编排视图右键空白 / 轨道列表下拉框右键 / **自动化参数选择器点灭已启用项**）清除曲线数据（`automationClear` 命令）并 `removeEnabledAutomationParam`（选择器点灭的确认对话框行为见 UiDesign.md §8.5）。**删除时参数落位曲线首点**：`automationClear` 在音频线程 erase 前先把曲线第一个点（时间最小编号 0）的值写入参数目标（轨道原子 / 快照插件参数 / 发送原子，`Engine::settleAutomationParam`，与 `updateAutomation` 同一映射）——落位与 erase 在同一 drain pass，本 block 的 `updateAutomation` 已看不到曲线、不会覆盖落位值；空曲线（无点）不落位。RPC `automation.clear` 走同一命令，同样落位。
 - **新曲线初始值**：编排视图为空曲线绘制的虚线基线位于参数**当前值**处——`automationParamCurrentValue`（Engine.cpp，与 `automationParamDisplayName` 同层）实时读推子原子/插件参数/发送原子并换算到曲线空间（volume 增益 0..2 → /2、pan -1..1 → (v+1)/2、插件参数直接取归一化值，与 `updateAutomation` 的映射一致）；双击基线上的**首个控制点值即当前值**（曲线初始值取推子/pan/效果器已设值，而非默认 0.5），时间取鼠标位置。基线跟随当前值，推子/旋钮变化后基线随之移动。
 - 注意：drain 时 map 插入是**音频线程上稀有的小分配**——这是对"音频线程零分配"规则的一个有界例外（仅当有命令到达时，每命令一次，µs 级），已文档化接受；链结构清理命令同理（每次链编辑一条命令，重建 map 一次）。
 
@@ -346,7 +346,7 @@ TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │
 
 - `Engine::renderToFile(file, numSamples, progress)`：要求传输停止；置 `rendering` 原子标志（`play()` 拒绝、音频回调跳过处理；**回调同时跳过命令 drain**——渲染线程自己驱动 updateAutomation，并发 drain 会竞争曲线 map）；循环 `updateAutomation + graph.processBlock` 并推进 position（自动化生效）；WAV float32 写出（播放采样率）。`progress` 为可选回调，每 block 从渲染线程调用（0..1，必须廉价——UI 侧经 callAsync 转发）。
 - 时长由 `ProjectManager::calculateProjectLength()` 计算（最后片段结束 + 2s 尾音）。
-- `ProjectManager::exportAudio`（导出选项：范围 = 全工程/循环区、位深 = 16/24/32、采样率 = 工程/自定义）：先渲染到同目录临时 WAV（播放采样率 float32），目标率/位深不同时读回经 SRC（与导入同一 Lagrange 插值路径）按目标位深重写（JUCE 16/24-bit 写出自带 dither），成功即替换目标文件。**全工程导出从位置 0 开始渲染；循环区导出从 loopStart 开始**。目标目录自动创建（UI 默认 `<工程目录>/Export/`）。`progress` 可选回调报告 0..1（渲染段 0..95%、重编码收尾 100%）。
+- `ProjectManager::exportAudio`（导出选项：范围 = 全工程/循环区、位深 = 16/24/32、采样率 = 工程/自定义）：先渲染到同目录临时 WAV（播放采样率 float32），目标率/位深不同时读回经 SRC（与导入同一 Lagrange 插值路径）按目标位深重写（JUCE 16/24-bit 写出自带 dither），成功即替换目标文件。**全工程导出从位置 0 开始渲染；循环区导出从 loopStart 开始**。目标目录自动创建。`progress` 可选回调报告 0..1（渲染段 0..95%、重编码收尾 100%）。
 - **UI 导出在工作线程执行**（`MainContent::ExportThread`，消息线程保持响应、模态进度窗口得以动画）：渲染进度经 callAsync 节流（~12 次/秒）更新 `ProgressDialog`，完成/失败回调同样经 callAsync（SafePointer 守卫退出竞态）；`MainContent` 析构 join 导出线程（退出等待导出完成）。RPC 的 `project.export` 仍同步执行（无进度窗口）。
 
 ### 4.11 工程文件
@@ -357,7 +357,7 @@ TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │
 
 **视图状态（随 .mxp 持久化，格式见 ProjectFileFormat.md §2/§4）**：播放位置在加载路径恢复（引擎原子写，任意线程安全；撤销/重做不移动播放头）；时间轴缩放与轨道高度经 `ProjectManager::viewStateBuilder/viewStateApplier` 回调与 UI 交换——保存时 `viewStateBuilder` 可能运行在 RPC 线程，编排视图用 30Hz 定时器镜像到**加锁快照**供其读取；加载时 `viewStateApplier` 经 `callAsync` 延迟到消息线程应用（并校验加载的文件仍是当前工程，防过期应用）。视图状态**不在撤销快照内**（`buildProjectTree` 只含引擎状态）。
 
-**工程目录模式**：`.mxp` 位于工程目录根，`Audio/` 存**原始素材副本**（导入时按工程设置 `copyAudioOnImport` 决定是否拷贝，拷贝时 clip 保存**相对路径** `Audio/xxx.wav`，否则绝对路径），`Cache/` 存 SRC 重采样缓存（文件名 = 源路径+大小+mtime 的 FNV-1a 哈希 + `@目标采样率.wav`；命中直接读、损坏/缺失自动重转；源文件变更自动失效——哈希含 mtime），`Peak/` 存**波形峰值缓存**（`ClipPeaks` 三级 min/max 金字塔，块 256/4096/65536 采样，`<hash>@<率>.pk`，键与 SRC 缓存相同；编排视图按当前缩放选最粗且块 ≤ 1 像素的层级，每像素列读 1–16 个 min/max 块；加载/导入时读缓存或从已载缓冲计算并写盘；撤销/重做恢复复用内存中 peaks，仅未命中片段读盘）。
+**工程目录模式**：目录布局（`Audio/` 原始素材副本、`Cache/` SRC 缓存、`Peak/` 波形峰值缓存）与文件命名见 [ProjectFileFormat.md](ProjectFileFormat.md) §1/§6。实现细节：`Cache/` 文件名 = 源路径+大小+mtime 的 FNV-1a 哈希 + `@目标采样率.wav`（哈希含 mtime，源文件变更即失效）；`Peak/` 为 `ClipPeaks` 三级 min/max 金字塔（块 256/4096/65536 采样，键与 SRC 缓存相同）——编排视图按当前缩放选最粗且块 ≤ 1 像素的层级、每像素列读 1–16 块；加载/导入时读缓存或从已载缓冲计算并写盘；撤销/重做恢复复用内存中 peaks，仅未命中片段读盘。
 
 **清理缓存（Project 菜单）**：`ProjectManager::previewUnusedFiles`/`cleanUnusedFiles` 收集**当前工程状态 + 全部 undo/redo 快照**（`captureStateXml` + 各快照 XML 解析）中的 clip 存储路径为"被引用"集合：`Audio/` 文件按解析后的绝对路径匹配，`Cache/`/`Peak/` 条目按文件名 `<hash>@<rate>` 的哈希前缀匹配（对被引用源文件计算 `AudioFileUtils::cacheKeyFor`，命中即保留、与 rate 后缀无关）。未被引用的文件被删除；UI 先预览（文件数 + 释放字节）经确认后执行，删除时**重扫**——弹窗期间新产生的快照同样受保护。要求已保存工程（无工程目录报错）；仅动磁盘，不进撤销栈、不标脏。
 
