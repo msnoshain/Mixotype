@@ -85,7 +85,7 @@ To bring an AI agent in, simply connect it to the app's live control server — 
 
 ## ⚖️ License
 
-- **JUCE** (vendored in `src/ThirdParty/JUCE/`) — dual-licensed (GPLv3 / commercial); read its license before distributing binaries.
+- The project is licensed under the **GNU Affero General Public License v3.0** — see [`LICENSE`](LICENSE).
+- **JUCE** (vendored in `src/ThirdParty/JUCE/`) — dual-licensed (AGPLv3 / commercial); read its license before distributing binaries.
 - **MiSans** (UI font) — free for commercial use; see `src/ThirdParty/Fonts/MiSans-LICENSE.txt`.
 - **Logo** (`src/Assets/logo.png`) — original artwork of this project.
-- The project itself carries no explicit license yet; contact the author before reusing code.
