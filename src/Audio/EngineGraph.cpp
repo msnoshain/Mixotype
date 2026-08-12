@@ -279,6 +279,68 @@ void Engine::rebuildGraph()
         else
             connectNodes(prevNode, findTrackNode(masterTrackId));
     }
+
+    // Record each plugin instance's latency as seen by this build: the render
+    // sequence's delay compensation is baked from these values, and
+    // checkPluginLatencyChanges compares the instances' current latency
+    // against this snapshot to catch changes that happen after the build
+    // (VST3 kLatencyChanged, a latency that only appears after the first
+    // process call) and trigger a rebuild.
+    pluginLatenciesAtLastBuild.clear();
+    for (auto& track : tracks)
+    {
+        const auto record = [this](const std::vector<Track::PluginEntry>& entries)
+        {
+            for (const auto& entry : entries)
+                if (entry.instance != nullptr)
+                    pluginLatenciesAtLastBuild[entry.instance.get()] =
+                        entry.instance->getLatencySamples();
+        };
+        record(track->getPluginEntries());
+        record(track->getPostFaderPluginEntries());
+    }
+}
+
+void Engine::checkPluginLatencyChanges()
+{
+    // Message thread (timer callback), engineLock held by the caller. The
+    // graph rebuilds its render sequence - and with it the per-path delay
+    // compensation - only when the topology changes or prepareToPlay runs,
+    // sampling each node's latency at that moment. A plugin that reports or
+    // changes its latency afterwards (VST3 kLatencyChanged, a linear-phase /
+    // lookahead mode switched by state restore, a latency that only appears
+    // after the first process call) therefore stays uncompensated - its track
+    // plays audibly late relative to the others - until the graph happens to
+    // be rebuilt for another reason. Comparing the instances' current latency
+    // with the values recorded at the last build turns the latency change
+    // into a rebuild, which re-reads each wrapper's latency in prepareToPlay
+    // and aligns the other paths with the new delay lines.
+    if (pluginLatenciesAtLastBuild.empty())
+        return; // no plugins in the graph yet - the first build records them
+
+    for (auto& track : tracks)
+    {
+        const auto check = [this](const std::vector<Track::PluginEntry>& entries) -> bool
+        {
+            for (const auto& entry : entries)
+            {
+                if (entry.instance == nullptr)
+                    continue;
+                const auto it = pluginLatenciesAtLastBuild.find(entry.instance.get());
+                if (it == pluginLatenciesAtLastBuild.end())
+                    continue; // instance added since the last build - next build records it
+                if (it->second != entry.instance->getLatencySamples())
+                    return true;
+            }
+            return false;
+        };
+        if (check(track->getPluginEntries()) || check(track->getPostFaderPluginEntries()))
+        {
+            MIXO_LOG("engine: plugin latency changed, rebuilding graph for delay compensation");
+            rebuildGraph();
+            return;
+        }
+    }
 }
 
 bool Engine::wouldCreateRoutingCycle(int sourceId, int targetId) const

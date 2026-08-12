@@ -552,6 +552,15 @@ void Engine::timerCallback()
 
     for (auto& track : tracks)
         track->flushRetired(blockCount);
+
+    // Plugins may report or change their latency after the graph was built
+    // (VST3 kLatencyChanged, latency appearing after the first process call);
+    // the graph's delay compensation is rebuilt only on topology changes, so
+    // sweep each tick and rebuild when a latency differs from the last build.
+    // Skipped while rendering: an offline render must not swap the graph
+    // (fresh delay lines) under its own thread.
+    if (!rendering.load())
+        checkPluginLatencyChanges();
 }
 
 void Engine::updateAutomation()

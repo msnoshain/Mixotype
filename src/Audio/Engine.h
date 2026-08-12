@@ -6,6 +6,7 @@
 #include "../Utils/LevelDetector.h"
 #include <functional>
 #include <memory>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -322,6 +323,16 @@ private:
     // (its async update mechanism runs there). Runs op on the message thread
     // and waits for completion when called from RPC threads.
     void runTopologyUpdate(const std::function<void()>& op);
+    // Message-thread sweep (called from timerCallback with engineLock held):
+    // plugins may report or change their latency after the graph was built
+    // (VST3 kLatencyChanged, or a latency that only appears after the first
+    // process call). The graph's render sequence - and with it the per-path
+    // delay compensation - is rebuilt only on topology changes, so a latency
+    // that never triggers a rebuild leaves the plugin's track audibly late.
+    // Compares each instance's current latency against the values recorded at
+    // the last build and rebuilds when they differ (the rebuild re-reads the
+    // latencies in prepareToPlay, so the new sequence compensates).
+    void checkPluginLatencyChanges();
     void connectNodes(const juce::AudioProcessorGraph::Node::Ptr& source,
                       const juce::AudioProcessorGraph::Node::Ptr& dest);
     // Cycle detection for output routing. Must be called with engineLock held;
@@ -360,6 +371,12 @@ private:
     std::atomic<TrackArray*> audioTrackArray{nullptr}; // audio-thread snapshot
     std::vector<TrackArray*> retiredTrackArrays;
     juce::int64 trackArrayRetireAfterBlock = 0;
+
+    // Plugin instance -> latency samples at the last graph build (message
+    // thread only). checkPluginLatencyChanges compares against this to catch
+    // latencies reported/changed after the build, and triggers a rebuild so
+    // the graph's delay compensation catches up.
+    std::unordered_map<const juce::AudioProcessor*, int> pluginLatenciesAtLastBuild;
 
     AutomationSystem automation;
 
