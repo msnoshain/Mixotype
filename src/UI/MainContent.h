@@ -5,6 +5,7 @@
 #include "../App/ProjectManager.h"
 #include "TrackList/TrackPanel.h"
 #include "Arrangement/ArrangementView.h"
+#include "Arrangement/ArrangementBottomBar.h"
 #include "Mixer/MixerPanel.h"
 #include "Browser/PluginBrowser.h"
 #include "Transport/TransportBar.h"
@@ -91,6 +92,11 @@ private:
     ToolBarFactory toolBarFactory;
     TrackPanel trackPanel;
     ArrangementView arrangementView;
+    // The full-width bottom strip of the arrangement band (M/S buttons,
+    // height-preset dropdown, timeline zoom slider, h-scrollbar): reaches
+    // the window's left edge under the track panel. Declared after
+    // arrangementView — its constructor attaches itself to the view.
+    ArrangementBottomBar bottomBar{engine, projectManager, arrangementView};
     MixerPanel mixerPanel;
     PluginBrowser pluginBrowser;
     TransportBar transportBar;

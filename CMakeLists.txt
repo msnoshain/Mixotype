@@ -89,6 +89,7 @@ target_sources(Mixotype PRIVATE
     src/UI/Windows/ExportDialog.cpp
     src/UI/Windows/AutomationDeleteWindow.cpp
     src/UI/Arrangement/ArrangementView.cpp
+    src/UI/Arrangement/ArrangementBottomBar.cpp
     src/UI/Arrangement/ArrangementViewRendering.cpp
     src/UI/Arrangement/ArrangementViewEditing.cpp
     src/UI/Arrangement/ArrangementViewAutomationEditing.cpp

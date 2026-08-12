@@ -9,6 +9,7 @@
 //   - ArrangementViewEditing.cpp        — mouse/keyboard interaction, clip editing, file import
 //   - ArrangementViewAutomationEditing.cpp — envelope point editing
 #include "ArrangementView.h"
+#include "ArrangementBottomBar.h"
 #include "../Windows/ChromeWindow.h"
 #include "../MixotypeLookAndFeel.h"
 #include <algorithm>
@@ -25,45 +26,14 @@ ArrangementView::ArrangementView(Engine& e, ProjectManager& pm) : engine(e), pro
     setWantsKeyboardFocus(true);
     startTimerHz(30);
 
-    addAndMakeVisible(hScrollBar);
     addAndMakeVisible(vScrollBar);
-    hScrollBar.addListener(this);
     vScrollBar.addListener(this);
     // Visibility is managed explicitly in updateScrollbars(); otherwise the
     // built-in auto-hide hides the bar whenever the content fits the view.
-    hScrollBar.setAutoHide(false);
     vScrollBar.setAutoHide(false);
-
-    // Timeline zoom strip (bottom): samples per pixel, log-skewed so low
-    // values get resolution; synced back on the timer from wheel zooming.
-    zoomSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-    zoomSlider.setRange(minSamplesPerPixel, maxSamplesPerPixel, 1.0);
-    zoomSlider.setSkewFactorFromMidPoint(3200.0);
-    zoomSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    zoomSlider.setValue(1000.0, juce::dontSendNotification);
-    zoomSlider.onDragStart = [this] { zoomSliderDragging = true; };
-    zoomSlider.onValueChange = [this] { setSamplesPerPixel(zoomSlider.getValue()); };
-    zoomSlider.onDragEnd = [this] { zoomSliderDragging = false; };
-    addAndMakeVisible(zoomSlider);
-
-    // Track-height preset dropdown (bottom-left, where the "Zoom" label
-    // used to sit): absolute preset heights, clearing per-track border
-    // adjustments (UiDesign.md §6.5).
-    heightPresetCombo.addItem("Min", 1);
-    heightPresetCombo.addItem("Small", 2);
-    heightPresetCombo.addItem("Medium", 3);
-    heightPresetCombo.addItem("Large", 4);
-    heightPresetCombo.addItem("Max", 5);
-    heightPresetCombo.setSelectedId(nearestHeightPresetId(laneHeight),
-                                    juce::dontSendNotification);
-    heightPresetCombo.onChange = [this]
-    {
-        const int id = heightPresetCombo.getSelectedId();
-        if (id >= 1 && id <= 5)
-            applyHeightPreset(id - 1);
-    };
-    heightPresetCombo.setTooltip("Track height preset");
-    addAndMakeVisible(heightPresetCombo);
+    // The horizontal timeline scrollbar + the bottom zoom strip controls
+    // live in ArrangementBottomBar (a full-width component owned by
+    // MainContent); the view drives them through its bottomBar pointer.
 
     // Waveform-height strip (right, vertical): zooms the waveform inside
     // clips on the vertical axis; the minimum is the original size.
@@ -110,12 +80,11 @@ Track* ArrangementView::trackForLane(int lane) const
 
 juce::Rectangle<int> ArrangementView::contentRect() const
 {
-    // The bottom strip holds the height-preset dropdown + zoom slider +
-    // horizontal scrollbar and the right strip the height slider + vertical
-    // scrollbar, so the content rect is stable (independent of scrollbar
-    // visibility).
+    // The right strip holds the height slider + vertical scrollbar, so the
+    // content rect is stable (independent of scrollbar visibility). The
+    // bottom zoom strip is no longer inside this view — it lives in
+    // ArrangementBottomBar, below the view's bounds.
     auto r = getLocalBounds();
-    r.removeFromBottom(zoomStripHeight);
     r.removeFromRight(heightStripWidth);
     return r;
 }
@@ -198,28 +167,17 @@ bool ArrangementView::findClipAt(juce::Point<float> pos, int& clipIndexOut,
 
 void ArrangementView::resized()
 {
-    // Bottom strip: track-height preset dropdown in the corner, the
-    // fixed-width timeline-zoom slider, the horizontal scrollbar filling
-    // the remaining width. Right strip: waveform-height slider at the top,
+    // The bottom strip (zoom slider + h-scrollbar) lives in
+    // ArrangementBottomBar, laid out below this view by MainContent; this
+    // view only lays out the right strip: waveform-height slider at the top,
     // the vertical scrollbar filling the remaining height.
-    heightPresetCombo.setBounds(0, getHeight() - zoomStripHeight
-                                     + (zoomStripHeight - heightPresetComboHeight) / 2,
-                                heightPresetComboWidth, heightPresetComboHeight);
-    zoomSlider.setBounds(heightPresetComboWidth, getHeight() - zoomStripHeight,
-                         zoomSliderWidth, zoomStripHeight);
-    hScrollBar.setBounds(heightPresetComboWidth + zoomSliderWidth,
-                         getHeight() - zoomStripHeight
-                             + (zoomStripHeight - scrollbarThickness) / 2,
-                         juce::jmax(0, getWidth() - heightPresetComboWidth - zoomSliderWidth
-                                          - heightStripWidth),
-                         scrollbarThickness);
     heightSlider.setBounds(getWidth() - heightStripWidth, heightStripLabelHeight,
                            heightStripWidth, heightSliderHeight);
     vScrollBar.setBounds(getWidth() - heightStripWidth
                              + (heightStripWidth - scrollbarThickness) / 2,
                          heightStripLabelHeight + heightSliderHeight,
                          scrollbarThickness,
-                         juce::jmax(0, getHeight() - zoomStripHeight - heightStripLabelHeight
+                         juce::jmax(0, getHeight() - heightStripLabelHeight
                                           - heightSliderHeight));
 
     updateScrollbars();
@@ -279,26 +237,11 @@ void ArrangementView::timerCallback()
     // ones restored by undo/redo).
     projectManager.scanAndEnqueueLoadingClips();
 
-    // Keep the strip sliders in step with wheel/menu zooming (skip while the
-    // user is dragging them). The zoom slider's range is dynamic: 0 = sample
-    // level, 100% = the project duration fills the viewport (zoomFitSpp). The
-    // skew midpoint stays inside the range (a fixed 3200 would sit outside a
-    // short project's range and trip NormalisableRange's debug assertions).
-    if (!zoomSliderDragging)
-    {
-        zoomSlider.setRange(minSamplesPerPixel, juce::jmax(minSamplesPerPixel, maxZoomSpp()),
-                            1.0);
-        zoomSlider.setSkewFactorFromMidPoint(
-            juce::jmin(3200.0, maxZoomSpp() * 0.5));
-        zoomSlider.setValue(samplesPerPixel, juce::dontSendNotification);
-    }
+    // Keep the right-strip height slider in step with wheel/menu zooming
+    // (skip while the user is dragging it). The bottom-strip zoom slider and
+    // preset dropdown are synced by ArrangementBottomBar's own timer.
     if (!heightSliderDragging)
         heightSlider.setValue(waveformZoom, juce::dontSendNotification);
-    // The preset dropdown follows the base height (nearest preset) so it
-    // never shows a stale selection after wheel/slider zooming.
-    const int presetId = nearestHeightPresetId(laneHeight);
-    if (heightPresetCombo.getSelectedId() != presetId)
-        heightPresetCombo.setSelectedId(presetId, juce::dontSendNotification);
 
     // Mirror the view state for project save (writeViewState can run on an
     // RPC thread while this timer runs on the message thread).
@@ -582,20 +525,12 @@ void ArrangementView::paint(juce::Graphics& g)
         g.fillPath(triangle);
     }
 
-    // Bottom zoom strip (prototype .bottom-strip): panel background + 1px divider line at the top
-    const auto zoomStrip = juce::Rectangle<int>(0, getHeight() - zoomStripHeight,
-                                                getWidth(), zoomStripHeight);
-    g.setColour(MixotypeLookAndFeel::panelColour);
-    g.fillRect(zoomStrip);
-    g.setColour(MixotypeLookAndFeel::dividerColour);
-    g.fillRect(0, zoomStrip.getY(), getWidth(), 1);
-    // The corner of the strip holds the track-height preset dropdown
-    // (heightPresetCombo, a real child component) instead of a "Zoom" label.
+    // The bottom zoom strip is painted by ArrangementBottomBar (full window
+    // width, laid out below this view by MainContent).
 
     // Right height strip (prototype .right-strip): panel background + 1px divider line on the left
     const auto heightStrip = juce::Rectangle<int>(getWidth() - heightStripWidth, 0,
-                                                  heightStripWidth,
-                                                  getHeight() - zoomStripHeight);
+                                                  heightStripWidth, getHeight());
     g.setColour(MixotypeLookAndFeel::panelColour);
     g.fillRect(heightStrip);
     g.setColour(MixotypeLookAndFeel::dividerColour);
@@ -620,7 +555,7 @@ void ArrangementView::paint(juce::Graphics& g)
 
 void ArrangementView::scrollBarMoved(juce::ScrollBar* bar, double newRangeStart)
 {
-    if (bar == &hScrollBar)
+    if (bottomBar != nullptr && bar == &bottomBar->getHScrollBar())
     {
         // Manual scrolling takes over from the auto-follow
         followPlayhead = false;
@@ -648,20 +583,25 @@ void ArrangementView::updateScrollbars()
     // content [0, maxEnd] and the visible range is the viewport
     // [viewStart, viewStart + pageSize]. The thumb then shows the visible
     // proportion and the drag range covers everything the view can scroll.
-    const double pageSize = (double) content.getWidth() * samplesPerPixel;
-    if ((double) maxEnd <= pageSize)
+    // The scrollbar itself lives in the bottom bar (full window width).
+    if (bottomBar != nullptr)
     {
-        hScrollBar.setVisible(false);
-        viewStart = 0;
-    }
-    else
-    {
-        hScrollBar.setVisible(true);
-        hScrollBar.setRangeLimits(0.0, (double) maxEnd, juce::dontSendNotification);
-        hScrollBar.setCurrentRange(juce::jmin((double) viewStart, (double) maxEnd - pageSize),
-                                   pageSize, juce::dontSendNotification);
-        // Read back the clamped start so the member matches the bar
-        viewStart = (juce::int64) hScrollBar.getCurrentRangeStart();
+        auto& hBar = bottomBar->getHScrollBar();
+        const double pageSize = (double) content.getWidth() * samplesPerPixel;
+        if ((double) maxEnd <= pageSize)
+        {
+            hBar.setVisible(false);
+            viewStart = 0;
+        }
+        else
+        {
+            hBar.setVisible(true);
+            hBar.setRangeLimits(0.0, (double) maxEnd, juce::dontSendNotification);
+            hBar.setCurrentRange(juce::jmin((double) viewStart, (double) maxEnd - pageSize),
+                                 pageSize, juce::dontSendNotification);
+            // Read back the clamped start so the member matches the bar
+            viewStart = (juce::int64) hBar.getCurrentRangeStart();
+        }
     }
 
     // Vertical: lane content height vs. the lanes viewport. Kept visible

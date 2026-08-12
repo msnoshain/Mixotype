@@ -3,6 +3,7 @@
 // Split out of ArrangementView.cpp so the view's core file stays focused on
 // state, layout and rendering.
 #include "ArrangementView.h"
+#include "ArrangementBottomBar.h"
 #include "../MixotypeLookAndFeel.h"
 #include "../UiHelpers.h"
 #include "../Windows/MessageDialog.h"
@@ -59,8 +60,17 @@ void ArrangementView::handleWheel(const juce::MouseWheelDetails& wheel, bool ctr
 
 void ArrangementView::setHScroll(double start)
 {
-    hScrollBar.setCurrentRangeStart(start, juce::dontSendNotification);
-    viewStart = (juce::int64) hScrollBar.getCurrentRangeStart();
+    // The timeline scrollbar lives in the bottom bar (ArrangementBottomBar);
+    // it clamps to its range, and the clamped value is read back so the
+    // member stays in step with the thumb.
+    if (bottomBar == nullptr)
+    {
+        viewStart = (juce::int64) start;
+        return;
+    }
+    auto& hBar = bottomBar->getHScrollBar();
+    hBar.setCurrentRangeStart(start, juce::dontSendNotification);
+    viewStart = (juce::int64) hBar.getCurrentRangeStart();
 }
 
 void ArrangementView::setVScroll(double start)

@@ -12,6 +12,8 @@
 #include <optional>
 #include <unordered_map>
 
+class ArrangementBottomBar;
+
 // The arrangement view: one lane per track showing clip rectangles with
 // waveform thumbnails, the automation envelope for the selected parameter,
 // a time ruler (bar/beat or seconds) and a moving playhead.
@@ -95,6 +97,35 @@ public:
     void zoomToFit();
     void zoomHorizontal(double factor);
 
+    // Bottom-strip controls live in ArrangementBottomBar (a full-width
+    // component owned by MainContent); the view keeps the scroll/zoom state
+    // and drives the bar's scrollbar (updateScrollbars / setHScroll), while
+    // the bar listens to the scrollbar and applies zoom/preset actions.
+    // Attached by the bar's constructor.
+    void setBottomBar(ArrangementBottomBar& bar) { bottomBar = &bar; }
+    double getSamplesPerPixel() const { return samplesPerPixel; }
+    // The zoom ceiling in samples per pixel — the strip slider's 100%
+    // position: the project-fit value once computed, the fixed fallback
+    // before the first layout.
+    double getMaxZoomSpp() const { return maxZoomSpp(); }
+    // Zoom limits (samples per pixel); the strip slider uses the same range.
+    // Minimum = sample-level zoom (1 sample per pixel, slider at 0); the
+    // maximum is dynamic — the value that fits the whole project duration in
+    // the viewport (slider at 100%, see updateScrollbars). maxSamplesPerPixel
+    // is only the pre-layout fallback until zoomFitSpp is computed.
+    static constexpr double minSamplesPerPixel = 1.0;
+    static constexpr double maxSamplesPerPixel = 200000.0;
+    double getLaneHeight() const { return laneHeight; }
+    // Timeline zoom via the strip slider (playhead/centre-anchored, clamped).
+    void setSamplesPerPixel(double spp);
+    // Preset dropdown: index 0..4 -> minLaneHeight / msLaneHeight /
+    // automationLaneHeight / largeLaneHeight / maxLaneHeight (absolute,
+    // clearing per-track border adjustments).
+    void applyHeightPreset(int index);
+    // Combo item id (1..5) of the preset nearest to a base height, so the
+    // dropdown tracks wheel/slider zooming on the timer.
+    static int nearestHeightPresetId(double height);
+
     // Lane geometry (track panel rows align to it): lane i corresponds to
     // track i in engine order. Heights may differ per track (border drag in
     // the track header, UiDesign.md §6.4): the effective height of a lane is
@@ -161,12 +192,11 @@ public:
 
 private:
     // Size constants all come from LookAndFeel (UiDesign.md §6.5):
-    // ruler 30px, scrollbar 14px, bottom zoom strip 28px, right height strip 28px
+    // ruler 30px, scrollbar 14px, right height strip 28px. The bottom zoom
+    // strip lives in ArrangementBottomBar (full window width).
     static constexpr int rulerHeight = MixotypeLookAndFeel::rulerHeight;
     static constexpr int scrollbarThickness = MixotypeLookAndFeel::scrollbarThickness;
-    static constexpr int zoomStripHeight = MixotypeLookAndFeel::zoomStripHeight;   // bottom strip: zoom slider + h-scrollbar
     static constexpr int heightStripWidth = MixotypeLookAndFeel::heightStripWidth; // right strip: height slider + v-scrollbar
-    static constexpr int zoomSliderWidth = 180;  // fixed width of the timeline zoom slider (§6.5)
     static constexpr int heightSliderHeight = 100; // fixed height of the waveform-height slider (§6.5)
     // Min = the track name row (28px: 4px top margin + 24px text box,
     // UiDesign.md §6.4): the name is the last control that hides when a
@@ -182,13 +212,6 @@ private:
     static constexpr double msLaneHeight = 64.0;
     static constexpr double automationLaneHeight = 96.0;
     static constexpr double largeLaneHeight = 208.0;
-    // Zoom limits (samples per pixel); the strip slider uses the same range.
-    // Minimum = sample-level zoom (1 sample per pixel, slider at 0); the
-    // maximum is dynamic — the value that fits the whole project duration in
-    // the viewport (slider at 100%, see updateScrollbars). maxSamplesPerPixel
-    // is only the pre-layout fallback until zoomFitSpp is computed.
-    static constexpr double minSamplesPerPixel = 1.0;
-    static constexpr double maxSamplesPerPixel = 200000.0;
     // Waveform vertical zoom range (right height strip slider, §6.5): the
     // slider zooms the waveform inside clips on the vertical axis; the
     // minimum corresponds to the original size.
@@ -200,8 +223,6 @@ private:
     static constexpr float clipEdgeHitTolerance = 3.0f; // clip body hit zone beyond the edges
     static constexpr float automationMargin = 8.0f;  // envelope inset inside a lane
     static constexpr float followMargin = 0.8f;      // auto-follow: playhead must stay left of this
-    static constexpr int heightPresetComboWidth = 88;  // track-height preset dropdown (§6.5)
-    static constexpr int heightPresetComboHeight = 22; // ComboBox height (§5.3)
     static constexpr int heightStripLabelHeight = 34; // "Height" label area (prototype .height-label 34px)
 
     Engine& engine;
@@ -357,24 +378,19 @@ private:
     juce::StringArray dragFiles;
     std::vector<juce::int64> dragLengths;
 
-    // Scrollbars (ScrollBar(bool) is "shouldBeVertical": horizontal bar for
-    // the timeline, vertical bar for the lanes).
-    juce::ScrollBar hScrollBar{false};
+    // Scrollbars (ScrollBar(bool) is "shouldBeVertical": the horizontal
+    // timeline bar lives in ArrangementBottomBar, the vertical lane bar
+    // here).
     juce::ScrollBar vScrollBar{true};
 
-    // Strip zoom controls: fixed-width timeline-zoom slider at the bottom
-    // left, waveform-height slider at the top of the right strip. The rest
-    // of each strip is filled by the scrollbars. Kept in step with wheel/menu
-    // zooming via the timer (skipped while dragging).
-    juce::Slider zoomSlider;
+    // The waveform-height slider at the top of the right strip; the rest of
+    // the strip is filled by the vertical scrollbar. Kept in step with
+    // wheel/menu zooming via the timer (skipped while dragging).
     juce::Slider heightSlider;
-    bool zoomSliderDragging = false;
     bool heightSliderDragging = false;
-    // Track-height preset dropdown (bottom-left corner, where the "Zoom"
-    // label used to sit): jumps all lanes to one absolute height (min /
-    // M-S row / automation row / ~mid / max, clearing per-track border
-    // adjustments); the selection follows the base height (nearest preset).
-    juce::ComboBox heightPresetCombo;
+    // The full-width bottom strip (owns the h-scrollbar, the zoom slider and
+    // the height-preset dropdown); set by its constructor.
+    ArrangementBottomBar* bottomBar = nullptr;
 
     // A small modal window editing one numeric value (clip gain, fade length).
     class ValueEditorWindow : public juce::DocumentWindow
@@ -491,15 +507,6 @@ private:
     // The selected parameter's curve points for a track (empty when none).
     std::vector<AutomationPoint> selectedCurvePoints(Track& track) const;
 
-    // Zoom controls
-    void setSamplesPerPixel(double spp); // playhead/centre-anchored, clamped (strip slider)
-    // Preset dropdown: index 0..4 -> minLaneHeight / msLaneHeight /
-    // automationLaneHeight / largeLaneHeight / maxLaneHeight (absolute,
-    // clearing per-track border adjustments).
-    void applyHeightPreset(int index);
-    // Combo item id (1..5) of the preset nearest to a base height, so the
-    // dropdown tracks wheel/slider zooming on the timer.
-    static int nearestHeightPresetId(double height);
     // Recomputes laneHeights/laneTops from the base + factors + current
     // track order; prunes factors of deleted tracks (see rebuild-on-change
     // in updateScrollbars).

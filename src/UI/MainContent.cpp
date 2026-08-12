@@ -100,6 +100,7 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
     addAndMakeVisible(toolbar);
     addAndMakeVisible(trackPanel);
     addAndMakeVisible(arrangementView);
+    addAndMakeVisible(bottomBar);
     addAndMakeVisible(mixerPanel);
     addAndMakeVisible(pluginBrowser);
     addAndMakeVisible(panelResizeBar);
@@ -436,6 +437,10 @@ void MainContent::resized()
         if (mixerVisible)
             mixerPanel.setBounds(area.removeFromBottom(mixerPanel.getMixerHeight()));
     }
+    // The arrangement band's bottom strip spans the full window width (under
+    // the track panel, the arrangement view and the plugin browser — the
+    // global M/S buttons sit over the track-header area).
+    bottomBar.setBounds(area.removeFromBottom(MixotypeLookAndFeel::zoomStripHeight));
     trackPanel.setBounds(area.removeFromLeft(trackPanelWidth));
     trackPanelResizeBar.setBounds(area.removeFromLeft(resizeBarWidth)); // invisible drag handle
     // Docked plugin browser on the right, with a drag handle on its left
