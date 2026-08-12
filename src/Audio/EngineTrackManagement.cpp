@@ -7,6 +7,19 @@
 #include "../Utils/AppLogger.h"
 #include "../Utils/TrackColor.h"
 
+namespace
+{
+    // A track that other tracks can route audio into: a group track (summing
+    // destination) or an FX track (send destination). Both exist purely as
+    // routing targets - they never carry clips. Master is handled by its
+    // sentinel id (-1) before any track lookup.
+    bool isRoutingDestination(const Track* target)
+    {
+        const auto type = target->getType();
+        return type == Track::Type::Group || type == Track::Type::FX;
+    }
+}
+
 //==============================================================================
 // Track management
 
@@ -304,9 +317,9 @@ void Engine::setTrackOutput(int trackId, int outputTargetId)
         else
         {
             auto* target = getTrack(outputTargetId);
-            // The destination must exist and be a group track: only group
-            // tracks can be mixed into by other tracks.
-            if (target == nullptr || target->getType() != Track::Type::Group)
+            // The destination must exist and be a group or FX track: only
+            // they can be mixed into by other tracks.
+            if (target == nullptr || !isRoutingDestination(target))
                 return;
             if (wouldCreateRoutingCycle(trackId, outputTargetId))
                 return;
@@ -345,11 +358,11 @@ int Engine::addSendToTrack(int trackId, int targetId)
         if (track == nullptr)
             return -1;
 
-        // Destination must be master (-1) or an existing group track.
+        // Destination must be master (-1) or an existing group/FX track.
         if (targetId != -1)
         {
             auto* target = getTrack(targetId);
-            if (target == nullptr || target->getType() != Track::Type::Group)
+            if (target == nullptr || !isRoutingDestination(target))
                 return -1;
         }
         // A send to the same place as the output would duplicate the signal
@@ -410,7 +423,7 @@ bool Engine::setSendTargetOnTrack(int trackId, int index, int targetId)
         if (targetId != -1)
         {
             auto* target = getTrack(targetId);
-            if (target == nullptr || target->getType() != Track::Type::Group)
+            if (target == nullptr || !isRoutingDestination(target))
                 return false;
         }
         if (targetId == track->getOutputTarget())
@@ -874,8 +887,8 @@ bool Engine::addClipToTrack(int trackId, const Clip& clip)
     auto* track = getTrack(trackId);
     if (track == nullptr)
         return false;
-    if (track->getType() == Track::Type::Group)
-        return false; // Group tracks are fed by routing, never by clips
+    if (track->getType() == Track::Type::Group || track->getType() == Track::Type::FX)
+        return false; // Group/FX tracks are fed by routing/sends, never by clips
     const bool ok = track->addClip(clip, audioBlockCount.load(std::memory_order_relaxed));
     MIXO_LOG("engine: clip added to track " << trackId << " at " << clip.startTime
             << " len " << clip.length << " (" << clip.filePath << ")");

@@ -38,13 +38,15 @@ namespace UiHelpers
     // track by createTrackFromMenuResult.
     static constexpr int addAudioTrackItemId = 1;
     static constexpr int addGroupTrackItemId = 2;
+    static constexpr int addFxTrackItemId = 3;
 
-    // Appends the two add-track items to an existing menu (the caller adds a
+    // Appends the add-track items to an existing menu (the caller adds a
     // separator first when they follow other items).
     inline void addTrackMenuItems(juce::PopupMenu& menu)
     {
         menu.addItem(juce::PopupMenu::Item("Add Audio Track").setID(addAudioTrackItemId));
         menu.addItem(juce::PopupMenu::Item("Add Group Track").setID(addGroupTrackItemId));
+        menu.addItem(juce::PopupMenu::Item("Add FX Track").setID(addFxTrackItemId));
     }
 
     // Turns an add-track menu result into a track, in one undo gesture;
@@ -59,13 +61,15 @@ namespace UiHelpers
     inline Track* createTrackFromMenuResult(Engine& engine, ProjectManager& projectManager,
                                             int result, int insertAfterId = -1)
     {
-        if (result != addAudioTrackItemId && result != addGroupTrackItemId)
+        if (result != addAudioTrackItemId && result != addGroupTrackItemId
+            && result != addFxTrackItemId)
             return nullptr;
 
+        const auto type = result == addGroupTrackItemId ? Track::Type::Group
+                          : result == addFxTrackItemId  ? Track::Type::FX
+                                                        : Track::Type::Audio;
         ProjectManager::UndoScope scope(projectManager);
-        return engine.addTrack((result == addGroupTrackItemId) ? Track::Type::Group
-                                                               : Track::Type::Audio,
-                               insertAfterId);
+        return engine.addTrack(type, insertAfterId);
     }
 
     // The blank-area context menu shared by the track list and mixer panels

@@ -215,9 +215,9 @@ def call(s, method, params=None, next_id=[0]):
 
 | 码 | 名称 | 触发场景 |
 |----|------|---------|
-| `-32007` | InvalidSendTarget | 发送目标非法（非 group、与输出目标相同、成环） |
+| `-32007` | InvalidSendTarget | 发送目标非法（非 group/FX、与输出目标相同、成环） |
 | `-32008` | InvalidOutputTarget | 输出目标非法（预留语义，当前非法目标被静默拒绝保持原路由） |
-| `-32009` | GroupTrackCannotHoldClips | 编组轨道导入片段 |
+| `-32009` | TrackCannotHoldClips | 向不承载片段的轨道类型（编组/FX）导入片段 |
 | `-32010` | TransportNotStopped | 重操作要求传输停止（预留语义，当前由 -32603 携带消息） |
 
 **外部资源失败**：
@@ -314,13 +314,13 @@ def call(s, method, params=None, next_id=[0]):
 
 轨道生命周期、参数（音量/声像/静音/独奏/颜色）、路由（输出目标、发送）、插件链挂载（插件参数与排序见 `plugin.*`）。**片段操作已迁至 `clip.*`**（§6.5）。
 
-**路由语义**：`track.setOutput` 的目标必须是 **group 类型轨道**的 ID、`-1`（master，默认）或 `-2`（`<None>`，信号不向任何地方输出）。路由到普通轨道/自身/不存在的轨道/会形成环路的目标被**静默拒绝**（路由保持不变，仍返回 `true`）。删除编组轨道时，所有路由到它的轨道自动回退 master、指向它的发送被移除。
+**路由语义**：`track.setOutput` 的目标必须是 **group/FX 类型轨道**的 ID、`-1`（master，默认）或 `-2`（`<None>`，信号不向任何地方输出）。路由到普通轨道/自身/不存在的轨道/会形成环路的目标被**静默拒绝**（路由保持不变，仍返回 `true`）。删除编组轨道时，所有路由到它的轨道自动回退 master、指向它的发送被移除。
 
-**发送语义**：`track.addSend` 将轨道信号在**效果器链之后、推子之前**复制一份路由到目标（`-1` 或 group 轨道 ID）；目标**不能与该轨道的输出目的地相同**（否则同一信号两份进入同一总线）；无效目标返回 `-32007`。
+**发送语义**：`track.addSend` 将轨道信号在**效果器链之后、推子之前**复制一份路由到目标（`-1` 或 group/FX 轨道 ID）；目标**不能与该轨道的输出目的地相同**（否则同一信号两份进入同一总线）；无效目标返回 `-32007`。
 
 | 方法 | 参数 | 返回 | 状态 |
 |------|------|------|------|
-| `track.create` | `type?` string: `"audio"`（默认）/`"midi"`/`"group"` | 新轨道 ID | ✅ |
+| `track.create` | `type?` string: `"audio"`（默认）/`"midi"`/`"group"`/`"fx"` | 新轨道 ID | ✅ |
 | `track.delete` | **`trackId`** | `true` | ✅ |
 | `track.getInfo` | **`trackId`** | `{id, type, volume, pan, muted, soloed, color, numPlugins, outputTarget, numSends}` | ✅ |
 | `track.rename` | **`trackId`**, **`name`** string | `true` | ✅ |
@@ -344,6 +344,8 @@ def call(s, method, params=None, next_id=[0]):
 | `track.removePlugin` | **`trackId`**, **`pluginIndex`**, `chain?` | `true` | ✅ |
 
 > **master 总线注**：master 是引擎内固定轨道（`id = -1`，Group 型，名称 "Master"）。`track.list` 不返回它，但全部 `track.*`/`plugin.*` 方法可用 `trackId:-1` 直接寻址（读音量/峰值、设 M/S/Pan、挂载双链插件等）；`track.delete` 拒绝删除它。master 独奏标志不参与全局独奏逻辑（编组轨语义）。
+
+> **FX 轨道注**：FX 轨（`type="fx"`）是纯效果总线——不承载片段（`clip.import` 返回 `-32009`）、不可手动独奏（`track.setSolo` 对 FX 轨静默忽略、`soloed` 恒为 `false`）：其输入全部来自其他轨道的发送，独奏它会静音其来源而失去信号。发送语义与路由语义同样适用于 FX 轨（发送/输出目标可以是 FX 轨，FX 轨也可作为发送源）。A 独奏时，A 发送到的 FX 轨 B 跟随独奏（保持可听），见 Architecture.md §4.1。
 
 ```json
 → {"jsonrpc":"2.0","id":1,"method":"track.create","params":{}}

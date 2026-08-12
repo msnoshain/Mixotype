@@ -770,23 +770,27 @@ std::vector<int> ArrangementView::dropTargetLanes(const std::vector<Track*>& tra
                                                   const juce::StringArray& files, int y) const
 {
     // The first file lands on the track under the cursor; the rest continue
-    // down the track order, skipping group tracks. Lanes beyond the current
-    // track count mean "a new track will be created there, appended at the
-    // end of the order". The drag preview and filesDropped share this, so
-    // the preview shows exactly where the files will land.
+    // down the track order, skipping group/FX tracks (they carry only routed
+    // audio, never clips). Lanes beyond the current track count mean "a new
+    // track will be created there, appended at the end of the order". The
+    // drag preview and filesDropped share this, so the preview shows exactly
+    // where the files will land.
     std::vector<int> lanes;
     lanes.reserve(files.size());
 
+    const auto carriesClips = [](const Track* t)
+    {
+        return t->getType() != Track::Type::Group && t->getType() != Track::Type::FX;
+    };
+
     int cursor = laneForY((float) y);
-    if (cursor >= 0 && cursor < (int) tracks.size()
-        && tracks[cursor]->getType() == Track::Type::Group)
+    if (cursor >= 0 && cursor < (int) tracks.size() && !carriesClips(tracks[cursor]))
         return {}; // the whole drop is rejected
 
     int newTracksPlanned = 0;
     for (int i = 0; i < files.size(); ++i)
     {
-        while (cursor >= 0 && cursor < (int) tracks.size()
-               && tracks[cursor]->getType() == Track::Type::Group)
+        while (cursor >= 0 && cursor < (int) tracks.size() && !carriesClips(tracks[cursor]))
             ++cursor;
 
         if (cursor >= 0 && cursor < (int) tracks.size())
@@ -820,7 +824,7 @@ void ArrangementView::filesDropped(const juce::StringArray& files, int x, int y)
     if (lanes.empty())
     {
         MessageDialog::showWarning("Import failed",
-                                   "Group tracks cannot hold audio clips.");
+                                   "Group and FX tracks cannot hold audio clips.");
         return;
     }
 

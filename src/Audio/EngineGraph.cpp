@@ -70,6 +70,11 @@ void Engine::rebuildTrackSnapshot()
         for (const auto& view : t->getSendEntryViews())
         {
             SendAutomationTarget target;
+            // The destination id rides the snapshot too: the audio thread's
+            // solo propagation walks the send edges (a soloed source keeps
+            // its send targets effective-soloed), and it cannot take the
+            // control lock to read Track::sends.
+            target.targetId = view.targetId;
             target.volume = const_cast<std::atomic<float>*>(view.volume);
             target.pan = const_cast<std::atomic<float>*>(view.pan);
             target.muted = const_cast<std::atomic<bool>*>(view.muted);

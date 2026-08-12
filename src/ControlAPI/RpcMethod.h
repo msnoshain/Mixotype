@@ -31,7 +31,8 @@ namespace RpcErrorCode
     // Domain: illegal target / operation
     constexpr int invalidSendTarget   = -32007;
     constexpr int invalidOutputTarget = -32008;
-    constexpr int groupTrackCannotHoldClips = -32009;
+    // Clip import into a track type that never holds clips (group / FX).
+    constexpr int trackCannotHoldClips = -32009;
     constexpr int transportNotStopped = -32010;
 
     // Domain: external resource failure

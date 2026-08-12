@@ -177,6 +177,14 @@ namespace
                 track->setSolo(soloBtn.getToggleState());
         };
         owner.addAndMakeVisible(soloBtn);
+
+        // FX tracks are never manually soloed (their input comes from other
+        // tracks' sends; soloing one would mute its sources and silence it):
+        // the button stays clickable-off, but it still shows the engine's
+        // effective solo - it lights while a soloed source keeps this FX
+        // track audible (the 30 Hz projection reads isEffectivelySoloed).
+        if (auto* track = getTrack())
+            soloBtn.setEnabled(track->canBeSoloed());
     }
 
     // Shared scrollable-list setup for the strips' viewports (inserts/sends
@@ -513,7 +521,7 @@ void MixerPanel::showSendControlPopup(int trackId, int sendIndex,
 }
 
 MixerPanel::TrackStrip::TrackStrip(int trackId_, MixerPanel& panelOwner)
-    : trackId(trackId_), owner(panelOwner)
+    : trackId(trackId_), owner(panelOwner), sendContainer(*this)
 {
     nameLabel.setText("Track", juce::dontSendNotification);
     nameLabel.setJustificationType(juce::Justification::centred);
@@ -655,13 +663,13 @@ void MixerPanel::TrackStrip::startRename()
 
 void MixerPanel::TrackStrip::rebuildRoutingItems()
 {
-    // Destinations: <None> (-2), the master bus (-1), then every group track
-    // in track id order. The list is rebuilt only when this set changed; the
-    // combo is otherwise left untouched so an open popup or pending selection
-    // survives.
+    // Destinations: <None> (-2), the master bus (-1), then every group/FX
+    // track in track id order. The list is rebuilt only when this set
+    // changed; the combo is otherwise left untouched so an open popup or
+    // pending selection survives.
     std::vector<int> targets = { -2, -1 };
     for (auto* t : owner.engine.getAllTracks())
-        if (t->getType() == Track::Type::Group)
+        if (t->getType() == Track::Type::Group || t->getType() == Track::Type::FX)
             targets.push_back(t->getId());
 
     if (targets != routingTargets)
@@ -857,8 +865,12 @@ void MixerPanel::TrackStrip::resized()
     // --- sends list content (one slot per configured send) ---
     rebuildSendSlots();
     const int sendContentH = sendSlots.size() * rowPitch;
+    // The container fills the visible viewport height even with few sends:
+    // its blank space is the drop zone that creates an FX track from a
+    // dragged effect (a zero-height container would not be hit-testable).
+    const int sendListH = juce::jmax(sendContentH, sendViewport.getHeight());
     const int sendListW = juce::jmax(0, sendViewport.getWidth() - MixerPanel::scrollBarThickness);
-    sendContainer.setBounds(0, 0, sendListW, sendContentH);
+    sendContainer.setBounds(0, 0, sendListW, sendListH);
     for (int i = 0; i < sendSlots.size(); ++i)
         sendSlots[i]->setBounds(0, i * rowPitch, sendListW, 26);
 

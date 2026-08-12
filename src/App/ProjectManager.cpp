@@ -323,8 +323,8 @@ juce::Result ProjectManager::restoreStateXml(const juce::String& xml)
     RestorePool pool;
     for (auto* track : engine.getAllTracks())
     {
-        if (track->getType() == Track::Type::Group)
-            continue; // group tracks never hold clips
+        if (track->getType() == Track::Type::Group || track->getType() == Track::Type::FX)
+            continue; // group/FX tracks never hold clips
         track->forEachClip([&](int, const Clip& clip)
         {
             if (clip.loading || clip.samples == nullptr)
@@ -533,8 +533,8 @@ int ProjectManager::getPendingClipCount() const
     int pending = 0;
     for (auto* track : engine.getAllTracks())
     {
-        if (track->getType() == Track::Type::Group)
-            continue; // group tracks never hold clips
+        if (track->getType() == Track::Type::Group || track->getType() == Track::Type::FX)
+            continue; // group/FX tracks never hold clips
 
         track->forEachClip([&](int, const Clip& clip)
         {
@@ -695,8 +695,8 @@ void ProjectManager::scanAndEnqueueLoadingClips()
     // undo/redo, which never pass through the drop handler again.
     for (auto* track : engine.getAllTracks())
     {
-        if (track->getType() == Track::Type::Group)
-            continue; // group tracks never hold clips
+        if (track->getType() == Track::Type::Group || track->getType() == Track::Type::FX)
+            continue; // group/FX tracks never hold clips
 
         const int trackId = track->getId();
         track->forEachClip([&](int index, const Clip& clip)

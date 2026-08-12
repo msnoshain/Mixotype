@@ -414,6 +414,56 @@ void MixerPanel::TrackStrip::SendSlot::mouseDown(const juce::MouseEvent& event)
     owner.showSendControlPopup(trackId, sendIndex, getScreenBounds());
 }
 
+//==============================================================================
+// SendSlotList: the send section's drop zone (see the class comment in
+// MixerPanel.h)
+
+bool MixerPanel::TrackStrip::SendSlotList::isInterestedInDragSource(
+    const juce::DragAndDropTarget::SourceDetails& details)
+{
+    // Same drag payload as the mixer panel: plugins dragged from the side
+    // panel's browser ("PLUGIN:<id>"). Only this section's blank space acts
+    // on them - the panel handles drops elsewhere on the strip.
+    return details.description.toString().startsWith("PLUGIN:");
+}
+
+void MixerPanel::TrackStrip::SendSlotList::itemDropped(
+    const juce::DragAndDropTarget::SourceDetails& details)
+{
+    // Only the BLANK space of the send section creates an FX track: a drop
+    // directly on an existing send slot is ignored (its clicks handle
+    // retarget/remove - a drop there is most likely a misplaced insert
+    // drag). The slots are children of this container, so their bounds are
+    // container-local like the drop position.
+    for (auto& slot : strip.sendSlots)
+        if (slot->getBounds().contains(details.localPosition.x, details.localPosition.y))
+            return;
+
+    const auto pluginId = details.description.toString()
+                              .fromFirstOccurrenceOf("PLUGIN:", false, false).trim();
+    if (pluginId.isEmpty())
+        return;
+
+    // Drop callbacks run on the message thread, where VST3 creation is
+    // valid (same precondition as the "+" button path).
+    ProjectManager::UndoScope scope(strip.owner.projectManager); // one undo step
+    auto plugin = strip.owner.pluginFactory.createPlugin(pluginId);
+    if (plugin == nullptr)
+        return;
+
+    // One gesture: create the FX track (appended at the end of the track
+    // order, named so the type stays visible until renamed), insert the
+    // effect into its chain, and route this strip's track into it. The new
+    // strip / send slot appear through the panel's 30 Hz sync.
+    auto* fxTrack = strip.owner.engine.addTrack(Track::Type::FX);
+    if (fxTrack == nullptr)
+        return;
+    fxTrack->setName("FX " + juce::String(fxTrack->getId()));
+
+    strip.owner.engine.addPluginInstanceToTrack(fxTrack->getId(), std::move(plugin), pluginId);
+    strip.owner.engine.addSendToTrack(strip.trackId, fxTrack->getId());
+}
+
 MixerPanel::AddButton::AddButton()
     : juce::Button("+")
 {

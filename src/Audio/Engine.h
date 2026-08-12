@@ -77,16 +77,17 @@ public:
     std::vector<Track*> getAllTracksIncludingMaster();
 
     // Output routing (control threads). The target must be -2 (<None>, no
-    // output), -1 (master bus) or a group track's id; invalid targets (missing
-    // track, audio/MIDI target, self or a routing cycle) are silently rejected.
+    // output), -1 (master bus) or a group/FX track's id; invalid targets
+    // (missing track, audio/MIDI target, self or a routing cycle) are
+    // silently rejected.
     void setTrackOutput(int trackId, int outputTargetId);
     int getTrackOutput(int trackId) const;
 
     // Sends (control threads). A send copies the track's post-plugins /
-    // pre-fader signal into a destination (-1 = master, or a group track's
-    // id). The destination must differ from the track's output target and
-    // must not create a routing cycle. addSend returns the new send index, or
-    // -1 when rejected.
+    // pre-fader signal into a destination (-1 = master, or a group/FX
+    // track's id). The destination must differ from the track's output
+    // target and must not create a routing cycle. addSend returns the new
+    // send index, or -1 when rejected.
     int addSendToTrack(int trackId, int targetId);
     bool removeSendFromTrack(int trackId, int index);
     bool setSendTargetOnTrack(int trackId, int index, int targetId);
@@ -292,6 +293,7 @@ private:
 
     struct SendAutomationTarget
     {
+        int targetId = -1;                     // SendEntry::targetId (-1 = master)
         std::atomic<float>* volume = nullptr;  // SendEntry::volume.get()
         std::atomic<float>* pan = nullptr;     // SendEntry::pan.get()
         std::atomic<bool>* muted = nullptr;    // SendEntry::muted.get()

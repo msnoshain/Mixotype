@@ -343,6 +343,14 @@ TrackPanel::TrackRow::TrackRow(int trackId_, TrackPanel& panelOwner)
     soloBtn.addMouseListener(this, false);
     addAndMakeVisible(soloBtn);
 
+    // FX tracks are never manually soloed (their input comes from other
+    // tracks' sends; soloing one would mute its sources and silence it): the
+    // button stays clickable-off but keeps showing the engine's effective
+    // solo - it lights while a soloed source keeps this FX track audible
+    // (the 30 Hz sync reads isEffectivelySoloed).
+    if (auto* track = getTrack())
+        soloBtn.setEnabled(track->canBeSoloed());
+
     addAutomationBtn.setTooltip("Add automation parameter");
     addAutomationBtn.onClick = [this] { showParamPicker(); };
     // Buttons swallow their own mouse events, so right-clicks on them would

@@ -7,6 +7,7 @@ juce::String Track::typeToString(Type type)
     {
         case Type::MIDI:  return "midi";
         case Type::Group: return "group";
+        case Type::FX:    return "fx";
         default:          return "audio";
     }
 }
@@ -16,6 +17,7 @@ Track::Type Track::typeFromString(const juce::String& name)
     const auto n = name.toLowerCase();
     if (n == "midi")  return Type::MIDI;
     if (n == "group") return Type::Group;
+    if (n == "fx")    return Type::FX;
     return Type::Audio;
 }
 
@@ -48,7 +50,17 @@ void Track::setPan(float newPan)
 }
 
 void Track::setMute(bool shouldMute) { muted.store(shouldMute); }
-void Track::setSolo(bool shouldSolo) { soloed.store(shouldSolo); }
+void Track::setSolo(bool shouldSolo)
+{
+    // FX tracks are never soloed (see canBeSoloed): their input comes from
+    // other tracks' sends, so soloing one would mute its sources and silence
+    // it. The engine's per-block propagation makes an FX track follow its
+    // soloed sources instead. UI disables the button, RPC calls are ignored,
+    // and the audio-thread solo computation skips this flag defensively.
+    if (!canBeSoloed())
+        return;
+    soloed.store(shouldSolo);
+}
 
 void Track::setOutputTarget(int trackId)
 {
@@ -205,8 +217,8 @@ juce::String Track::getSelectedAutomationParam() const
 
 bool Track::addClip(const Clip& clip, juce::int64 currentBlockCount)
 {
-    if (type == Type::Group)
-        return false; // Group tracks are fed by other tracks' routing, never clips
+    if (type == Type::Group || type == Type::FX)
+        return false; // Group/FX tracks are fed by other tracks' routing/sends, never clips
 
     const juce::ScopedLock lock(controlLock);
 
@@ -873,6 +885,12 @@ void Track::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& mid
     // group on the routing chain audible (a soloed child's output chain, and
     // a manually soloed group's whole sub-tree). The group's own mute still
     // silences its whole sub-tree.
+    //
+    // FX tracks follow the regular solo regime (like audio tracks): an FX
+    // track is muted while any solo is active unless it is itself
+    // effective-soloed, and the engine's propagation makes it effective-
+    // soloed whenever a track sending into it is soloed (so the FX chain
+    // stays audible exactly while its sources are).
     if (type == Type::Group)
     {
         if (muted.load())

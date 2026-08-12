@@ -312,11 +312,12 @@
 
 | 属性 | 值 |
 |------|-----|
-| 结构 | 左侧 **6px LED 圆点**（同 BypassDot 绘制：热区 12px 宽 × 插槽全高）+ 右侧目标名（master 显示 "Master"，group 显示轨道名） |
+| 结构 | 左侧 **6px LED 圆点**（同 BypassDot 绘制：热区 12px 宽 × 插槽全高）+ 右侧目标名（master 显示 "Master"，group/FX 显示轨道名） |
 | 开关 LED | 点击切换该发送的静音/启用：**绿灯 = 发送启用**，灰灯 = 静音；toggle 状态与引擎 `send muted` 同步（30Hz 引擎投影）——RPC/自动化静音后 LED 同步熄灭 |
 | 左键点击 | 弹出**发送控制弹窗**（SendControlPopup，CallOutBox 锚定插槽）：增益 + 声像两个横向滑杆，各带双击可编辑数值示数；增益滑杆为 dB 对数刻度（与推子同一映射，`GainConversions.h`）、声像滑杆带中央刻度（同混音台 Pan 滑杆）；标题 "Send to \<目标名\>"；30Hz 引擎投影同步（弹窗打开期间 RPC/自动化改动即时反映） |
 | 右键菜单 | **Retarget...**（重定向目标，复用 "+" 的发送目标列表）+ **Remove Send** |
 | 拖拽 | 无（发送不拖动重排） |
+| 空白处拖放 | Send 列表**空白处**（非已有插槽上）是**效果器拖放区**（`TrackStrip::SendSlotList`，容器高度铺满可视区保证空白可命中）：从插件浏览器拖效果器到此处自动创建一条 **FX 轨**（默认名 "FX \<id\>"，追加到轨道序尾），效果器插入该 FX 轨的 INSERT 链，并把本轨**发送到该 FX 轨**——一次撤销动作；拖到已有插槽上不响应（插槽点击负责重定向/移除） |
 
 ### 5.10 菜单栏（Menu Bar）
 
@@ -485,14 +486,14 @@
 - 左缘轨道色条：可见 8px，点击区域 20px
 - **行内分级显示轨道头**（控件自上而下堆叠，行间距 8px；统一左对齐、起点色条区右 4px）——轨道高度变小时控件按级隐藏、**永不重叠**；轨道名称永远存在，最低行高 = 名称行 28px：
   - 名称行 28px（4px 上边距 + 24px 文本框）：轨道名 16px Bold（双击改名）——**永远显示**
-  - M/S 行 24px：M、S toggle 32×24px（§5.2 规格）左对齐、按钮间距 8px——与混音台同构、同源（操作与显示均绑定同一引擎 mute/solo，30Hz 投影同步，任一入口改动两边联动；**S 按钮显示有效独奏状态**——自身独奏标志 + 沿路由链的独奏传播，被独奏轨的输出链编组轨灯同步点亮）；**行高 < 60px 时隐藏**（由混音台控制）
+  - M/S 行 24px：M、S toggle 32×24px（§5.2 规格）左对齐、按钮间距 8px——与混音台同构、同源（操作与显示均绑定同一引擎 mute/solo，30Hz 投影同步，任一入口改动两边联动；**S 按钮显示有效独奏状态**——自身独奏标志 + 沿路由链的独奏传播，被独奏轨的输出链编组轨灯同步点亮）；**FX 轨的 S 按钮禁用**（FX 轨不可手动独奏——其输入全部来自其他轨道的发送，独奏会静音其来源而失去信号；禁用只拦点击，按钮仍显示有效独奏状态：发送源独奏时 FX 轨 S 灯跟随点亮，见 §5.9 SendSlot 空白处拖放）；**行高 < 60px 时隐藏**（由混音台控制）
   - 组合行 24px：自动化下拉框通栏（24px 高，左对齐）+ 右侧 24×22px "+" 加号按钮（8px 右边距；点击弹自动化参数选择器，替代原 Add Automation 文字按钮）；**行高 < 92px 时隐藏**（选中曲线仍在编排视图显示）
 - **逐轨道高度与 border 拖拽**：行间 border 为行上下缘各 4px 命中区（透明不自绘、鼠标上下调整指针为唯一提示，与面板宽度拖拽手柄同手法）——拖住拖拽调整高度：拖下缘调整本轨高度、拖上缘调整上方轨道高度，范围 28-320px；**被拖轨在多选中时，border 拖拽以同一 delta 同步调整全部选中轨高度**（拖拽起点各轨记录自身高度、单次 lane 高度重建提交）；Ctrl+Shift+滚轮 = 统一基高缩放（保留单轨相对比例），zoom-to-fit = 全部统一（清空单轨调整）；编排视图左下角预设下拉框同 zoom-to-fit 语义（绝对高度、清空单轨调整，选项见 §6.5）。单轨高度随工程持久化进 `.mxp`（基高 + 各轨有效高度，见 ProjectFileFormat.md §2/§4，经 `ProjectManager` 视图状态回调）——**不进撤销栈**（撤销/重做不改变轨道高度与缩放）
 - 行背景：`--bg-panel`；选中行（多选时全部选中行同规格）`--accent-muted` 填充；静音行黑 30% 压暗；行底 1px `--divider`
 - **行点击选择**：点击行任意位置（色条点击区除外）选中该轨，**Ctrl+点击在选中/未选中间切换该轨的多选成员**（选择集合由编排视图持有、经 30Hz 回投，见 §8.2 选择同步；Ctrl 点击不触发拖拽重排），选择与混音台/编排视图车道双向同步（`onTrackClicked` → 编排视图 `clickTrack`，30Hz 回投，见 §8.2 选择同步）；双击名称区改名
 - **行拖拽重排**（`TrackRow` 拖拽 → `Engine::moveTrack`）：行主体（色条点击区与上下 4px 高度拖拽区除外）左键按下后垂直拖动超过 6px 进入重排模式——拖拽行压暗，面板绘制跨行全宽的 accent 插入线指示落点（落点 = 光标与其余行中心线的相对位置，拖回原槽位不产生任何变更）；松手即提交：引擎一次拓扑更新（轨道指针存活、无延迟回收，图按连接拓扑排序不受向量顺序影响），撤销栈记录、随 `.mxp` 以文档顺序持久化；提交后轨道列表/编排视图 lane/混音台条经 30Hz 同步重建。拖动期间行保持与 lane 对齐（不预演移动）
-- **空白处右键 = 添加音轨菜单**（`TrackPanel::mouseDown`）：面板背景任意空白处（含面板头）右键弹出 **Add Audio Track / Add Group Track**，选择后新建对应类型轨道并选中；行内及其子控件各自处理自己的点击，不触发该菜单。菜单内容与轨道创建逻辑**共用一处定义**（`UiHelpers::showAddTrackMenu`，内含 `addTrackMenuItems`/`createTrackFromMenuResult`）——与混音台空白处菜单（§6.6）及行右键菜单同源，各入口不可能分叉
-- **行右键菜单**（`TrackRow::mouseDown`）：**Delete Track** / **Delete Automation Curves...**，下方分割线后追加共享的 **Add Audio Track / Add Group Track**——菜单整体共用 `UiHelpers::showTrackContextMenu`（内含 `addTrackMenuItems`/`createTrackFromMenuResult` 与删除/曲线删除窗口逻辑，与混音台通道条菜单同源，见 §6.6）；选择添加项后新建对应类型轨道并**插入被右键轨的下方**（右键轨的 id 作为插入锚点，空白处菜单则为默认末端追加）且选中，删除与创建集中在同一菜单。**右键落在多选集合内时删除项变为 "Delete N Tracks"**——一次撤销动作删除全部选中轨；右键未选中轨则先把选择折叠到该轨再弹菜单
+- **空白处右键 = 添加音轨菜单**（`TrackPanel::mouseDown`）：面板背景任意空白处（含面板头）右键弹出 **Add Audio Track / Add Group Track / Add FX Track**，选择后新建对应类型轨道并选中；行内及其子控件各自处理自己的点击，不触发该菜单。菜单内容与轨道创建逻辑**共用一处定义**（`UiHelpers::showAddTrackMenu`，内含 `addTrackMenuItems`/`createTrackFromMenuResult`）——与混音台空白处菜单（§6.6）及行右键菜单同源，各入口不可能分叉
+- **行右键菜单**（`TrackRow::mouseDown`）：**Delete Track** / **Delete Automation Curves...**，下方分割线后追加共享的 **Add Audio Track / Add Group Track / Add FX Track**——菜单整体共用 `UiHelpers::showTrackContextMenu`（内含 `addTrackMenuItems`/`createTrackFromMenuResult` 与删除/曲线删除窗口逻辑，与混音台通道条菜单同源，见 §6.6）；选择添加项后新建对应类型轨道并**插入被右键轨的下方**（右键轨的 id 作为插入锚点，空白处菜单则为默认末端追加）且选中，删除与创建集中在同一菜单。**右键落在多选集合内时删除项变为 "Delete N Tracks"**——一次撤销动作删除全部选中轨；右键未选中轨则先把选择折叠到该轨再弹菜单
 
 ### 6.5 Arrangement View 内部
 
@@ -527,11 +528,11 @@ Lane 高度范围 28-320px（统一基高，逐轨道高度经轨道列表 borde
 
 **面板标题行**：顶部 **24px**——左侧 "MIXER"（等宽 14px Bold、`--text-secondary`）+ 底部 1px `--divider` 分隔线；**右侧无背景弹出按钮**（`MixerPanel::UndockButton`：20×20、右上箭头 ↗ 1.5px 描边、常态 `--text-secondary`、悬停/按下 `--accent`，悬停提示 "Undock Mixer"）——点击把混音台弹出为浮动窗口（§5.13c）；浮动期间按钮隐藏（窗口标题栏已有停靠/关闭按钮）。
 
-**空白处右键 = 添加音轨菜单**（`MixerPanel::mouseDown`）：**轨道条区未排满的留白**（strips 容器空白处，经 `stripsContainer.addMouseListener(this, false)` 转发——JUCE 鼠标事件只送达最深命中组件，不向父链冒泡）右键弹出 **Add Audio Track / Add Group Track**，选择后新建对应类型轨道并立即重建条（30Hz 同步亦会捕捉新轨）；**面板标题行与轨道条内均不触发**——标题行无处理器、各条及其子控件处理自己的点击。菜单内容与轨道创建逻辑**共用一处定义**（`UiHelpers::showAddTrackMenu`，内含 `addTrackMenuItems`/`createTrackFromMenuResult`）——与轨道列表空白处菜单（§6.4）及行/通道条菜单同源。
+**空白处右键 = 添加音轨菜单**（`MixerPanel::mouseDown`）：**轨道条区未排满的留白**（strips 容器空白处，经 `stripsContainer.addMouseListener(this, false)` 转发——JUCE 鼠标事件只送达最深命中组件，不向父链冒泡）右键弹出 **Add Audio Track / Add Group Track / Add FX Track**，选择后新建对应类型轨道并立即重建条（30Hz 同步亦会捕捉新轨）；**面板标题行与轨道条内均不触发**——标题行无处理器、各条及其子控件处理自己的点击。菜单内容与轨道创建逻辑**共用一处定义**（`UiHelpers::showAddTrackMenu`，内含 `addTrackMenuItems`/`createTrackFromMenuResult`）——与轨道列表空白处菜单（§6.4）及行/通道条菜单同源。
 
 **通道条空白处左键 = 选择轨道**（`TrackStrip::mouseDown`）：轨道条自身空白区域（分段标签行文字区、电平表列、条内边距、名称区等未被控件覆盖处——控件及其子组件各自处理自己的点击，**不转发**控件事件）左键选中该轨，**Ctrl+点击在选中/未选中间切换该轨的多选成员**，选择经 `onTrackClicked` 双向同步到轨道列表行与编排视图车道（编排视图为源头，30Hz 回投，§8.2）；**master 条不可选**（无对应车道/行）。选中后该轨在编排视图/轨道列表因滚动不可见时，其 scroller 跳转显示（§8.2 选择同步）。
 
-**通道条空白处右键 = 轨道菜单**（`TrackStrip::mouseDown`）：同样空白区域右键弹出与轨道列表行右键菜单**完全一致**的菜单：**Delete Track** / **Delete Automation Curves...** + 分割线 + **Add Audio Track / Add Group Track**——整体共用 `UiHelpers::showTrackContextMenu`（与 §6.4 行菜单同源，两处不可能分叉）；新建轨道**插入被右键条所在轨的下方**；删除/新建后条由 30Hz 同步重建。**右键落在多选集合内时删除项变为 "Delete N Tracks"**（一次撤销动作删除全部选中轨；右键未选中条则先把选择折叠到该轨再弹菜单）。**master 条无此菜单**（master 不可删除）。**推子与声像滑块对右键无响应**（`RightClickSafeSlider`）：JUCE 滑块默认任何按键按下都会跳值到光标处，紧邻右键菜单极易误触，故右键直接忽略。
+**通道条空白处右键 = 轨道菜单**（`TrackStrip::mouseDown`）：同样空白区域右键弹出与轨道列表行右键菜单**完全一致**的菜单：**Delete Track** / **Delete Automation Curves...** + 分割线 + **Add Audio Track / Add Group Track / Add FX Track**——整体共用 `UiHelpers::showTrackContextMenu`（与 §6.4 行菜单同源，两处不可能分叉）；新建轨道**插入被右键条所在轨的下方**；删除/新建后条由 30Hz 同步重建。**右键落在多选集合内时删除项变为 "Delete N Tracks"**（一次撤销动作删除全部选中轨；右键未选中条则先把选择折叠到该轨再弹菜单）。**master 条无此菜单**（master 不可删除）。**推子与声像滑块对右键无响应**（`RightClickSafeSlider`）：JUCE 滑块默认任何按键按下都会跳值到光标处，紧邻右键菜单极易误触，故右键直接忽略。
 
 **Track Strip 内自上而下布局**（固定值）：
 

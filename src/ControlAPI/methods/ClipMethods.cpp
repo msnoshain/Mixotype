@@ -56,8 +56,9 @@ namespace
             ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
             const int trackId = p.getInt("trackId", -1);
             auto* track = ctx.requireTrack(trackId);
-            if (track->getType() == Track::Type::Group)
-                throw RpcError(RpcErrorCode::groupTrackCannotHoldClips, "Group tracks cannot hold clips");
+            if (track->getType() == Track::Type::Group || track->getType() == Track::Type::FX)
+                throw RpcError(RpcErrorCode::trackCannotHoldClips,
+                               "Group and FX tracks cannot hold clips");
 
             const auto filePath = p.getString("filePath", {});
             if (filePath.isEmpty())

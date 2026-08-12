@@ -401,23 +401,30 @@ void Engine::audioDeviceIOCallbackWithContext(
 
         // Publish the solo mix state before the next block: any track in solo
         // silences the rest. Solo propagates along the routing graph - a
-        // soloed track keeps every group it routes into effective-soloed (so
-        // its own output chain stays audible), and a manually soloed group
+        // soloed track keeps every group/FX track it routes into or sends to
+        // effective-soloed (so its own output chain, and the FX chains
+        // processing its sends, stay audible), and a manually soloed group
         // keeps its whole sub-tree effective-soloed (the group carries no
-        // clips; its inputs are the only way to hear it). The master bus is
-        // skipped: it is a group-type summing destination and its own solo
-        // flag is decorative (soloing it would silence every input and
-        // produce silence; child tracks enforce solo themselves). Published
-        // every block (not only while playing) so the meters keep respecting
-        // solo changes made while paused.
+        // clips; its inputs are the only way to hear it). FX tracks are never
+        // manually soloed (their input comes from other tracks' sends;
+        // soloing one would mute its sources and silence it) - they only
+        // follow their soloed sources. The master bus is skipped: it is a
+        // group-type summing destination and its own solo flag is decorative
+        // (soloing it would silence every input and produce silence; child
+        // tracks enforce solo themselves). Published every block (not only
+        // while playing) so the meters keep respecting solo changes made
+        // while paused.
         {
             bool anySolo = false;
             if (auto* array = audioTrackArray.load(std::memory_order_acquire))
             {
                 // Phase 1: reset each track's effective solo to its own
-                // manual flag (master is decorative and never starts one).
+                // manual flag (master is decorative and never starts one;
+                // FX tracks cannot be manually soloed at all).
                 for (auto* track : array->tracks)
-                    track->setEffectiveSolo(track->getId() != masterTrackId && track->isSoloed());
+                    track->setEffectiveSolo(track->getId() != masterTrackId
+                                            && track->canBeSoloed()
+                                            && track->isSoloed());
 
                 // Phase 2: a manually soloed group activates its whole
                 // sub-tree (every track routing into it).
@@ -432,11 +439,11 @@ void Engine::audioDeviceIOCallbackWithContext(
                             child->setEffectiveSolo(true);
                 }
 
-                // Phase 3: propagate upstream along the routing chain to a
-                // fixed point - a soloed track keeps every group it feeds
-                // (and their outputs, transitively) audible. Routing targets
-                // are group tracks by construction; the type check only
-                // guards against corrupt state.
+                // Phase 3: propagate upstream along the OUTPUT edges to a
+                // fixed point - a soloed track keeps every group/FX track it
+                // feeds (and their outputs, transitively) audible. Routing
+                // targets are group/FX tracks by construction; the type check
+                // only guards against corrupt state.
                 bool changed = true;
                 while (changed)
                 {
@@ -448,13 +455,14 @@ void Engine::audioDeviceIOCallbackWithContext(
                         const int target = track->getOutputTarget();
                         if (target < 0) // -1 master / -2 <None>: sinks
                             continue;
-                        for (auto* group : array->tracks)
+                        for (auto* dest : array->tracks)
                         {
-                            if (group->getId() == target
-                                && group->getType() == Track::Type::Group
-                                && !group->isEffectivelySoloed())
+                            if (dest->getId() == target
+                                && (dest->getType() == Track::Type::Group
+                                    || dest->getType() == Track::Type::FX)
+                                && !dest->isEffectivelySoloed())
                             {
-                                group->setEffectiveSolo(true);
+                                dest->setEffectiveSolo(true);
                                 changed = true;
                                 break;
                             }
@@ -462,9 +470,53 @@ void Engine::audioDeviceIOCallbackWithContext(
                     }
                 }
 
-                // The global mute switch still counts manual solos only.
+                // Phase 4: propagate along the SEND edges the same way - a
+                // soloed track keeps every group/FX track it sends into
+                // effective-soloed, so an FX track (reverb/compressor bus)
+                // stays audible exactly while its sources are soloed, and FX
+                // chains feeding each other follow transitively. The send
+                // targets come from the published snapshot (the audio thread
+                // never reads Track::sends under the control lock).
+                changed = true;
+                while (changed)
+                {
+                    changed = false;
+                    const size_t numTracks = array->tracks.size();
+                    for (size_t i = 0; i < numTracks; ++i)
+                    {
+                        auto* track = array->tracks[i];
+                        if (!track->isEffectivelySoloed())
+                            continue;
+                        if (i >= array->automationSnapshots.size())
+                            continue; // snapshots are built 1:1 with tracks
+                        const auto& snapshot = array->automationSnapshots[i];
+                        if (snapshot == nullptr)
+                            continue;
+                        for (const auto& send : snapshot->sendTargets)
+                        {
+                            if (send.targetId < 0) // -1 master: sink
+                                continue;
+                            for (auto* dest : array->tracks)
+                            {
+                                if (dest->getId() == send.targetId
+                                    && (dest->getType() == Track::Type::Group
+                                        || dest->getType() == Track::Type::FX)
+                                    && !dest->isEffectivelySoloed())
+                                {
+                                    dest->setEffectiveSolo(true);
+                                    changed = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // The global mute switch still counts manual solos only (FX
+                // tracks can never set theirs).
                 for (auto* track : array->tracks)
-                    if (track->getId() != masterTrackId && track->isSoloed())
+                    if (track->getId() != masterTrackId
+                        && track->canBeSoloed() && track->isSoloed())
                     {
                         anySolo = true;
                         break;

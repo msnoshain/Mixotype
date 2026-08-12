@@ -540,10 +540,10 @@ void MixerPanel::showSendMenu(int trackId, int sendIndex)
     if (track == nullptr)
         return;
 
-    // Destination list: <None> / Master / group tracks, minus the track's own
-    // output target (a send there would double the signal into one bus) and
-    // the track itself (the engine rejects self-sends; listing them would
-    // only add dead menu entries).
+    // Destination list: <None> / Master / group & FX tracks, minus the
+    // track's own output target (a send there would double the signal into
+    // one bus) and the track itself (the engine rejects self-sends; listing
+    // them would only add dead menu entries).
     const int outputTarget = track->getOutputTarget();
     const auto sendTargets = track->getSendTargets();
     const int currentTarget = (sendIndex >= 0 && sendIndex < (int) sendTargets.size())
@@ -561,7 +561,7 @@ void MixerPanel::showSendMenu(int trackId, int sendIndex)
     }
     for (auto* t : engine.getAllTracks())
     {
-        if (t->getType() != Track::Type::Group)
+        if (t->getType() != Track::Type::Group && t->getType() != Track::Type::FX)
             continue;
         if (t->getId() == outputTarget || t->getId() == trackId)
             continue;

@@ -72,11 +72,11 @@ public:
 class Track
 {
 public:
-    enum class Type { Audio, MIDI, Group };
+    enum class Type { Audio, MIDI, Group, FX };
 
-    // Project-file / RPC wire names ("audio" / "midi" / "group"); the single
-    // source of truth for the type <-> string mapping used by the RPC layer
-    // and the project serialiser. Unknown strings map to Audio.
+    // Project-file / RPC wire names ("audio" / "midi" / "group" / "fx"); the
+    // single source of truth for the type <-> string mapping used by the RPC
+    // layer and the project serialiser. Unknown strings map to Audio.
     static juce::String typeToString(Type type);
     static Type typeFromString(const juce::String& name);
 
@@ -98,6 +98,10 @@ public:
 
     void setSolo(bool shouldSolo);
     bool isSoloed() const { return soloed.load(); }
+    // FX tracks are never soloed: their signal comes entirely from other
+    // tracks' sends, and soloing one would mute its sources (silencing the
+    // FX track itself). Returns whether the change was applied.
+    bool canBeSoloed() const { return type != Type::FX; }
 
     // Effective solo: the track's own manual solo, or solo propagated along
     // the routing graph. The engine computes it once per block (audio thread,
@@ -111,14 +115,14 @@ public:
 
     // Output routing: where this track's audio goes after its plugin chain
     // and fader. -2 = no destination (<None>), -1 = master bus, any other
-    // value must be a group track's id (validated by the engine). Read by the
-    // engine when rebuilding the graph.
+    // value must be a group or FX track's id (validated by the engine). Read
+    // by the engine when rebuilding the graph.
     void setOutputTarget(int trackId);
     int getOutputTarget() const { return outputTargetId.load(); }
 
     // ---- Sends (control threads) ----
     // A send copies the track's signal (post plugin chain, pre fader) into
-    // another destination: -1 = master, or a group track's id. The engine
+    // another destination: -1 = master, or a group/FX track's id. The engine
     // validates destinations and rejects cycles. Each send carries its own
     // volume, pan and mute, all as heap-allocated atomics so the graph's
     // SendLevelNode can reference them (graveyard pattern, like PluginEntry).

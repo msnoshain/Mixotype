@@ -91,13 +91,13 @@
 |------|------|------|
 | id | int | 轨道 ID，加载时按此值重建（全局唯一） |
 | name | string | 轨道名 |
-| type | enum | `"audio"` / `"midi"` / `"group"`（master 总线为 `"group"` + `id="-1"`） |
+| type | enum | `"audio"` / `"midi"` / `"group"` / `"fx"`（master 总线为 `"group"` + `id="-1"`） |
 | volume | float | 音量 0.0–2.0（>1 为增益补偿，与混音台推子一致） |
 | pan | float | 声像 -1.0–1.0 |
 | muted / soloed | 0/1 | 静音 / 独奏 |
 | color | uint32 | ARGB 主色（`TrackColor::deriveFromBase` 派生其余颜色） |
 | sampleRate | double | 保存时工程的采样率（参考值） |
-| outputTarget | int | 输出路由目标：编组轨道 ID，`-1` 表示 master（默认），`-2` 表示 `<None>`（不输出）。仅 group 类型轨道可作为路由目标 |
+| outputTarget | int | 输出路由目标：编组/FX 轨道 ID，`-1` 表示 master（默认），`-2` 表示 `<None>`（不输出）。仅 group/FX 类型轨道可作为路由目标 |
 | automationParams | string | 已启用自动化参数列表，逗号分隔（UI 下拉框状态；曲线数据在 `Automation` 元素中）。缺省为空 |
 | automationSelected | string | 当前在编排视图显示的自动化 paramId；缺省/空 = `<None>`（不显示曲线） |
 | height | double | **轨道有效高度（像素，28–320）**：编排视图 lane/轨道列表行的实际高度（= 根属性 `laneHeight` 基高 × 单轨系数，border 拖拽调整值，见 UiDesign.md §6.4）。由 UI 视图状态写入；加载时恢复为基高的比例系数。缺省 = 基高（无单轨调整）。master 轨道（`id="-1"`）无 lane，不写此属性 |
@@ -112,7 +112,7 @@
 | level | float | 片段增益 0.0–2.0（>1 为增益补偿） |
 | fadeIn / fadeOut | int | 线性淡入/淡出长度（采样点），默认 0 |
 
-约定：片段可放在时间轴任意位置；`start + length` 允许超过源文件长度（超出部分播放为静音）；片段音频由**后台导入线程**读入内存（打开工程时先放骨架 clip，音频逐条就绪，见 §6）——**采样率与工程不一致时先 SRC 到播放采样率**（4 点 Lagrange，缓存于 `Cache/`，见 §6）。**编组轨道（type="group"）不含 Clip 元素**——其音频仅由路由到它的其他轨道提供。
+约定：片段可放在时间轴任意位置；`start + length` 允许超过源文件长度（超出部分播放为静音）；片段音频由**后台导入线程**读入内存（打开工程时先放骨架 clip，音频逐条就绪，见 §6）——**采样率与工程不一致时先 SRC 到播放采样率**（4 点 Lagrange，缓存于 `Cache/`，见 §6）。**编组/FX 轨道（type="group"/"fx"）不含 Clip 元素**——其音频仅由路由/发送到它的其他轨道提供。
 
 ### 4.2 Plugin（效果器）
 
@@ -133,7 +133,7 @@
 
 | 属性 | 类型 | 说明 |
 |------|------|------|
-| target | int | 发送目标：`-1` 表示 master，或 group 轨道 ID |
+| target | int | 发送目标：`-1` 表示 master，或 group/FX 轨道 ID |
 | volume | double | 发送增益（0–2，默认 1.0） |
 | pan | double | 发送声像（-1–1，默认 0.0） |
 | muted | int | 发送静音（0/1，默认 0） |

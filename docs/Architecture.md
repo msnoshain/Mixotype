@@ -24,7 +24,7 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 
 ### 1.1 核心能力
 
-- **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益）；音量/声像/静音/独奏（全局 solo 生效，**独奏沿路由链传播**——被独奏轨的输出链保持可听，手动独奏编组轨激活其整棵子树）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/声像/静音）；循环播放（loop 回绕：**仅当播放头实际穿越 loopEnd 时回绕到 loopStart**——起点手动定位在 loopEnd 之后不被拉回，起点在 loopStart 之前则播入范围后被捕获）；**播放到达时间轴末端（工程时长+1 分钟，音频线程从不可变快照推导）自动停止**；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道与音频路由**：`Track::Type::Group` 不承载片段、仅作路由目标；每轨输出可路由到任一编组轨道/master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendLevelNode` 应用**每发送独立音量/声像/静音**；图自动求和与拓扑排序
+- **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益）；音量/声像/静音/独奏（全局 solo 生效，**独奏沿路由链传播**——被独奏轨的输出链保持可听，手动独奏编组轨激活其整棵子树）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/声像/静音）；循环播放（loop 回绕：**仅当播放头实际穿越 loopEnd 时回绕到 loopStart**——起点手动定位在 loopEnd 之后不被拉回，起点在 loopStart 之前则播入范围后被捕获）；**播放到达时间轴末端（工程时长+1 分钟，音频线程从不可变快照推导）自动停止**；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道、FX 轨与音频路由**：`Track::Type::Group`/`Type::FX` 不承载片段、仅作路由目标；每轨输出/发送可路由到任一编组轨道、FX 轨或 master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendLevelNode` 应用**每发送独立音量/声像/静音**；图自动求和与拓扑排序
 - **插件宿主**：VST3 扫描（子进程 + 缓存 + 黑名单）、加载、参数读写、旁路、链内排序（上移/下移菜单 + 混音台插槽拖拽重排——`reorderPluginOnTrack`/`reorderPostFaderPluginOnTrack` 绝对目标位、单次拓扑更新、自动化参数与曲线跟随实例）、浮动编辑器窗口
 - **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 79 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域、`project.getLoadStatus` 后台加载状态查询）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/声像/静音经 `Track::setSendVolume/setSendPan/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
 - **音频监听**：lock-free 环形缓冲，AI 进程可实时读取主输出
@@ -233,11 +233,11 @@ TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │
 
 构建为两遍：先为全部轨道创建 `TrackProcessor` 节点与 `TrackGainNode`（推子）节点（各自存入 `trackId → node` 映射），再按序连线。每轨的链为 `TrackProcessor → 推子前插件链 → 发送分支（pre-fader 复制）→ TrackGainNode（volume/pan/电平表）→ 推子后插件链 → 输出目标`：
 
-- **输入**：**图中没有设备输入节点**——产品无录音/输入监听功能，设备输入不得进入混音。图是纯输出结构（仅 `outputNode`），所有轨道的输入通道未连接（JUCE 图对未连接输入清零），轨道信号只来自片段播放与其自身插件链；即使输入设备激活（Audio 设置页的输入电平表读取设备电平），输入信号也永远不会混入轨道或 master。编组轨道（`Type::Group`）同样无输入连接（音频仅来自路由，不承载片段）。
-- **发送**：从推子前插件链末端连接各 `sendTargets`（`-1`=master 或 group 轨道）——**在推子之前**取信号，因此发送不受该轨音量/声像影响。
+- **输入**：**图中没有设备输入节点**——产品无录音/输入监听功能，设备输入不得进入混音。图是纯输出结构（仅 `outputNode`），所有轨道的输入通道未连接（JUCE 图对未连接输入清零），轨道信号只来自片段播放与其自身插件链；即使输入设备激活（Audio 设置页的输入电平表读取设备电平），输入信号也永远不会混入轨道或 master。编组/FX 轨道（`Type::Group`/`Type::FX`）同样无输入连接（音频仅来自路由/发送，不承载片段）。
+- **发送**：从推子前插件链末端连接各 `sendTargets`（`-1`=master 或 group/FX 轨道）——**在推子之前**取信号，因此发送不受该轨音量/声像影响。
 - **推子后插件链**（`Track::postFaderPlugins`）：位于 `TrackGainNode` 之后、输出目标之前，处理推子后的信号（自动化 paramId 前缀 `"postfader:<i>:<p>"`，与推子前链的 `"plugin:<i>:<p>"` 区分）。普通轨道引擎已支持；UI 目前仅在 Master Strip 暴露 POST-FADER 插槽区。
-- **输出**：`Track::outputTargetId` 原子（`-2`=`<None>` 不输出、`-1`=master、≥0=group 轨道）。
-- **独奏传播**（`Track::effectiveSolo`，音频线程每 block 从不可变快照计算后发布到各轨原子，免锁免分配）：任何轨道的独奏沿路由链传播——被独奏轨的输出目标（编组轨）及其上游各级编组轨视为独奏（保持可听）；**手动独奏编组轨**（非 master）激活其全部子轨（编组轨不承载片段，子轨是其唯一输入）。音频静音判定（`Track::processBlock`）：普通轨道为 `muted || (anySolo && !effectiveSolo)`，编组轨透明、仅查自身 mute。master 独奏标志不参与传播（装饰性）。
+- **输出**：`Track::outputTargetId` 原子（`-2`=`<None>` 不输出、`-1`=master、≥0=group/FX 轨道）。
+- **独奏传播**（`Track::effectiveSolo`，音频线程每 block 从不可变快照计算后发布到各轨原子，免锁免分配）：任何轨道的独奏沿路由链传播——被独奏轨的输出目标（编组轨/FX 轨）及其上游各级视为独奏（保持可听）；**独奏也沿发送边传播**（发送目标 id 随自动化快照发布，音频线程免锁读取）：被独奏轨发送到的编组轨/FX 轨同样视为独奏——A 独奏时其发送到的 FX 轨 B 跟随独奏（B 的 S 灯随 A 点亮，FX 链在 A 独奏期间保持可听），FX 链互相发送时逐级跟随。**手动独奏编组轨**（非 master）激活其全部子轨（编组轨不承载片段，子轨是其唯一输入）。**FX 轨不可手动独奏**（`Track::setSolo` 对 FX 型忽略；其输入全部来自其他轨道的发送，独奏会静音其来源而使其自身无信号）——UI 禁用按钮、RPC 静默忽略、音频线程独奏计算跳过其标志（三重防御，标志恒为 false）。音频静音判定（`Track::processBlock`）：普通轨道与 FX 轨为 `muted || (anySolo && !effectiveSolo)`，编组轨透明、仅查自身 mute。master 独奏标志不参与传播（装饰性）。
 - **推子节点**（`TrackGainNode.h`）：`volume`/`pan` 由原子读入 dsp::Gain/Panner（平滑），并写 `outputPeak` 电平表（窗口 RMS——`LevelDetector.h` 逐 block RMS + 20ms 单极点平滑，非瞬时峰值）——自动化曲线仍写入轨道原子，经推子节点生效。
 
 **Master 总线即一条轨道**：`Engine::masterTrackId`（固定 `-1`，`Type::Group` 型轨道，`initialise()` 时创建、`clearAllTracks()` 保留并复位、不可删除、不出现在 `getAllTracks()`/RPC `track.list`）。其链路与普通轨同构：**所有路由到 `-1` 的轨道输出/发送接入 master 的 `TrackProcessor`（图自动求和）→ master 推子前插件 → master `TrackGainNode`（volume/pan）→ master 推子后插件 → `outputNode`**。master 的 M/S/Pan/推子/插件链全部复用 Track 基础设施（撤销/自动化/序列化免费获得）；master 独奏标志不参与全局 solo 计算（编组轨语义，见 §3 音频线程回调中 `anySoloActive` 的计算跳过 `masterTrackId`）；master 主电平表由音频回调在输出缓冲上测量（含推子后插件后的最终信号，同为窗口 RMS 检测），非推子节点。

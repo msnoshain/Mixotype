@@ -466,7 +466,23 @@ private:
 
         juce::OwnedArray<SendSlot> sendSlots;
         juce::Viewport sendViewport;
-        juce::Component sendContainer;
+        // The send list's content, and the drop zone for the send section:
+        // dropping an effect from the plugin browser onto the list's blank
+        // space creates an FX track carrying that effect and sends this
+        // strip's track into it (UiDesign.md §5.9). The container fills the
+        // visible viewport height so the blank space is always hit-testable.
+        class SendSlotList : public juce::Component, public juce::DragAndDropTarget
+        {
+        public:
+            explicit SendSlotList(TrackStrip& stripOwner) : strip(stripOwner) {}
+            bool isInterestedInDragSource(
+                const juce::DragAndDropTarget::SourceDetails& details) override;
+            void itemDropped(const juce::DragAndDropTarget::SourceDetails& details) override;
+
+        private:
+            TrackStrip& strip;
+        };
+        SendSlotList sendContainer;
         AddButton addSendBtn;
         std::unique_ptr<SplitterBar> sendSplitter;
 

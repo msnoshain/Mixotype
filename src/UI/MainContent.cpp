@@ -946,11 +946,11 @@ void MainContent::importFileIntoSelectedTrack(const juce::File& file)
         trackId = track->getId();
     }
 
-    // Group tracks carry only routed audio, never clips.
-    if (track->getType() == Track::Type::Group)
+    // Group/FX tracks carry only routed audio, never clips.
+    if (track->getType() == Track::Type::Group || track->getType() == Track::Type::FX)
     {
         MessageDialog::showWarning("Import failed",
-                                   "Group tracks cannot hold audio clips.");
+                                   "Group and FX tracks cannot hold audio clips.");
         return;
     }
 
