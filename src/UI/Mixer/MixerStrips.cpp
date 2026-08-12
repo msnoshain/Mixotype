@@ -734,12 +734,23 @@ void MixerPanel::TrackStrip::paint(juce::Graphics& g)
     g.fillAll(isSelected ? MixotypeLookAndFeel::selectedStripColour()
                          : MixotypeLookAndFeel::panelColour);
 
-    // Name area (bottom 20px, matching nameLabel's bounds in resized): painted
+    // Name area (bottom 24px, matching nameLabel's bounds in resized): painted
     // with the track's own colour, like the colour bar in the track list
-    // (prototype .strip-name: track-colour background). 20px fits a 14px Bold
+    // (prototype .strip-name: track-colour background). 24px fits a 14px Bold
     // track name (scales with the font scale; UiDesign.md §6.6).
     g.setColour(isMuted ? colors.muted : colors.base);
     g.fillRect(juce::Rectangle<int>(0, getHeight() - MixerPanel::nameAreaHeight, getWidth(), MixerPanel::nameAreaHeight));
+
+    // Track-type icon (UiDesign.md §7.5) centred above the name bar, in the
+    // same colour as the bar (the muted variant when the track is muted) so
+    // the strip's identity reads as one unit.
+    if (!typeIconArea.isEmpty())
+    {
+        g.setColour(isMuted ? colors.muted : colors.base);
+        UiHelpers::drawTrackTypeIcon(g, typeIconArea.withSizeKeepingCentre(
+            MixotypeLookAndFeel::trackTypeIconSize, MixotypeLookAndFeel::trackTypeIconSize).toFloat(),
+            track->getType());
+    }
 
     // Section label (prototype .section-label): 13px monospace SemiBold,
     // secondary colour (UiDesign.md §5.9).
@@ -774,9 +785,12 @@ void MixerPanel::TrackStrip::resized()
     // area / label rows scale up with the font scale (UiDesign.md §3.2).
     auto area = getLocalBounds();
 
-    // Reserve the bottom name area first so the sections above keep their
-    // fixed heights.
+    // Reserve the bottom block first so the sections above keep their fixed
+    // heights: the track-type icon row (UiDesign.md §7.5) sits directly above
+    // the name bar — between the name and the fader area, 2px gaps both sides.
     nameLabel.setBounds(area.removeFromBottom(MixerPanel::nameAreaHeight));
+    area.removeFromBottom(2);
+    typeIconArea = area.removeFromBottom(MixerPanel::trackTypeIconRowHeight);
     area.removeFromBottom(2);
 
     outputRouting.setBounds(area.removeFromTop(24).reduced(4, 1)); // §5.7 routing combo 24px
@@ -1033,6 +1047,21 @@ void MixerPanel::MasterStrip::paint(juce::Graphics& g)
     g.setColour(MixotypeLookAndFeel::accentColour);
     g.fillRect(juce::Rectangle<int>(0, getHeight() - MixerPanel::nameAreaHeight, getWidth(), MixerPanel::nameAreaHeight));
 
+    // Track-type icon (UiDesign.md §7.5) centred above the accent name bar,
+    // in the same accent colour. The master is a Group-typed track
+    // (Engine::masterTrackId), so it shows the group glyph like any other
+    // group strip.
+    if (!typeIconArea.isEmpty())
+    {
+        if (auto* master = owner.engine.getTrack(Engine::masterTrackId))
+        {
+            g.setColour(MixotypeLookAndFeel::accentColour);
+            UiHelpers::drawTrackTypeIcon(g, typeIconArea.withSizeKeepingCentre(
+                MixotypeLookAndFeel::trackTypeIconSize, MixotypeLookAndFeel::trackTypeIconSize).toFloat(),
+                master->getType());
+        }
+    }
+
     // Section labels (prototype .section-label): 13px monospace SemiBold,
     // secondary colour (UiDesign.md §5.9).
     g.setColour(MixotypeLookAndFeel::textSecondary);
@@ -1069,7 +1098,11 @@ void MixerPanel::MasterStrip::resized()
     // master is the terminal output.
     auto area = getLocalBounds();
 
+    // Same bottom block as the track strips: icon row above the name bar
+    // (UiDesign.md §7.5), then the fader area.
     nameLabel.setBounds(area.removeFromBottom(MixerPanel::nameAreaHeight));
+    area.removeFromBottom(2);
+    typeIconArea = area.removeFromBottom(MixerPanel::trackTypeIconRowHeight);
     area.removeFromBottom(2);
 
     auto insertLabelRow = area.removeFromTop(labelHeight);

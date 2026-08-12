@@ -3,6 +3,7 @@
 #include "../../Audio/Engine.h"
 #include "../../PluginHost/PluginFactory.h"
 #include "../../App/ProjectManager.h"
+#include "../MixotypeLookAndFeel.h"
 #include "../RenameOverlay.h"
 #include <functional>
 
@@ -130,6 +131,10 @@ private:
     // 24px matches the track list's name text box so the 14px Bold name has
     // the same comfortable fit everywhere.
     static constexpr int nameAreaHeight = 24;
+    // Track-type icon row directly above the name bar (UiDesign.md §6.6/§7.5):
+    // a 16px-tall row holding the 16px icon, between the name bar and the
+    // fader area (2px gaps on both sides).
+    static constexpr int trackTypeIconRowHeight = MixotypeLookAndFeel::trackTypeIconSize;
     // Section layout constants (UiDesign.md §6.6), shared by both strip
     // types' resized() and the height budget: label row 20px, M/S row 28px,
     // pan row 22px, and the 26px-tall slot rows on a 28px pitch.
@@ -440,6 +445,9 @@ private:
         void rebuildSendSlots();
 
         juce::Label nameLabel;
+        // Track-type icon row above the name bar (set in resized(), drawn in
+        // paint — UiDesign.md §7.5).
+        juce::Rectangle<int> typeIconArea;
         juce::ComboBox outputRouting;
 
         juce::OwnedArray<InsertSlot> insertSlots;
@@ -540,6 +548,9 @@ private:
 
         MixerPanel& owner;
         juce::Label nameLabel;
+        // Track-type icon row above the accent name bar (set in resized(),
+        // drawn in paint — UiDesign.md §7.5).
+        juce::Rectangle<int> typeIconArea;
 
         AddButton addPreBtn;
         AddButton addPostBtn;

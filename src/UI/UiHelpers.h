@@ -187,6 +187,125 @@ namespace UiHelpers
             track->removeEnabledAutomationParam(paramId);
     }
 
+    // ---- Track-type icon (UiDesign.md §7.5) ----
+    // One stroked Path glyph per track type, translated from the SVGs in
+    // src/Assets/svg_icon/ (§7 delivery convention: flat geometry, colour
+    // applied by the caller at draw time). The paths live in the source
+    // 24×24 canvas with the SVG's 2px stroke, so the stroke scales with the
+    // icon; round caps/joins keep the joins smooth at any size. Shared by
+    // the track list rows and the mixer strips — the two places that show a
+    // track's type.
+    inline const juce::Path& trackTypePath(Track::Type type)
+    {
+        if (type == Track::Type::FX)
+        {
+            // fx.svg — sparkles: one large concave 4-point star between two
+            // small ones (four quarter-circle petals each).
+            static const juce::Path fx = []
+            {
+                juce::Path p;
+                p.startNewSubPath (16.0f, 18.0f);
+                p.addCentredArc (16.0f, 20.0f, 2.0f, 2.0f, 0.0f, 0.0f, 1.571f, true);
+                p.addCentredArc (20.0f, 20.0f, 2.0f, 2.0f, 0.0f, -1.571f, 0.0f, false);
+                p.addCentredArc (20.0f, 16.0f, 2.0f, 2.0f, 0.0f, 3.142f, 4.712f, false);
+                p.addCentredArc (16.0f, 16.0f, 2.0f, 2.0f, 0.0f, 1.571f, 3.142f, false);
+                p.startNewSubPath (16.0f, 6.0f);
+                p.addCentredArc (16.0f, 8.0f, 2.0f, 2.0f, 0.0f, 0.0f, 1.571f, true);
+                p.addCentredArc (20.0f, 8.0f, 2.0f, 2.0f, 0.0f, -1.571f, 0.0f, false);
+                p.addCentredArc (20.0f, 4.0f, 2.0f, 2.0f, 0.0f, 3.142f, 4.712f, false);
+                p.addCentredArc (16.0f, 4.0f, 2.0f, 2.0f, 0.0f, 1.571f, 3.142f, false);
+                p.startNewSubPath (9.0f, 18.0f);
+                p.addCentredArc (15.0f, 18.0f, 6.0f, 6.0f, 0.0f, -1.571f, 0.0f, true);
+                p.addCentredArc (15.0f, 6.0f, 6.0f, 6.0f, 0.0f, 3.142f, 4.712f, false);
+                p.addCentredArc (3.0f, 6.0f, 6.0f, 6.0f, 0.0f, 1.571f, 3.142f, false);
+                p.addCentredArc (3.0f, 18.0f, 6.0f, 6.0f, 0.0f, 0.0f, 1.571f, false);
+                return p;
+            }();
+            return fx;
+        }
+        if (type == Track::Type::Group)
+        {
+            // group.svg — sitemap: two rounded boxes joined by a connector.
+            static const juce::Path group = []
+            {
+                juce::Path p;
+                p.startNewSubPath (3.0f, 17.0f);
+                p.addCentredArc (5.0f, 17.0f, 2.0f, 2.0f, 0.0f, -1.571f, 0.0f, true);
+                p.lineTo (7.0f, 15.0f);
+                p.addCentredArc (7.0f, 17.0f, 2.0f, 2.0f, 0.0f, 0.0f, 1.571f, false);
+                p.lineTo (9.0f, 19.0f);
+                p.addCentredArc (7.0f, 19.0f, 2.0f, 2.0f, 0.0f, 1.571f, 3.142f, false);
+                p.lineTo (5.0f, 21.0f);
+                p.addCentredArc (5.0f, 19.0f, 2.0f, 2.0f, 0.0f, 3.142f, 4.712f, false);
+                p.lineTo (3.0f, 17.0f);
+                p.startNewSubPath (15.0f, 17.0f);
+                p.addCentredArc (17.0f, 17.0f, 2.0f, 2.0f, 0.0f, -1.571f, 0.0f, true);
+                p.lineTo (19.0f, 15.0f);
+                p.addCentredArc (19.0f, 17.0f, 2.0f, 2.0f, 0.0f, 0.0f, 1.571f, false);
+                p.lineTo (21.0f, 19.0f);
+                p.addCentredArc (19.0f, 19.0f, 2.0f, 2.0f, 0.0f, 1.571f, 3.142f, false);
+                p.lineTo (17.0f, 21.0f);
+                p.addCentredArc (17.0f, 19.0f, 2.0f, 2.0f, 0.0f, 3.142f, 4.712f, false);
+                p.lineTo (15.0f, 17.0f);
+                p.startNewSubPath (9.0f, 5.0f);
+                p.addCentredArc (11.0f, 5.0f, 2.0f, 2.0f, 0.0f, -1.571f, 0.0f, true);
+                p.lineTo (13.0f, 3.0f);
+                p.addCentredArc (13.0f, 5.0f, 2.0f, 2.0f, 0.0f, 0.0f, 1.571f, false);
+                p.lineTo (15.0f, 7.0f);
+                p.addCentredArc (13.0f, 7.0f, 2.0f, 2.0f, 0.0f, 1.571f, 3.142f, false);
+                p.lineTo (11.0f, 9.0f);
+                p.addCentredArc (11.0f, 7.0f, 2.0f, 2.0f, 0.0f, 3.142f, 4.712f, false);
+                p.lineTo (9.0f, 5.0f);
+                p.startNewSubPath (6.0f, 15.0f);
+                p.lineTo (6.0f, 14.0f);
+                p.addCentredArc (8.0f, 14.0f, 2.0f, 2.0f, 0.0f, -1.571f, 0.0f, false);
+                p.lineTo (16.0f, 12.0f);
+                p.addCentredArc (16.0f, 14.0f, 2.0f, 2.0f, 0.0f, 0.0f, 1.571f, false);
+                p.lineTo (18.0f, 15.0f);
+                p.startNewSubPath (12.0f, 9.0f);
+                p.lineTo (12.0f, 12.0f);
+                return p;
+            }();
+            return group;
+        }
+        // Audio (and the fallback for MIDI, which draws nothing - see below).
+        // audio.svg — a horizontal sine wave.
+        static const juce::Path audio = []
+        {
+            juce::Path p;
+            p.startNewSubPath (21.0f, 12.0f);
+            p.lineTo (19.0f, 12.0f);
+            p.cubicTo (18.106f, 12.0f, 17.338f, 11.143f, 17.239f, 10.0f);
+            p.cubicTo (16.943f, 6.55f, 16.49f, 4.0f, 14.49f, 4.0f);
+            p.cubicTo (12.49f, 4.0f, 11.99f, 7.582f, 11.99f, 12.0f);
+            p.cubicTo (11.99f, 16.418f, 11.49f, 20.0f, 9.49f, 20.0f);
+            p.cubicTo (7.49f, 20.0f, 7.038f, 17.453f, 6.741f, 14.0f);
+            p.cubicTo (6.641f, 12.853f, 5.874f, 12.0f, 4.978f, 12.0f);
+            p.lineTo (2.978f, 12.0f);
+            return p;
+        }();
+        return audio;
+    }
+
+    // Strokes the track-type icon into `area` (a square) with the graphics'
+    // current colour. MIDI has no asset (no MIDI track is creatable in the
+    // UI, UiDesign.md §7.5) and draws nothing. Callers pick the colour from
+    // the theme tokens: textSecondary in the track list, the track colour
+    // above the mixer strips' name bars.
+    inline void drawTrackTypeIcon(juce::Graphics& g, juce::Rectangle<float> area,
+                                  Track::Type type)
+    {
+        if (type == Track::Type::MIDI)
+            return;
+        const float scale = area.getWidth() / 24.0f;
+        juce::Path path = trackTypePath(type);
+        path.applyTransform(juce::AffineTransform::scale(scale)
+                                .translated(area.getX(), area.getY()));
+        g.strokePath(path, juce::PathStrokeType(2.0f * scale,
+                                                juce::PathStrokeType::curved,
+                                                juce::PathStrokeType::rounded));
+    }
+
     // ---- Form-page standard (UiDesign.md §8.8) ----
     // Pages showing a series of information + controls (new-project / export
     // dialogs, audio settings) share one row layout: a fixed-width left label

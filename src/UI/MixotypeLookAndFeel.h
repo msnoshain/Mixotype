@@ -140,6 +140,12 @@ public:
     static constexpr int mixerMeterWidth = 12;
     static constexpr int mixerMeterLeftGap = 6;
 
+    // Track-type icon (UiDesign.md §7.5): 16px square glyph above the mixer
+    // strips' name bars (16px also makes the strip's icon row height, §6.6).
+    // The track list uses a larger 20px glyph on a recessed square instead
+    // (TrackPanel::TrackRow::typeIconSize, §6.4).
+    static constexpr int trackTypeIconSize = 16;
+
     // ---- UiDesign.md §6 resize & layout rules ----
     static constexpr int menuBarHeight = 28;        // --menu-bar-h fixed 28px
     static constexpr int toolBarHeight = 36;        // --tool-bar-h fixed 36px top toolbar (controls 24px tall with 6px top/bottom padding, see UiDesign.md §6.8)

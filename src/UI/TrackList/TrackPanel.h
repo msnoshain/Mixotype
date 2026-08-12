@@ -11,8 +11,9 @@ class ArrangementView;
 
 // The track list on the left of the arrangement view: one row per track with
 // a colour bar (click to pick) and a progressive-disclosure header (the
-// track name always; the M/S buttons below 56px rows; the automation curve
-// combo + add button below 88px rows — never overlapping, UiDesign.md §6.4).
+// track name with its type icon always; the M/S buttons below 64px rows; the
+// automation curve combo + add button below 96px rows — never overlapping,
+// UiDesign.md §6.4).
 // Right-clicking the list background pops the add-track menu (Audio / Group);
 // right-clicking a row pops the track menu (delete track / delete automation
 // curves). Clicking a row selects the track (synced with the arrangement
@@ -141,6 +142,10 @@ private:
         TrackPanel& owner;
         Track* getTrack() const;
         juce::Label nameLabel;
+        // Track-type icon recessed-square rect inside the name row (set in
+        // resized(), drawn in paint — UiDesign.md §7.5): the 24×24 background
+        // square, with the 20px icon carved out of its centre.
+        juce::Rectangle<int> typeIconArea;
         juce::ToggleButton muteBtn{"M"};
         juce::ToggleButton soloBtn{"S"};
         juce::ComboBox automationCombo;
@@ -159,17 +164,24 @@ private:
         // Progressive-disclosure layout (UiDesign.md §6.4): the controls
         // stack at the top of the row — name row, 24px M/S row, 24px
         // automation combo row with 8px gaps. The track name never hides; the
-        // automation combo row disappears below 92px and the M/S row below
-        // 60px, so the widgets can never overlap. The minimum row height is
+        // automation combo row disappears below 100px and the M/S row below
+        // 68px, so the widgets can never overlap. The minimum row height is
         // the name row itself.
         static constexpr int nameTextHeight = 24;   // the track name text box
-        static constexpr int nameRowHeight = nameTextHeight + MixotypeLookAndFeel::space1; // 28: 4px top margin + text box
+        static constexpr int nameRowHeight = nameTextHeight + 3 * MixotypeLookAndFeel::space1; // 36: 12px top margin + text box (UiDesign.md §6.4)
         static constexpr int msRowHeight = 24;
         static constexpr int comboRowHeight = 24;
         static constexpr int minMSHeight = nameRowHeight + MixotypeLookAndFeel::space2
                                            + msRowHeight;
         static constexpr int minFullHeight = minMSHeight + MixotypeLookAndFeel::space2
                                              + comboRowHeight;
+
+        // Track-type icon in the name row (UiDesign.md §7.5): a 20px glyph on
+        // a 24×24 rounded recessed square (the height of the name text box,
+        // so the icon and the name share the same vertical centre line); the
+        // stroke scales with the size (2/24 of the source SVG canvas).
+        static constexpr int typeIconSize = 20;
+        static constexpr int typeIconBackgroundSize = nameTextHeight;
 
         // Border-drag grab zone at the row's top/bottom edge (4px, the same
         // transparent cursor-only affordance as the panel-width handles):

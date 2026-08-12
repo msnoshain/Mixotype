@@ -411,6 +411,26 @@ void TrackPanel::TrackRow::paint(juce::Graphics& g)
     // Colour bar on the left edge (clicking it picks a new colour)
     g.setColour(track->getColors().base);
     g.fillRect(getLocalBounds().removeFromLeft(colourBarWidth));
+
+    // Track-type icon before the name (UiDesign.md §7.5): a 24×24 rounded
+    // recessed square (surface base + a dark top inner edge and a faint light
+    // bottom inner edge — the "sunk in" groove look) carrying the 20px glyph
+    // stroked from the shared trackTypePath. Drawn last so the muted /
+    // dragged dim overlays above stay behind it.
+    if (!typeIconArea.isEmpty())
+    {
+        const auto bg = typeIconArea.toFloat();
+        g.setColour(MixotypeLookAndFeel::surfaceColour);
+        g.fillRoundedRectangle(bg, MixotypeLookAndFeel::radiusMd);
+        g.setColour(juce::Colours::black.withAlpha(0.3f));
+        g.drawHorizontalLine(bg.getY() + 0.5f, bg.getX() + 1.0f, bg.getRight() - 1.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.07f));
+        g.drawHorizontalLine(bg.getBottom() - 0.5f, bg.getX() + 1.0f, bg.getRight() - 1.0f);
+
+        g.setColour(MixotypeLookAndFeel::textSecondary);
+        UiHelpers::drawTrackTypeIcon(g, typeIconArea.reduced(
+            (typeIconBackgroundSize - typeIconSize) / 2).toFloat(), track->getType());
+    }
 }
 
 void TrackPanel::TrackRow::resized()
@@ -420,30 +440,43 @@ void TrackPanel::TrackRow::resized()
     // §5.2 size), automation combo row (combo + compact "+" add button) —
     // with 8px gaps, all left-aligned at the same 4px inset. The gates are
     // checked against the FULL row height (before any row is removed). The
-    // track name never hides: the combo row disappears below 92px, the M/S
-    // row below 60px, and the minimum row height is the name row itself
-    // (28px), so the widgets can never overlap at any lane height.
+    // track name never hides: the combo row disappears below 100px, the M/S
+    // row below 68px, and the minimum row height is the name row itself
+    // (36px), so the widgets can never overlap at any lane height.
     auto area = getLocalBounds();
     area.removeFromLeft(colourBarHitZone);
 
     const bool showMs = area.getHeight() >= minMSHeight;
     const bool showCombo = area.getHeight() >= minFullHeight;
 
-    // Name row: a 28px block — 4px top margin, then the 24px text box (the
-    // text would otherwise hug the row's top edge); full width, 4px inset
-    // each side (left edge of the colour-bar hit zone).
+    // Name row: a 36px block — 12px top margin, then the 24px text box (the
+    // text would otherwise hug the row's top edge; UiDesign.md §6.4). The
+    // text box is taken from the row's BOTTOM so
+    // the margin really sits above the name/icon, not below them; full
+    // width, 4px inset each side (left edge of the colour-bar hit zone).
+    // The track-type icon (UiDesign.md §7.5) sits at the row's left: a 24×24
+    // recessed square occupying the full text-box height (so the 20px icon
+    // inside and the name label share the same vertical centre line); the
+    // name label follows after an 8px gap.
     auto nameRow = area.removeFromTop(nameRowHeight);
-    nameLabel.setBounds(nameRow.reduced(MixotypeLookAndFeel::space1, 0)
-                            .removeFromTop(nameTextHeight));
+    auto nameArea = nameRow.reduced(MixotypeLookAndFeel::space1, 0)
+                           .removeFromBottom(nameTextHeight);
+    typeIconArea = nameArea.removeFromLeft(typeIconBackgroundSize);
+    nameArea.removeFromLeft(MixotypeLookAndFeel::space2);
+    nameLabel.setBounds(nameArea);
 
     // M/S row: 32×24 toggles (UiDesign.md §5.2, same size as the mixer
     // strips' buttons), left-aligned with an 8px gap between them. Hidden
-    // below 60px — the mixer strips still control mute/solo there.
+    // below 68px — the mixer strips still control mute/solo there.
     if (showMs)
     {
         area.removeFromTop(MixotypeLookAndFeel::space2);
         auto msRow = area.removeFromTop(msRowHeight);
-        auto msArea = msRow.reduced(MixotypeLookAndFeel::space1, 0);
+        // The M/S buttons share the name row's left inset, so the mute
+        // button's left edge lines up with the type-icon recessed square
+        // above it (UiDesign.md §6.4).
+        auto msArea = msRow.withX(typeIconArea.getX())
+                           .withWidth(msRow.getWidth() - (typeIconArea.getX() - msRow.getX()));
         muteBtn.setBounds(msArea.removeFromLeft(msBtnWidth));
         msArea.removeFromLeft(MixotypeLookAndFeel::space2);
         soloBtn.setBounds(msArea.removeFromLeft(msBtnWidth));
@@ -464,7 +497,9 @@ void TrackPanel::TrackRow::resized()
     {
         area.removeFromTop(MixotypeLookAndFeel::space2);
         auto comboRow = area.removeFromTop(comboRowHeight);
-        auto comboArea = comboRow.reduced(MixotypeLookAndFeel::space1, 0);
+        // Same left inset as the rows above (aligned with the type icon).
+        auto comboArea = comboRow.withX(typeIconArea.getX())
+                                 .withWidth(comboRow.getWidth() - (typeIconArea.getX() - comboRow.getX()));
         automationCombo.setBounds(comboArea.removeFromLeft(
             comboArea.getWidth() - (addBtnWidth + MixotypeLookAndFeel::space2)));
         addAutomationBtn.setBounds(comboArea.withSizeKeepingCentre(addBtnWidth, 22));

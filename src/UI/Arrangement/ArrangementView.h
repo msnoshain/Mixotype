@@ -198,19 +198,19 @@ private:
     static constexpr int scrollbarThickness = MixotypeLookAndFeel::scrollbarThickness;
     static constexpr int heightStripWidth = MixotypeLookAndFeel::heightStripWidth; // right strip: height slider + v-scrollbar
     static constexpr int heightSliderHeight = 100; // fixed height of the waveform-height slider (§6.5)
-    // Min = the track name row (28px: 4px top margin + 24px text box,
+    // Min = the track name row (36px: 12px top margin + 24px text box,
     // UiDesign.md §6.4): the name is the last control that hides when a
     // track shrinks.
-    static constexpr double minLaneHeight = 28.0;
+    static constexpr double minLaneHeight = 36.0;
     static constexpr double maxLaneHeight = 320.0;
     // Track-height preset dropdown targets (§6.5): the M/S row appears at
-    // >= 60px and the automation row at >= 92px (§6.4), so those are the
-    // "Small" / "Medium" presets — each rounded up by space1 (4px, matching
+    // >= 68px and the automation row at >= 100px (§6.4), so those are the
+    // "Small" / "Medium" presets — each rounded up by space3 (12px, matching
     // the name row's top margin) so the last control row keeps a bottom
     // margin instead of hugging the row's bottom edge; "Large" sits roughly
     // between Medium and Max.
-    static constexpr double msLaneHeight = 64.0;
-    static constexpr double automationLaneHeight = 96.0;
+    static constexpr double msLaneHeight = 80.0;
+    static constexpr double automationLaneHeight = 112.0;
     static constexpr double largeLaneHeight = 208.0;
     // Waveform vertical zoom range (right height strip slider, §6.5): the
     // slider zooms the waveform inside clips on the vertical axis; the
