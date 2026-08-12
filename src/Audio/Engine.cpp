@@ -401,19 +401,20 @@ void Engine::audioDeviceIOCallbackWithContext(
 
         // Publish the solo mix state before the next block: any track in solo
         // silences the rest. Solo propagates along the routing graph - a
-        // soloed track keeps every group/FX track it routes into or sends to
-        // effective-soloed (so its own output chain, and the FX chains
-        // processing its sends, stay audible), and a manually soloed group
-        // keeps its whole sub-tree effective-soloed (the group carries no
-        // clips; its inputs are the only way to hear it). FX tracks are never
-        // manually soloed (their input comes from other tracks' sends;
-        // soloing one would mute its sources and silence it) - they only
-        // follow their soloed sources. The master bus is skipped: it is a
-        // group-type summing destination and its own solo flag is decorative
-        // (soloing it would silence every input and produce silence; child
-        // tracks enforce solo themselves). Published every block (not only
-        // while playing) so the meters keep respecting solo changes made
-        // while paused.
+        // soloed track keeps every group/FX track it routes into
+        // effective-soloed (its own output chain stays audible), and keeps
+        // the FX tracks it sends into effective-soloed too (the FX chains
+        // processing its sends stay audible; group send destinations do not
+        // join the solo mix). A manually soloed group keeps its whole
+        // sub-tree effective-soloed (the group carries no clips; its inputs
+        // are the only way to hear it). FX tracks are never manually soloed
+        // (their input comes from other tracks' sends; soloing one would mute
+        // its sources and silence it) - they only follow their soloed
+        // sources. The master bus is skipped: it is a group-type summing
+        // destination and its own solo flag is decorative (soloing it would
+        // silence every input and produce silence; child tracks enforce solo
+        // themselves). Published every block (not only while playing) so the
+        // meters keep respecting solo changes made while paused.
         {
             bool anySolo = false;
             if (auto* array = audioTrackArray.load(std::memory_order_acquire))
@@ -470,13 +471,14 @@ void Engine::audioDeviceIOCallbackWithContext(
                     }
                 }
 
-                // Phase 4: propagate along the SEND edges the same way - a
-                // soloed track keeps every group/FX track it sends into
-                // effective-soloed, so an FX track (reverb/compressor bus)
-                // stays audible exactly while its sources are soloed, and FX
-                // chains feeding each other follow transitively. The send
-                // targets come from the published snapshot (the audio thread
-                // never reads Track::sends under the control lock).
+                // Phase 4: propagate along the SEND edges - only FX
+                // destinations follow (a group track receiving a send stays
+                // out of the solo mix, unlike output routing targets), so an
+                // FX track (reverb/compressor bus) stays audible exactly
+                // while its sources are soloed, and FX chains feeding each
+                // other follow transitively. The send targets come from the
+                // published snapshot (the audio thread never reads Track::sends
+                // under the control lock).
                 changed = true;
                 while (changed)
                 {
@@ -499,8 +501,7 @@ void Engine::audioDeviceIOCallbackWithContext(
                             for (auto* dest : array->tracks)
                             {
                                 if (dest->getId() == send.targetId
-                                    && (dest->getType() == Track::Type::Group
-                                        || dest->getType() == Track::Type::FX)
+                                    && dest->getType() == Track::Type::FX
                                     && !dest->isEffectivelySoloed())
                                 {
                                     dest->setEffectiveSolo(true);

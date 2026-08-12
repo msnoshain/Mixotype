@@ -105,11 +105,13 @@ public:
 
     // Effective solo: the track's own manual solo, or solo propagated along
     // the routing graph. The engine computes it once per block (audio thread,
-    // no locks) and publishes it here: a soloed track keeps every group it
-    // routes into (and their outputs, transitively) effective-soloed, and a
-    // manually soloed group keeps its whole sub-tree effective-soloed. The
-    // audio path uses it to decide audibility; the UI reads it to show the
-    // solo state. Set only by the engine's per-block publish.
+    // no locks) and publishes it here: a soloed track keeps every group/FX
+    // track it routes into (and their outputs, transitively) effective-soloed,
+    // keeps the FX tracks it sends into effective-soloed too (group send
+    // destinations do not join the solo mix), and a manually soloed group
+    // keeps its whole sub-tree effective-soloed. The audio path uses it to
+    // decide audibility; the UI reads it to show the solo state. Set only by
+    // the engine's per-block publish.
     bool isEffectivelySoloed() const { return effectiveSolo.load(std::memory_order_relaxed); }
     void setEffectiveSolo(bool value) { effectiveSolo.store(value, std::memory_order_relaxed); }
 
