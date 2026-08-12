@@ -785,10 +785,10 @@ void MixerPanel::TrackStrip::resized()
     auto area = getLocalBounds();
 
     // Reserve the bottom block first so the sections above keep their fixed
-    // heights: the track-type icon row (UiDesign.md §7.5) sits directly above
-    // the name bar — between the name and the fader area, 2px gaps both sides.
+    // heights: the track-type icon row (UiDesign.md §7.5) sits above the name
+    // bar — 2px above the icon, 4px below it (its bottom margin, §6.6).
     nameLabel.setBounds(area.removeFromBottom(MixerPanel::nameAreaHeight));
-    area.removeFromBottom(2);
+    area.removeFromBottom(MixotypeLookAndFeel::space1);
     typeIconArea = area.removeFromBottom(MixerPanel::trackTypeIconRowHeight);
     area.removeFromBottom(2);
 
@@ -1099,7 +1099,7 @@ void MixerPanel::MasterStrip::resized()
     // Same bottom block as the track strips: icon row above the name bar
     // (UiDesign.md §7.5), then the fader area.
     nameLabel.setBounds(area.removeFromBottom(MixerPanel::nameAreaHeight));
-    area.removeFromBottom(2);
+    area.removeFromBottom(MixotypeLookAndFeel::space1);
     typeIconArea = area.removeFromBottom(MixerPanel::trackTypeIconRowHeight);
     area.removeFromBottom(2);
 
