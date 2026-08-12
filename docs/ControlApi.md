@@ -396,6 +396,8 @@ def call(s, method, params=None, next_id=[0]):
 
 **双链（推子前/推子后）**：每条轨道有两条插件链——推子前链（图内位于推子 `TrackGainNode` 之前，`chain:"pre"`，默认）与推子后链（图内位于推子之后，`chain:"post"`）。除 `plugin.list` 外全部方法接受可选 `chain` 参数（`"pre"`/`"post"`，缺省 `"pre"`），`pluginIndex` 在所选链内寻址。**master 总线是 id `-1` 的轨道**（Group 型，见 §6.4 注），`plugin.list` 传 `trackId:-1` 可枚举 master 的双链插件。
 
+**旁路联动**：`plugin.bypass`/`plugin.unbypass` 置 host 旁路标志的同时置插件自身的旁路参数（VST3 `kIsBypass`，与插件编辑器内的旁路按钮是**同一属性**）——`plugin.list` 的 `bypassed` 字段始终反映联动后的实际状态（插件编辑器内切换旁路后 ≤100ms 镜像回标志，见 Architecture.md §4.4）。旁路翻转经有效延迟变化触发图重建，延迟补偿 ≤100ms 内追平，被旁路轨不会相对其他轨提前或滞后。
+
 | 方法 | 参数 | 返回 | 状态 |
 |------|------|------|------|
 | `plugin.getParameters` | **`trackId`**, **`pluginIndex`**, `chain?` | `[{index, name, value, defaultValue}]`（value 为归一化 0–1） | ✅ |

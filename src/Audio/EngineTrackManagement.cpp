@@ -626,6 +626,17 @@ void Engine::setPluginBypass(int trackId, int index, bool bypass)
 
     // The atomic flag is read by the plugin's graph node on the audio thread.
     track->setPluginBypassFlag(index, bypass);
+
+    // Link the host-side bypass to the plugin's own bypass parameter (VST3
+    // kIsBypass) - the same property the plugin's internal bypass button
+    // drives. Setting it here flips flag and parameter together (the sweep
+    // mirroring in checkPluginLatencyChanges then sees them in agreement,
+    // no race window), and the plugin reports its bypassed latency (0 for
+    // most plugins) which the latency sweep turns into a graph rebuild for
+    // delay compensation.
+    if (auto* plugin = track->getPlugin(index))
+        if (auto* bypassParam = plugin->getBypassParameter())
+            bypassParam->setValueNotifyingHost(bypass ? 1.0f : 0.0f);
     MIXO_LOG("engine: plugin bypass track " << trackId << " index " << index << " = " << (bypass ? 1 : 0));
 }
 
@@ -773,6 +784,13 @@ void Engine::setPostFaderPluginBypass(int trackId, int index, bool bypass)
 
     // The atomic flag is read by the plugin's graph node on the audio thread.
     track->setPostFaderPluginBypassFlag(index, bypass);
+
+    // Same bypass-parameter linkage as setPluginBypass (see there): flag and
+    // plugin bypass parameter flip together, the plugin reports its bypassed
+    // latency, and the latency sweep rebuilds the graph's delay compensation.
+    if (auto* plugin = track->getPostFaderPlugin(index))
+        if (auto* bypassParam = plugin->getBypassParameter())
+            bypassParam->setValueNotifyingHost(bypass ? 1.0f : 0.0f);
     MIXO_LOG("engine: post-fader plugin bypass track " << trackId << " index " << index << " = " << (bypass ? 1 : 0));
 }
 

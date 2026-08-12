@@ -280,12 +280,13 @@ void Engine::rebuildGraph()
             connectNodes(prevNode, findTrackNode(masterTrackId));
     }
 
-    // Record each plugin instance's latency as seen by this build: the render
+    // Record each plugin's effective latency as seen by this build (the
+    // bypass-adjusted value the wrapper reports to the graph): the render
     // sequence's delay compensation is baked from these values, and
-    // checkPluginLatencyChanges compares the instances' current latency
-    // against this snapshot to catch changes that happen after the build
-    // (VST3 kLatencyChanged, a latency that only appears after the first
-    // process call) and trigger a rebuild.
+    // checkPluginLatencyChanges compares against this snapshot to catch
+    // changes that happen after the build (VST3 kLatencyChanged, a latency
+    // that only appears after the first process call, a bypass flip on a
+    // plugin without a bypass parameter) and trigger a rebuild.
     pluginLatenciesAtLastBuild.clear();
     for (auto& track : tracks)
     {
@@ -294,7 +295,7 @@ void Engine::rebuildGraph()
             for (const auto& entry : entries)
                 if (entry.instance != nullptr)
                     pluginLatenciesAtLastBuild[entry.instance.get()] =
-                        entry.instance->getLatencySamples();
+                        effectivePluginLatency(*entry.bypassed, *entry.instance);
         };
         record(track->getPluginEntries());
         record(track->getPostFaderPluginEntries());
@@ -309,32 +310,55 @@ void Engine::checkPluginLatencyChanges()
     // sampling each node's latency at that moment. A plugin that reports or
     // changes its latency afterwards (VST3 kLatencyChanged, a linear-phase /
     // lookahead mode switched by state restore, a latency that only appears
-    // after the first process call) therefore stays uncompensated - its track
-    // plays audibly late relative to the others - until the graph happens to
-    // be rebuilt for another reason. Comparing the instances' current latency
-    // with the values recorded at the last build turns the latency change
-    // into a rebuild, which re-reads each wrapper's latency in prepareToPlay
-    // and aligns the other paths with the new delay lines.
+    // after the first process call, a bypass flip on a plugin without a
+    // bypass parameter) therefore stays uncompensated - its track plays
+    // audibly early or late relative to the others - until the graph happens
+    // to be rebuilt for another reason. Comparing each plugin's current
+    // effective latency (the bypass-adjusted value the wrapper reports) with
+    // the values recorded at the last build turns the change into a rebuild,
+    // which re-reads each wrapper's latency and aligns the other paths with
+    // the new delay lines.
+    //
+    // This sweep also mirrors the plugin's own bypass parameter (VST3
+    // kIsBypass, toggled from inside the plugin editor) back into the host
+    // bypass flag, so the insert-bar LED and the graph node follow the
+    // plugin: the two bypasses are the same property.
     if (pluginLatenciesAtLastBuild.empty())
         return; // no plugins in the graph yet - the first build records them
 
     for (auto& track : tracks)
     {
-        const auto check = [this](const std::vector<Track::PluginEntry>& entries) -> bool
+        const auto syncAndCheck = [this, &track](bool postFader) -> bool
         {
-            for (const auto& entry : entries)
+            const auto& entries = postFader ? track->getPostFaderPluginEntries()
+                                            : track->getPluginEntries();
+            for (int i = 0; i < (int) entries.size(); ++i)
             {
+                const auto& entry = entries[i];
                 if (entry.instance == nullptr)
                     continue;
+
+                if (auto* bypassParam = entry.instance->getBypassParameter())
+                {
+                    const bool paramBypassed = bypassParam->getValue() > 0.5f;
+                    if (paramBypassed != entry.bypassed->load(std::memory_order_relaxed))
+                    {
+                        if (postFader)
+                            track->setPostFaderPluginBypassFlag(i, paramBypassed);
+                        else
+                            track->setPluginBypassFlag(i, paramBypassed);
+                    }
+                }
+
                 const auto it = pluginLatenciesAtLastBuild.find(entry.instance.get());
                 if (it == pluginLatenciesAtLastBuild.end())
                     continue; // instance added since the last build - next build records it
-                if (it->second != entry.instance->getLatencySamples())
+                if (it->second != effectivePluginLatency(*entry.bypassed, *entry.instance))
                     return true;
             }
             return false;
         };
-        if (check(track->getPluginEntries()) || check(track->getPostFaderPluginEntries()))
+        if (syncAndCheck(false) || syncAndCheck(true))
         {
             MIXO_LOG("engine: plugin latency changed, rebuilding graph for delay compensation");
             rebuildGraph();
