@@ -24,7 +24,7 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 
 ### 1.1 核心能力
 
-- **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益）；音量/声像/静音/独奏（全局 solo 生效，**独奏沿路由链传播**——被独奏轨的输出链保持可听，手动独奏编组轨激活其整棵子树）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/声像/静音）；循环播放（loop 回绕：**仅当播放头实际穿越 loopEnd 时回绕到 loopStart**——起点手动定位在 loopEnd 之后不被拉回，起点在 loopStart 之前则播入范围后被捕获）；**播放到达时间轴末端（工程时长+1 分钟，音频线程从不可变快照推导）自动停止**；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道、FX 轨与音频路由**：`Track::Type::Group`/`Type::FX` 不承载片段、仅作路由目标；每轨输出/发送可路由到任一编组轨道、FX 轨或 master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendLevelNode` 应用**每发送独立音量/声像/静音**；图自动求和与拓扑排序
+- **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益）；音量/声像/静音/独奏（全局 solo 生效，**独奏沿路由链传播**——被独奏轨的输出链保持可听，手动独奏编组轨激活其整棵子树）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/声像/静音）；循环播放（loop 回绕：**仅当播放头实际穿越 loopEnd 时回绕到 loopStart**——起点手动定位在 loopEnd 之后不被拉回，起点在 loopStart 之前则播入范围后被捕获）；**播放到达时间轴末端（工程时长+1 分钟，音频线程从不可变快照推导）自动停止**；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道、FX 轨与音频路由**：`Track::Type::Group`/`Type::FX` 不承载片段、仅作路由目标；每轨输出/发送可路由到任一编组轨道、FX 轨或 master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendBaseNode` 应用**每发送独立音量/声像/静音**；图自动求和与拓扑排序
 - **插件宿主**：VST3 扫描（子进程 + 缓存 + 黑名单）、加载、参数读写、旁路、链内排序（上移/下移菜单 + 混音台插槽拖拽重排——`reorderPluginOnTrack`/`reorderPostFaderPluginOnTrack` 绝对目标位、单次拓扑更新、自动化参数与曲线跟随实例）、浮动编辑器窗口
 - **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 79 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域、`project.getLoadStatus` 后台加载状态查询）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/声像/静音经 `Track::setSendVolume/setSendPan/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
 - **音频监听**：lock-free 环形缓冲，AI 进程可实时读取主输出
@@ -73,9 +73,9 @@ src/
 │   ├── Track.h/cpp               # 轨道：参数/颜色/片段/插件链（推子前+推子后）/发送列表（控制线程持有）
 │   ├── AutomationSystem.h/cpp    # 自动化曲线存储与插值
 │   ├── TrackProcessor.h          # Track 的图包装节点（含播放位置指针，片段混音）
-│   ├── TrackGainNode.h           # 每轨推子节点：volume/pan + 输出电平表（窗口 RMS 计量，推子后插件链在其后取信号）
+│   ├── TrackBaseNode.h           # 每轨推子节点：volume/pan + 输出电平表（窗口 RMS 计量，推子后插件链在其后取信号）
 │   ├── PluginProcessorNode.h     # 插件实例的图包装节点（含旁路标志指针）
-│   └── SendLevelNode.h           # 每发送增益/声像/静音节点（读 SendEntry 原子，平滑增益/声像）
+│   └── SendBaseNode.h           # 每发送增益/声像/静音节点（读 SendEntry 原子，平滑增益/声像）
 ├── PluginHost/                   # 插件扫描与实例化
 │   ├── PluginScanner.h/cpp       # 插件发现：子进程扫描 + XML 缓存 + 黑名单
 │   ├── PluginFactory.h/cpp       # 插件实例化（按路径/ID/描述）
@@ -225,22 +225,22 @@ AI agent ──JSON-RPC──► JsonRpcServer ──► CommandDispatcher
 **图拓扑**（`Engine::rebuildGraph`）：
 
 ```
-TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFaderPluginₙ ─┬→ TrackGainNode(推子) → PostFaderPlugin₁ → ... → PostFaderPluginₙ → 输出目标
+TrackProcessor(轨道1) → PreFaderPlugin₁ → ... → PreFaderPluginₙ ─┬→ TrackBaseNode(推子) → PostFaderPlugin₁ → ... → PostFaderPluginₙ → 输出目标
 TrackProcessor(轨道2) → ...                                       ├─┬───────────────────────► master
 TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │ │  发送（插件后、推子前取信号）
      ▲ 子轨输出/发送连到编组轨道输入（图自动求和）                  └─┴─► 编组轨道 / master
 ```
 
-构建为两遍：先为全部轨道创建 `TrackProcessor` 节点与 `TrackGainNode`（推子）节点（各自存入 `trackId → node` 映射），再按序连线。每轨的链为 `TrackProcessor → 推子前插件链 → 发送分支（pre-fader 复制）→ TrackGainNode（volume/pan/电平表）→ 推子后插件链 → 输出目标`：
+构建为两遍：先为全部轨道创建 `TrackProcessor` 节点与 `TrackBaseNode`（推子）节点（各自存入 `trackId → node` 映射），再按序连线。每轨的链为 `TrackProcessor → 推子前插件链 → 发送分支（pre-fader 复制）→ TrackBaseNode（volume/pan/电平表）→ 推子后插件链 → 输出目标`：
 
 - **输入**：**图中没有设备输入节点**——产品无录音/输入监听功能，设备输入不得进入混音。图是纯输出结构（仅 `outputNode`），所有轨道的输入通道未连接（JUCE 图对未连接输入清零），轨道信号只来自片段播放与其自身插件链；即使输入设备激活（Audio 设置页的输入电平表读取设备电平），输入信号也永远不会混入轨道或 master。编组/FX 轨道（`Type::Group`/`Type::FX`）同样无输入连接（音频仅来自路由/发送，不承载片段）。
 - **发送**：从推子前插件链末端连接各 `sendTargets`（`-1`=master 或 group/FX 轨道）——**在推子之前**取信号，因此发送不受该轨音量/声像影响。
-- **推子后插件链**（`Track::postFaderPlugins`）：位于 `TrackGainNode` 之后、输出目标之前，处理推子后的信号（自动化 paramId 前缀 `"postfader:<i>:<p>"`，与推子前链的 `"plugin:<i>:<p>"` 区分）。普通轨道引擎已支持；UI 目前仅在 Master Strip 暴露 POST-FADER 插槽区。
+- **推子后插件链**（`Track::postFaderPlugins`）：位于 `TrackBaseNode` 之后、输出目标之前，处理推子后的信号（自动化 paramId 前缀 `"postfader:<i>:<p>"`，与推子前链的 `"plugin:<i>:<p>"` 区分）。普通轨道引擎已支持；UI 目前仅在 Master Strip 暴露 POST-FADER 插槽区。
 - **输出**：`Track::outputTargetId` 原子（`-2`=`<None>` 不输出、`-1`=master、≥0=group/FX 轨道）。
 - **独奏传播**（`Track::effectiveSolo`，音频线程每 block 从不可变快照计算后发布到各轨原子，免锁免分配）：任何轨道的独奏沿路由链传播——被独奏轨的输出目标（编组轨/FX 轨）及其上游各级视为独奏（保持可听）；**独奏也沿发送边传播**（发送目标 id 随自动化快照发布，音频线程免锁读取）：**仅 FX 轨跟随**——被独奏轨发送到的 FX 轨视为独奏（A 独奏时其发送到的 FX 轨 B 跟随独奏，B 的 S 灯随 A 点亮，FX 链在 A 独奏期间保持可听），FX 链互相发送时逐级跟随；被独奏轨发送到的**编组轨不参与**发送边传播（编组轨对 solo 透明，不影响可听性）。**手动独奏编组轨**（非 master）激活其全部子轨（编组轨不承载片段，子轨是其唯一输入）。**FX 轨不可手动独奏**（`Track::setSolo` 对 FX 型忽略；其输入全部来自其他轨道的发送，独奏会静音其来源而使其自身无信号）——UI 禁用按钮、RPC 静默忽略、音频线程独奏计算跳过其标志（三重防御，标志恒为 false）。音频静音判定（`Track::processBlock`）：普通轨道与 FX 轨为 `muted || (anySolo && !effectiveSolo)`，编组轨透明、仅查自身 mute。master 独奏标志不参与传播（装饰性）。
-- **推子节点**（`TrackGainNode.h`）：`volume`/`pan` 由原子读入 dsp::Gain/Panner（平滑），并写 `outputPeak` 电平表（窗口 RMS——`LevelDetector.h` 逐 block RMS + 20ms 单极点平滑，非瞬时峰值）——自动化曲线仍写入轨道原子，经推子节点生效。
+- **推子节点**（`TrackBaseNode.h`）：`volume`/`pan` 由原子读入 dsp::Gain/Panner（平滑），并写 `outputPeak` 电平表（窗口 RMS——`LevelDetector.h` 逐 block RMS + 20ms 单极点平滑，非瞬时峰值）——自动化曲线仍写入轨道原子，经推子节点生效。
 
-**Master 总线即一条轨道**：`Engine::masterTrackId`（固定 `-1`，`Type::Group` 型轨道，`initialise()` 时创建、`clearAllTracks()` 保留并复位、不可删除、不出现在 `getAllTracks()`/RPC `track.list`）。其链路与普通轨同构：**所有路由到 `-1` 的轨道输出/发送接入 master 的 `TrackProcessor`（图自动求和）→ master 推子前插件 → master `TrackGainNode`（volume/pan）→ master 推子后插件 → `outputNode`**。master 的 M/S/Pan/推子/插件链全部复用 Track 基础设施（撤销/自动化/序列化免费获得）；master 独奏标志不参与全局 solo 计算（编组轨语义，见 §3 音频线程回调中 `anySoloActive` 的计算跳过 `masterTrackId`）；master 主电平表由音频回调在输出缓冲上测量（含推子后插件后的最终信号，同为窗口 RMS 检测），非推子节点。
+**Master 总线即一条轨道**：`Engine::masterTrackId`（固定 `-1`，`Type::Group` 型轨道，`initialise()` 时创建、`clearAllTracks()` 保留并复位、不可删除、不出现在 `getAllTracks()`/RPC `track.list`）。其链路与普通轨同构：**所有路由到 `-1` 的轨道输出/发送接入 master 的 `TrackProcessor`（图自动求和）→ master 推子前插件 → master `TrackBaseNode`（volume/pan）→ master 推子后插件 → `outputNode`**。master 的 M/S/Pan/推子/插件链全部复用 Track 基础设施（撤销/自动化/序列化免费获得）；master 独奏标志不参与全局 solo 计算（编组轨语义，见 §3 音频线程回调中 `anySoloActive` 的计算跳过 `masterTrackId`）；master 主电平表由音频回调在输出缓冲上测量（含推子后插件后的最终信号，同为窗口 RMS 检测），非推子节点。
 
 环检测（`wouldCreateRoutingCycle`）沿**输出边 ∪ 发送边** BFS，拒绝成环目标；`setTrackOutput`/`addSendToTrack`/`setSendTargetOnTrack` 共用。删除编组轨道时指向它的输出回退 master、发送被移除。
 
@@ -267,7 +267,7 @@ TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │
 2. `Engine::retiredTrackArrays` — 旧的轨道指针快照（`rebuildTrackSnapshot`；快照含自动化目标数组 `automationSnapshots`——插件参数指针与发送原子指针，随快照一起延迟销毁）
 3. `Track::retiredClipLists` — 旧的 Clip 快照（`swapClipList`）
 4. `Track::pluginGraveyard` + `bypassGraveyard` — 被移除的插件实例**及其旁路标志**（包装节点仍引用标志）
-5. `Track::sendVolumeGraveyard` + `sendPanGraveyard` + `sendMuteGraveyard` — 被移除发送的音量/声像/静音原子（`SendLevelNode` 与自动化快照仍引用）
+5. `Track::sendVolumeGraveyard` + `sendPanGraveyard` + `sendMuteGraveyard` — 被移除发送的音量/声像/静音原子（`SendBaseNode` 与自动化快照仍引用）
 
 **必须遵守**：交换出的旧指针**一律进回收站延迟销毁，绝不立即 delete**——即使它就是控制侧当前副本。音频线程每 block 起始 load 一次指针并持续渲染整个 block；交换后立即删除旧指针会在音频线程处理中途造成 use-after-free 崩溃。即时删除只允许用于**从未发布给音频线程**的初始副本（如 `controlTrackArray` 首次交换前的空数组）。回收站统一由 `flushRetired` 在 block 计数超过阈值后销毁（阈值 = 交换时计数 + 2）。
 
@@ -281,7 +281,7 @@ TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │
 
 ### 4.4 插件链（包装节点模式，推子前/推子后双链）
 
-- 插件**实例**由 Track 持有（控制线程管理，controlLock）。**双链结构**：`plugins`（推子前，图内位于 `TrackProcessor` 之后、发送抽头/推子之前）+ `postFaderPlugins`（推子后，图内位于 `TrackGainNode` 之后、输出目标之前）。两条链各自独立的 graveyard（`pluginGraveyard`/`postFaderPluginGraveyard` + 旁路标志回收），操作 API 全部成对镜像（`addPlugin`/`addPostFaderPlugin`、`movePlugin`/`movePostFaderPlugin`、…）。
+- 插件**实例**由 Track 持有（控制线程管理，controlLock）。**双链结构**：`plugins`（推子前，图内位于 `TrackProcessor` 之后、发送抽头/推子之前）+ `postFaderPlugins`（推子后，图内位于 `TrackBaseNode` 之后、输出目标之前）。两条链各自独立的 graveyard（`pluginGraveyard`/`postFaderPluginGraveyard` + 旁路标志回收），操作 API 全部成对镜像（`addPlugin`/`addPostFaderPlugin`、`movePlugin`/`movePostFaderPlugin`、…）。
 - **延迟实例化（工程打开）**：VST3 创建必须发生在消息线程，重型插件单次实例化可达数秒——工程打开若同步创建全部插件会把整个打开过程卡住（欢迎页冻结）。因此工程/撤销恢复把插件以**骨架 entry** 放置（`loading=true`、`instance==nullptr`、暂存保存时的参数与状态，瞬态不落盘）：打开立即返回，消息线程的 30Hz 扫描每次实例化一个骨架（`ProjectManager::processNextPendingPlugin` → `createPlugin` → `Track::fillPluginSkeleton` 恢复状态/参数 → `Engine::fillPluginSkeletonOnTrack` 触发一次图重建 → `setPluginReady` 清除 loading）。**loading 标志在图重建发布实例之后才清除**——`project.getLoadStatus` 的 `fullyLoaded` 语义 = 插件已实际入图，不存在"报告就绪但听不到"的窗口。**骨架按 pluginId 定位而非链 index**：加载期间链可被 `movePlugin` 重排，按 index 会把实例填进错误的骨架或永久丢失（clip 无此问题——clip 无链内重排 API）。未就绪骨架不出现在图里（`rebuildGraph` 跳过 `instance==nullptr` 条目，信号直通），UI 显示空名插槽、插件就绪后轮询刷新；`plugin.list` 带 `loading` 字段；骨架期调用 `plugin.*` 参数类方法返回 `-32002 PluginNotFound`（插件未就绪 = 不存在）。骨架放置不触发图重建（图不引用它）；每次就绪一次重建（16 轨工程约 36ms，可接受）。撤销快照与保存把骨架连同暂存参数/状态序列化（`buildProjectTree` 对 `loading` 条目写暂存数据），骨架期保存/撤销不丢插件。单个插件实例化期间 UI 仍短暂无响应（消息线程硬约束，见 §6 已知限制）。
 - 图内放置 `PluginProcessorNode`（包装实例）：`prepareToPlay`/`processBlock` 委托给实例，`getLatencySamples` 上报实例延迟（图自动补偿），`getTailLengthSeconds` 透传。**延迟补偿机制**：包装节点在构造与 `prepareToPlay` 时读取实例的**有效延迟**——旁路调整后包装节点上报给图的值（无旁路参数插件被旁路时为 0，其余为实例 `getLatencySamples()`，JUCE 9 非虚，为插件经 `setLatencySamples` 自报的成员）——并 `setLatencySamples` 上报；图的渲染序列构建时采样各节点延迟，为**短路径注入延迟线**把各并行路径对齐到最长路径（图输出整体晚最长路径延迟，内部对齐）。图仅在拓扑变化或 `prepareToPlay` 时重建序列并重采样延迟——插件在构建**之后**才上报/改变延迟（VST3 `kLatencyChanged` 通知、状态恢复后切换线性相位/前瞻模式、首次 `processBlock` 后才报延迟的插件、无旁路参数插件被旁路/取消旁路）不会被补偿，该轨会明显早于或晚于其他轨。`Engine::checkPluginLatencyChanges`（消息线程 100ms timer，持 engineLock）把实例当前**有效延迟**（与包装节点同一定义）与上次构建的记录（`pluginLatenciesAtLastBuild`，`rebuildGraph` 末尾全量重记）逐条对比，发现变化即触发一次 `rebuildGraph`——重建在 `prepareToPlay` 重读延迟、新序列补上延迟线，补偿 ≤1 个 timer 周期（100ms）内追平；离线渲染期间跳过（不得在渲染线程下换序列）。**防御性扫描**：实测（真实 VST3 实例 + 脉冲测量）spiff/Uni-L/Pro-L 2 的延迟在创建时或 `prepareToPlay` 后即确定、运行中从不变化（spiff 创建即上报 4480，Uni-L `prepareToPlay` 后 2091，Pro-L 2 后 3115），因此仅延迟变化不会触发该扫描——它们的补偿完全来自建图时采样；旁路翻转（有/无旁路参数两类插件）同样经该扫描追平。
 **已知限制**：输出-only 图的总延迟（`Engine::getLatencySamples()` = 图总延迟 + 设备输出延迟）仅经 `system.getInfo` 上报，不用于任何对齐——无输入信号故无需输入补偿；整条混音相对播放头均匀晚最长路径延迟（并行路径已对齐，播放听感一致），自动化参数相对可闻音频有同等微小偏移（<50ms 量级），见 §6。
@@ -298,7 +298,7 @@ TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │
 - **传输停止时图仍处理**（用户需求：暂停后电平表继续实时反映轨道电平——含持续发声效果器的自生噪声）：`audioDeviceIOCallbackWithContext` 在非渲染状态下每 block 都执行 `graph.processBlock`；**片段渲染**（`Track::renderClips`）经 `TrackProcessor` 的 `(playing || rendering)` 门控在暂停时静音（冻结播放头不得原地重复渲染同一帧产生恒定音）、**设备输出与 AudioMonitor 写入**仅在播放分支（暂停时扬声器静音）、`updateAutomation`/播放头推进仅在播放分支。离线渲染（`rendering=true`，传输停止）自驱图处理，片段照常渲染。
 - try-lock 竞争失败 → 命令保留在 `Engine::pendingCommand` 单槽，下个 block 重试。
 - **应用**：`Engine::updateAutomation` 在每 block 渲染前把当前播放位置插值到目标参数——轨道原子（volume/pan/mute，`findCurve` 免锁；pan 曲线值 0..1 重映射为 -1..1，0.5=居中，与 ControlAPI 契约一致；**volume 曲线经 `getGainValueAtTime` 在 dB 位置空间插值后直接得到 `setVolume` 的线性 0..2 增益**——曲线值 0.5=0 dB 单位增益、1.0=+6 dB，播放与编辑器所画折线逐点一致，见 `Utils/GainConversions.h`）、插件参数（`AudioProcessorParameter::setValue`，JUCE 保证线程安全）、发送音量/声像/静音原子（**发送音量与轨道音量同语义**：同样 dB 位置空间插值、曲线值 0.5=0 dB → 增益 1.0，写入 0..2 发送增益原子；**发送声像与轨道声像同语义**：曲线值 0..1 重映射为 -1..1、0.5=居中，写入发送声像原子）。插件与发送目标不直接读 Track 的插件/发送向量（控制线程锁保护），而是经**图构建时发布的自动化目标快照**（`TrackArray::automationSnapshots`，见 §4.1/§4.2）：快照预先构建 paramId 字符串并持有参数/原子裸指针，音频线程零分配；快照随 `rebuildGraph` 与轨道数组一起原子发布，其指针生命周期由延迟回收保证。
-- **发送音量/声像/静音**：`Track::SendEntry`（targetId + 堆分配 volume/pan/muted 原子，graveyard 延迟销毁），图中 `SendLevelNode` 每 block 读原子经 dsp::Gain + dsp::Panner 平滑应用（与轨道推子同手法）。
+- **发送音量/声像/静音**：`Track::SendEntry`（targetId + 堆分配 volume/pan/muted 原子，graveyard 延迟销毁），图中 `SendBaseNode` 每 block 读原子经 dsp::Gain + dsp::Panner 平滑应用（与轨道推子同手法）。
 - **推子后插件参数**：与推子前插件同构，paramId 前缀 `"postfader:<i>:<p>"`；快照、曲线清理（`automationRemovePostFaderPluginCurves`/`automationSwapPostFaderPluginCurves` 命令）、`automationParamDisplayName` 均已覆盖。
 - **删除闭环（曲线清理）**：删除轨道/插件/发送、移动插件时，相关曲线的数据与启用状态必须跟随链结构变化，否则 map 里残留孤儿曲线（`plugin:<i>:`/`send:<i>:`/`postfader:<i>:` 的索引还会错位）。清理走两条路径，均为**控制线程发起**：
   - 删除编组轨道时，指向它的发送被批量移除（`Track::removeSendsTo`）——每条被删发送同样走下方闭包（`pruneAutomationParams("send", i)` + `automationRemoveSendCurves` 命令，索引从大到小逐个清理，重编号保持有效）；`clearAllTracks`（工程加载）直接调 `AutomationSystem::clearAll()`（持 SpinLock、传输停止，文档化的安全条件）。

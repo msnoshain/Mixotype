@@ -380,11 +380,7 @@ MixerPanel::StripHeightBudget MixerPanel::computeStripHeightBudget(int available
     // and the insert + send/post lists split the remainder (the send/post
     // list defaults to at most 2 visible rows; the insert list takes the
     // rest). User-dragged splitter values override the automatic split.
-    static constexpr int labelHeight = 20;      // section label row (UiDesign.md §6.6)
     static constexpr int minFaderHeight = 130;
-    static constexpr int panHeight = 22;
-    static constexpr int mutesHeight = 28;
-    static constexpr int rowPitch = 28;         // 26px slot + 2px gap
     static constexpr int maxPostVisibleRows = 2;
     static constexpr int maxListRows = 5 + maxPostVisibleRows; // visible rows cap
 

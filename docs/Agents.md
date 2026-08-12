@@ -47,7 +47,7 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 
 | 机制 | 一句话要点 | 架构文档 |
 |------|-----------|---------|
-| 图构建与拓扑更新 | 两遍构建（TrackProcessor → 插件链 → 发送分支（pre-fader）→ TrackGainNode → 输出目标）；**一切图变更经消息线程 `runTopologyUpdate`**；轨道指针 + 自动化目标快照随渲染序列原子发布 | §4.1 |
+| 图构建与拓扑更新 | 两遍构建（TrackProcessor → 插件链 → 发送分支（pre-fader）→ TrackBaseNode → 输出目标）；**一切图变更经消息线程 `runTopologyUpdate`**；轨道指针 + 自动化目标快照随渲染序列原子发布 | §4.1 |
 | 延迟回收（graveyard） | 被音频线程引用的对象（轨道/快照/Clip 列表/插件实例 + 旁路标志/发送原子）换出后**一律延迟销毁**，block 计数 +2 后由消息线程 timer 统一销毁 | §4.2 |
 | Clip 模型 | 不可变 ClipList 快照 + 原子 exchange；音频数据在控制线程载入；音频线程只读 | §4.3 |
 | 插件链 | 实例由 Track 持有，图内 `PluginProcessorNode` 包装；旁路为堆分配原子（随实例延迟回收）；**实例创建必须在消息线程**（`PluginFactory::createPlugin` 内部处理线程跳转与超时防御） | §4.4 |

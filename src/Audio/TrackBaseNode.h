@@ -3,17 +3,18 @@
 #include "Track.h"
 #include "../Utils/LevelDetector.h"
 
-// The per-track fader: applies the track's volume and pan to its signal and
-// reports the post-fader level to the UI meter (windowed RMS, LevelDetector).
+// The per-track base processing node (the fader stage): applies the track's
+// volume and pan to its signal and reports the post-fader level to the UI
+// meter (windowed RMS, LevelDetector).
 //
 // Position in the graph: directly after the track's plugin chain. Sends tap
 // the signal BEFORE this node (post-plugins, pre-fader), while the track's
 // output routing takes the signal AFTER it - so the fader affects the main
 // output but not the sends.
-class TrackGainNode : public juce::AudioProcessor
+class TrackBaseNode : public juce::AudioProcessor
 {
 public:
-    explicit TrackGainNode(Track& track)
+    explicit TrackBaseNode(Track& track)
         : track(track)
     {
         setPlayConfigDetails(2, 2, 44100.0, 512);
@@ -71,5 +72,5 @@ private:
     juce::dsp::Panner<float> panner;
     LevelDetector levelDetector;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrackGainNode)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrackBaseNode)
 };

@@ -130,6 +130,13 @@ private:
     // 24px matches the track list's name text box so the 14px Bold name has
     // the same comfortable fit everywhere.
     static constexpr int nameAreaHeight = 24;
+    // Section layout constants (UiDesign.md §6.6), shared by both strip
+    // types' resized() and the height budget: label row 20px, M/S row 28px,
+    // pan row 22px, and the 26px-tall slot rows on a 28px pitch.
+    static constexpr int labelHeight = 20;
+    static constexpr int panHeight = 22;
+    static constexpr int mutesHeight = 28;
+    static constexpr int rowPitch = 28; // 26px slot + 2px gap (§5.10: slots 26px tall)
 
     // Vertical height budget of a strip's two lists + fader (UiDesign.md
     // §6.6): the fader keeps its minimum at any panel height, the send/post
@@ -198,8 +205,6 @@ private:
         // the boundary math, so dropping on its own position reads as a
         // no-op.
         void updateReorderTarget(int containerY, int draggedIndex);
-
-        static constexpr int rowPitch = 28; // 26px slot + 2px gap (§5.10: slots 26px tall)
     };
 
     // One plugin slot in a chain, rendered by both strip types (pre-fader

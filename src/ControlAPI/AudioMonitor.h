@@ -25,7 +25,6 @@ public:
 
     void startMonitoring(int numChannels = 2, int sampleRate = 44100);
     void stopMonitoring();
-    bool isMonitoring() const { return monitoring.load(); }
 
     // Monitor configuration set by the last startMonitoring call (control
     // threads; read by the audio.getMonitorInfo RPC method).

@@ -80,8 +80,6 @@ public:
     // same path newProject/load take); failure leaves the metadata unchanged
     // and returns the error.
     juce::Result setProjectSampleRate(double rate);
-    // Marks the project dirty (a setting changed outside an undo action).
-    void markDirty() { dirty = true; }
 
     // Bounce options. Defaults: whole project (durationSamples < 0 = project
     // length + 2 s tail) rendered from position 0, project bit depth and

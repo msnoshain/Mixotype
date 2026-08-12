@@ -6,9 +6,9 @@
 // and transport state.
 #include "Engine.h"
 #include "TrackProcessor.h"
-#include "TrackGainNode.h"
+#include "TrackBaseNode.h"
 #include "PluginProcessorNode.h"
-#include "SendLevelNode.h"
+#include "SendBaseNode.h"
 #include "../Utils/AppLogger.h"
 #include <condition_variable>
 #include <chrono>
@@ -168,7 +168,7 @@ void Engine::rebuildGraph()
     outputNode = graph.addNode(std::make_unique<juce::AudioProcessorGraph::AudioGraphIOProcessor>(
         juce::AudioProcessorGraph::AudioGraphIOProcessor::audioOutputNode));
 
-    // Phase 1: create a TrackProcessor node and a fader (TrackGainNode) node
+    // Phase 1: create a TrackProcessor node and a fader (TrackBaseNode) node
     // for every track, including the master bus (id masterTrackId). Group
     // tracks exist as summing destinations here: child tracks connect into
     // their TrackProcessor inputs, and the graph's built-in mixer sums all
@@ -176,19 +176,19 @@ void Engine::rebuildGraph()
     // render first). The master track receives every routed-to-master signal
     // the same way; its chain end is wired to the output device in Phase 2.
     std::unordered_map<int, juce::AudioProcessorGraph::Node::Ptr> trackNodes;
-    std::unordered_map<int, juce::AudioProcessorGraph::Node::Ptr> trackGainNodes;
+    std::unordered_map<int, juce::AudioProcessorGraph::Node::Ptr> trackBaseNodes;
     for (auto& track : tracks)
     {
         trackNodes[track->getId()] =
             graph.addNode(std::make_unique<TrackProcessor>(*track, &position, &playing, &rendering));
-        trackGainNodes[track->getId()] =
-            graph.addNode(std::make_unique<TrackGainNode>(*track));
+        trackBaseNodes[track->getId()] =
+            graph.addNode(std::make_unique<TrackBaseNode>(*track));
     }
 
     // Phase 2: wire each track's input, plugin chains, sends, fader and output
     // destination:
     //
-    //   TrackProcessor -> pre-fader plugins -> ... -> TrackGainNode (fader)
+    //   TrackProcessor -> pre-fader plugins -> ... -> TrackBaseNode (fader)
     //                          |                       |
     //                          +----> send targets     +----> post-fader plugins -> output
     //                           (pre-fader tap)
@@ -226,30 +226,30 @@ void Engine::rebuildGraph()
 
         // Sends: copy the post-plugin / pre-fader signal into each destination
         // (the master bus, or a group track's input). Each path passes through
-        // a SendLevelNode applying that send's own volume/pan/mute (read from
+        // a SendBaseNode applying that send's own volume/pan/mute (read from
         // the entry's atomics every block, so send automation works without
         // graph rebuilds). A missing target is skipped - the engine drops
         // sends on removal, so this only guards against stale state.
         for (const auto& sendEntry : track->getSendEntryViews())
         {
-            auto sendLevelNode = graph.addNode(std::make_unique<SendLevelNode>(
+            auto sendBaseNode = graph.addNode(std::make_unique<SendBaseNode>(
                 *sendEntry.volume, *sendEntry.pan, *sendEntry.muted));
-            connectNodes(prevNode, sendLevelNode);
+            connectNodes(prevNode, sendBaseNode);
 
             if (sendEntry.targetId == -1)
-                connectNodes(sendLevelNode, findTrackNode(masterTrackId)); // master bus input
+                connectNodes(sendBaseNode, findTrackNode(masterTrackId)); // master bus input
             else
             {
                 auto dest = findTrackNode(sendEntry.targetId);
                 if (dest != nullptr)
-                    connectNodes(sendLevelNode, dest);
+                    connectNodes(sendBaseNode, dest);
             }
         }
 
         // Fader: volume/pan applied to the main path only (not the sends).
-        auto gainNode = trackGainNodes[track->getId()];
-        connectNodes(prevNode, gainNode);
-        prevNode = gainNode;
+        auto baseNode = trackBaseNodes[track->getId()];
+        connectNodes(prevNode, baseNode);
+        prevNode = baseNode;
 
         // Post-fader plugin chain: processed after the fader, on the main
         // path only (the sends stay pre-fader).

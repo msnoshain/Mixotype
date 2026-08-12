@@ -2,20 +2,21 @@
 #include <JuceHeader.h>
 #include <atomic>
 
-// Per-send gain/pan/mute node, placed in the graph on each send path (post
-// plugin chain, pre destination). The volume, pan and mute targets are read
+// Per-send base processing node ("base" = the send's own volume/pan/mute
+// stage), placed in the graph on each send path (post plugin chain, pre
+// destination). The volume, pan and mute targets are read
 // from atomic references on every block, so they can be changed from any
 // thread (UI, RPC or audio-thread automation); dsp::Gain + dsp::Panner apply
 // the level with internal smoothing to avoid clicks (same treatment as the
-// track fader, TrackGainNode).
+// track fader stage, TrackBaseNode).
 //
 // The atomics are owned by Track::SendEntry (heap-allocated so they outlive
 // the entry while the old render sequence still references this node).
-class SendLevelNode : public juce::AudioProcessor
+class SendBaseNode : public juce::AudioProcessor
 {
 public:
-    SendLevelNode(const std::atomic<float>& volumeRef, const std::atomic<float>& panRef,
-                  const std::atomic<bool>& muteRef)
+    SendBaseNode(const std::atomic<float>& volumeRef, const std::atomic<float>& panRef,
+                 const std::atomic<bool>& muteRef)
         : volumeRef(volumeRef), panRef(panRef), muteRef(muteRef)
     {
         setPlayConfigDetails(2, 2, 44100.0, 512);
@@ -65,5 +66,5 @@ private:
     juce::dsp::Gain<float> gain;
     juce::dsp::Panner<float> panner;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SendLevelNode)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SendBaseNode)
 };

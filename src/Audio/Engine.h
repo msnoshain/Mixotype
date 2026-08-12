@@ -98,7 +98,7 @@ public:
     void requestGraphRebuild();
 
     // Plugin chains (control threads). The pre-fader chain processes before
-    // the track's fader (TrackGainNode), the post-fader chain after it.
+    // the track's fader (TrackBaseNode), the post-fader chain after it.
     int addPluginInstanceToTrack(int trackId, std::unique_ptr<juce::AudioProcessor> instance,
                                  const juce::String& pluginId);
     void removePluginFromTrack(int trackId, int index);
@@ -173,7 +173,7 @@ public:
                             const juce::String& filePath, juce::int64 length);
 
     // Master bus. Volume/pan/mute/solo live on the master Track (id
-    // masterTrackId); the fader/pan are applied by its TrackGainNode. The
+    // masterTrackId); the fader/pan are applied by its TrackBaseNode. The
     // master peak is measured after the whole chain (incl. post-fader
     // plugins) by the audio callback, not by the gain node.
     void setMasterVolume(float volume);

@@ -3,7 +3,6 @@
 #include "../Params.h"
 #include "../../Audio/Engine.h"
 #include "../../App/ProjectManager.h"
-#include "../../Utils/AudioFileUtils.h"
 
 // clip.* - audio clips. Clips are timeline objects hosted by a track (their
 // immutable snapshots live on the track), so every method locates one via

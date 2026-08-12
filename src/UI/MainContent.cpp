@@ -1,6 +1,5 @@
 #include "MainContent.h"
 #include "Windows/PreferencesWindow.h"
-#include "Windows/ChromeWindow.h"
 #include "Windows/MessageDialog.h"
 #include "Windows/ProgressDialog.h"
 #include "MixotypeLookAndFeel.h"

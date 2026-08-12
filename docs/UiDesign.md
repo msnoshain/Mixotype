@@ -577,7 +577,7 @@ Pan 示数行 20px
 - 高度预算分配：推子保底 → pan/mutes/标签/分割条/两条示数行固定 → insert/send 列表分剩余（send 默认 ≤2 行，insert 取余）；**普通条与 Master 条共用同一预算函数与面板级用户值**（`userInsertH`/`userFaderH`，`MixerPanel::computeStripHeightBudget`）——拖动任意一条的分割条，全部通道同步重排（Master 的 pre/post 列表分别扮演 insert/send 的角色）
 - 分割条拖拽：insert 分割条在 insert/send 之间互分；send 分割条在 send 与推子之间互分；用户值存于面板级（`userInsertH`/`userFaderH`），strip 重建后保持
 - **Insert 插槽拖拽重排**（`InsertSlot` 拖拽 → `Engine::reorderPluginOnTrack`/`reorderPostFaderPluginOnTrack`）：规则与提交语义同 §5.9（压暗 + accent 插入线 + 超阈值松手提交）；**拖拽状态归属各列表容器**（`InsertSlotList`），插入线只出现在被拖的列表（普通条 INSERT / master PRE / master POST 各自独立）；普通条与 master 同规则
-- Master 的 M/S/Pan/推子/插槽全部由 master 轨道（`Engine::masterTrackId` = -1，Group 型轨道）承载——与普通轨完全同构，30Hz 从引擎状态投影同步；POST-FADER 插槽操作推子后效果链（引擎图内位于 `TrackGainNode` 之后）
+- Master 的 M/S/Pan/推子/插槽全部由 master 轨道（`Engine::masterTrackId` = -1，Group 型轨道）承载——与普通轨完全同构，30Hz 从引擎状态投影同步；POST-FADER 插槽操作推子后效果链（引擎图内位于 `TrackBaseNode` 之后）
 
 ### 6.7 Plugin Browser 内部
 

@@ -782,11 +782,6 @@ void MixerPanel::TrackStrip::resized()
     outputRouting.setBounds(area.removeFromTop(24).reduced(4, 1)); // §5.7 routing combo 24px
     area.removeFromTop(2);
 
-    static constexpr int labelHeight = 20;  // section label row (UiDesign.md §6.6)
-    static constexpr int panHeight = 22;
-    static constexpr int mutesHeight = 28;
-    static constexpr int rowPitch = 28; // 26px slot + 2px gap (§5.10: slots 26px tall)
-
     // "INSERT" label row: text on the left, the transparent "+" add button
     // right-aligned in the same row (label height, no background).
     auto labelRow = area.removeFromTop(labelHeight);
@@ -1076,11 +1071,6 @@ void MixerPanel::MasterStrip::resized()
 
     nameLabel.setBounds(area.removeFromBottom(MixerPanel::nameAreaHeight));
     area.removeFromBottom(2);
-
-    static constexpr int labelHeight = 20;  // section label row (UiDesign.md §6.6)
-    static constexpr int panHeight = 22;
-    static constexpr int mutesHeight = 28;
-    static constexpr int rowPitch = 28; // 26px slot + 2px gap
 
     auto insertLabelRow = area.removeFromTop(labelHeight);
     preLabelArea = insertLabelRow.reduced(4, 0);

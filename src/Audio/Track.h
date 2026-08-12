@@ -127,7 +127,7 @@ public:
     // another destination: -1 = master, or a group/FX track's id. The engine
     // validates destinations and rejects cycles. Each send carries its own
     // volume, pan and mute, all as heap-allocated atomics so the graph's
-    // SendLevelNode can reference them (graveyard pattern, like PluginEntry).
+    // SendBaseNode can reference them (graveyard pattern, like PluginEntry).
     struct SendEntry
     {
         SendEntry() = default;
@@ -158,7 +158,7 @@ public:
     bool removeSend(int index, juce::int64 currentBlockCount);
     bool removeSendsTo(int targetId, juce::int64 currentBlockCount);
     bool setSendTarget(int index, int targetId);
-    // Per-send level / pan / mute (control threads; the graph's SendLevelNode
+    // Per-send level / pan / mute (control threads; the graph's SendBaseNode
     // and the automation snapshot read the same heap atomics). Returns false
     // when the index is out of range.
     bool setSendVolume(int index, float volume);
@@ -188,7 +188,7 @@ public:
     void setSoloReference(const std::atomic<bool>* engineAnySolo) { soloFlagRef = engineAnySolo; }
 
     // Per-block output peak (abs maximum), written by the audio thread (the
-    // track's fader node, see TrackGainNode), read by the UI meter.
+    // track's fader node, see TrackBaseNode), read by the UI meter.
     float getOutputPeak() const { return outputPeak.load(std::memory_order_relaxed); }
     void reportOutputPeak(float peak) { outputPeak.store(peak, std::memory_order_relaxed); }
 
@@ -344,9 +344,9 @@ public:
     const std::vector<PluginEntry>& getPluginEntries() const { return plugins; }
 
     // ---- Post-fader plugin chain (control threads) ----
-    // A second chain processed AFTER the fader (TrackGainNode) in the graph
+    // A second chain processed AFTER the fader (TrackBaseNode) in the graph
     // topology: TrackProcessor -> pre-fader plugins -> sends tap ->
-    // TrackGainNode -> post-fader plugins -> output target. Same lifecycle
+    // TrackBaseNode -> post-fader plugins -> output target. Same lifecycle
     // rules as the pre-fader chain (instances owned here, destroyed lazily
     // via the graveyard after the audio thread switches graphs).
     int addPostFaderPlugin(std::unique_ptr<juce::AudioProcessor> plugin, const juce::String& pluginId);
@@ -421,7 +421,7 @@ private:
     juce::int64 clipRetireAfterBlock = 0;
 
     // Plugin chains (control threads only). Two chains: pre-fader (`plugins`)
-    // processed before TrackGainNode, post-fader (`postFaderPlugins`) after
+    // processed before TrackBaseNode, post-fader (`postFaderPlugins`) after
     // it. Removed instances / bypass flags are destroyed lazily (graveyard)
     // - the graph's PluginProcessorNodes in the old render sequence still
     // reference them until the audio thread has switched to the rebuilt graph.
@@ -436,9 +436,9 @@ private:
     juce::int64 postFaderPluginGraveyardClearAfterBlock = 0;
 
     // Sends (control threads only; -1 = master, else group id). The fader
-    // (volume/pan) lives in TrackGainNode, not here, so sends can tap the
+    // (volume/pan) lives in TrackBaseNode, not here, so sends can tap the
     // signal post-plugins/pre-fader in the graph topology. Removed entries'
-    // atomics are destroyed lazily (graveyard) - the graph's SendLevelNode
+    // atomics are destroyed lazily (graveyard) - the graph's SendBaseNode
     // still references them until the old render sequence is retired.
     std::vector<SendEntry> sends;
 

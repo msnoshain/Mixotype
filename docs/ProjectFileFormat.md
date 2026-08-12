@@ -120,7 +120,7 @@
 |------|------|------|
 | id | string | 扫描器标识（`PluginDescription::createIdentifierString()`），用于重新实例化 |
 | bypassed | 0/1 | 旁路状态 |
-| chain | enum | 所属链：`"pre"`（推子前，缺省——旧文件无此属性按 pre 加载，向后兼容）或 `"post"`（推子后，图内位于推子 `TrackGainNode` 之后） |
+| chain | enum | 所属链：`"pre"`（推子前，缺省——旧文件无此属性按 pre 加载，向后兼容）或 `"post"`（推子后，图内位于推子 `TrackBaseNode` 之后） |
 
 子元素：
 

@@ -749,7 +749,7 @@ bool Track::removeSend(int index, juce::int64 currentBlockCount)
     if (!isValidIndex(index, sends.size()))
         return false;
 
-    // The graph's old render sequence may still hold a SendLevelNode
+    // The graph's old render sequence may still hold a SendBaseNode
     // referencing these atomics, so retire them lazily (graveyard).
     sendVolumeGraveyard.push_back(std::move(sends[index].volume));
     sendPanGraveyard.push_back(std::move(sends[index].pan));
@@ -918,7 +918,7 @@ void Track::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& mid
 
     // Mix the clips at the current transport position into the buffer.
     // NOTE: the fader (volume/pan) and the output meter are NOT applied here
-    // anymore - they live in TrackGainNode, the graph node that follows this
+    // anymore - they live in TrackBaseNode, the graph node that follows this
     // track's plugin chain. Sends tap the signal in between (post-plugins,
     // pre-fader), which is why the fader must stay out of this node.
     //

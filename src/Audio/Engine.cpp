@@ -74,7 +74,7 @@ void Engine::shutdown()
 void Engine::setMasterVolume(float volume)
 {
     // Up to 2.0 (+6 dB) so the fader can boost, not just attenuate. Applied
-    // by the master track's TrackGainNode (smoothing lives in dsp::Gain).
+    // by the master track's TrackBaseNode (smoothing lives in dsp::Gain).
     if (auto* master = getTrack(masterTrackId))
         master->setVolume(volume);
 }

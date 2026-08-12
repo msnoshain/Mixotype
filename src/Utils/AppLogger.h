@@ -14,7 +14,6 @@ public:
     void log(const juce::String& message);
 
     static juce::File getLogDirectory();
-    const juce::File& getCurrentLogFile() const { return currentLogFile; }
 
 private:
     AppLogger();

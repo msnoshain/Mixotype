@@ -84,14 +84,6 @@ public:
     void clearCurve(int trackId, const juce::String& paramId);
     void clearAll();
 
-    // Chain-cleanup helpers, dispatched on the audio thread via the command
-    // queue (safe while the transport is playing, unlike the methods above).
-    // Rebuilds a new curve map and swaps it in: map entries are moved (no
-    // per-curve allocations beyond the rare chain edit itself).
-    void removePluginCurves(int trackId, int removedIndex);
-    void removeSendCurves(int trackId, int removedIndex);
-    void swapPluginCurves(int trackId, int indexA, int indexB);
-
     // Control-thread access, used by ProjectManager while transport is
     // stopped (no concurrent audio-thread access). Copies the curve keys.
     std::vector<std::pair<int, juce::String>> getCurveKeys() const;
