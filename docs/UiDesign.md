@@ -684,7 +684,7 @@ Audio / Group / FX 三种可创建轨道类型（`Track::Type`）各配一个 **
 
 | 位置 | 尺寸/位置 | 颜色 |
 |------|----------|------|
-| 轨道列表行（§6.4） | **20px 图标 + 24×24 圆角凹陷方块**（`--bg-surface` 底 + 上缘 1px 黑 30% 内阴影 + 下缘 1px 白 7% 内高光，3px 圆角），占满名称文本框高度——图标与名称共用垂直中线，名称前 8px | 图标 `--text-secondary` |
+| 轨道列表行（§6.4） | **20px 图标 + 24×24 圆角凹陷方块**（`--bg-surface` 底 + 上缘 1px 黑 30% 内阴影 + 下缘 1px 白 7% 内高光，3px 圆角），占满名称文本框高度——图标与名称共用垂直中线，名称前 8px。**选中态**：凹槽仅微染 accent（`--bg-surface` 与 `--accent` 8% 插值，凹陷描边保留）；图标笔触改 `--accent` 普通高亮 | 图标 `--text-secondary`；选中态 `--accent` |
 | 混音台条（§6.6） | 16px，名称区之上 2px 的 16px 图标行内、水平居中 | 轨道色（静音用 muted 变体）；master 为 `--accent` |
 
 **后续新增/替换图标**：SVG 放入 `src/Assets/svg_icon/`，用 §7 的 `tools/svg2juce.py` 生成 path 代码，核对后补进 `UiHelpers::trackTypePath`，并同步更新本表与 §7 素材清单。
@@ -737,7 +737,7 @@ Audio / Group / FX 三种可创建轨道类型（`Track::Type`）各配一个 **
 |------|------|
 | 行背景 | `--bg-panel`；选中（多选时全部选中行同规格）`--accent-muted` 填充；静音黑 30%；行底 1px `--divider` |
 | 色条 | 8px 可见、20px 点击区（点击弹 ColorPicker，28×28 色块 4 列网格） |
-| 类型图标 | 名称前 16px（§7.5）、`--text-secondary`，名称文本框内垂直居中、与名称间距 8px（布局见 §6.4 名称行） |
+| 类型图标 | 名称前 20px（§7.5，含选中态点亮）、`--text-secondary`，名称文本框内垂直居中、与名称间距 8px（布局见 §6.4 名称行） |
 
 ### 8.4 偏好设置弹窗（PreferencesWindow）
 

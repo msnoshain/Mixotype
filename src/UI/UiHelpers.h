@@ -287,13 +287,14 @@ namespace UiHelpers
         return audio;
     }
 
-    // Strokes the track-type icon into `area` (a square) with the graphics'
-    // current colour. MIDI has no asset (no MIDI track is creatable in the
-    // UI, UiDesign.md §7.5) and draws nothing. Callers pick the colour from
-    // the theme tokens: textSecondary in the track list, the track colour
-    // above the mixer strips' name bars.
+    // Strokes the track-type icon into `area` (a square) with the given
+    // colour. MIDI has no asset (no MIDI track is creatable in the UI,
+    // UiDesign.md §7.5) and draws nothing. Callers pick the colour from the
+    // theme tokens: textSecondary in the track list (accent when the row is
+    // selected — a plain highlight, no gradient), the track colour above the
+    // mixer strips' name bars.
     inline void drawTrackTypeIcon(juce::Graphics& g, juce::Rectangle<float> area,
-                                  Track::Type type)
+                                  Track::Type type, juce::Colour colour)
     {
         if (type == Track::Type::MIDI)
             return;
@@ -301,6 +302,7 @@ namespace UiHelpers
         juce::Path path = trackTypePath(type);
         path.applyTransform(juce::AffineTransform::scale(scale)
                                 .translated(area.getX(), area.getY()));
+        g.setColour(colour);
         g.strokePath(path, juce::PathStrokeType(2.0f * scale,
                                                 juce::PathStrokeType::curved,
                                                 juce::PathStrokeType::rounded));

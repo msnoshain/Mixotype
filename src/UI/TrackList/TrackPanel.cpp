@@ -420,16 +420,28 @@ void TrackPanel::TrackRow::paint(juce::Graphics& g)
     if (!typeIconArea.isEmpty())
     {
         const auto bg = typeIconArea.toFloat();
-        g.setColour(MixotypeLookAndFeel::surfaceColour);
+        const auto glyphArea = typeIconArea.reduced(
+            (typeIconBackgroundSize - typeIconSize) / 2).toFloat();
+        const bool selected = owner.isTrackSelected(trackId);
+
+        // The recessed square keeps its groove look; a selected track's slot
+        // gains only a faint accent tint (UiDesign.md §7.5).
+        g.setColour(selected ? MixotypeLookAndFeel::selectedTypeIconBackground()
+                             : MixotypeLookAndFeel::surfaceColour);
         g.fillRoundedRectangle(bg, MixotypeLookAndFeel::radiusMd);
         g.setColour(juce::Colours::black.withAlpha(0.3f));
         g.drawHorizontalLine(bg.getY() + 0.5f, bg.getX() + 1.0f, bg.getRight() - 1.0f);
         g.setColour(juce::Colours::white.withAlpha(0.07f));
         g.drawHorizontalLine(bg.getBottom() - 0.5f, bg.getX() + 1.0f, bg.getRight() - 1.0f);
 
-        g.setColour(MixotypeLookAndFeel::textSecondary);
-        UiHelpers::drawTrackTypeIcon(g, typeIconArea.reduced(
-            (typeIconBackgroundSize - typeIconSize) / 2).toFloat(), track->getType());
+        // The glyph carries the highlight: selected = a plain accent stroke,
+        // otherwise the secondary stroke (UiDesign.md §7.5).
+        if (selected)
+            UiHelpers::drawTrackTypeIcon(g, glyphArea, track->getType(),
+                                         MixotypeLookAndFeel::accentColour);
+        else
+            UiHelpers::drawTrackTypeIcon(g, glyphArea, track->getType(),
+                                         MixotypeLookAndFeel::textSecondary);
     }
 }
 

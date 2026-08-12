@@ -746,10 +746,9 @@ void MixerPanel::TrackStrip::paint(juce::Graphics& g)
     // the strip's identity reads as one unit.
     if (!typeIconArea.isEmpty())
     {
-        g.setColour(isMuted ? colors.muted : colors.base);
         UiHelpers::drawTrackTypeIcon(g, typeIconArea.withSizeKeepingCentre(
             MixotypeLookAndFeel::trackTypeIconSize, MixotypeLookAndFeel::trackTypeIconSize).toFloat(),
-            track->getType());
+            track->getType(), isMuted ? colors.muted : colors.base);
     }
 
     // Section label (prototype .section-label): 13px monospace SemiBold,
@@ -1055,10 +1054,9 @@ void MixerPanel::MasterStrip::paint(juce::Graphics& g)
     {
         if (auto* master = owner.engine.getTrack(Engine::masterTrackId))
         {
-            g.setColour(MixotypeLookAndFeel::accentColour);
             UiHelpers::drawTrackTypeIcon(g, typeIconArea.withSizeKeepingCentre(
                 MixotypeLookAndFeel::trackTypeIconSize, MixotypeLookAndFeel::trackTypeIconSize).toFloat(),
-                master->getType());
+                master->getType(), MixotypeLookAndFeel::accentColour);
         }
     }
 

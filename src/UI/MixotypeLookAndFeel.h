@@ -59,6 +59,13 @@ public:
     // as the track list's accent-muted row fill).
     static juce::Colour selectedStripColour() { return panelColour.interpolatedWith(accentColour, 0.07f); }
 
+    // Selected track-type icon slot background in the track list (UiDesign.md
+    // §7.5): the recessed square keeps its surface base and groove — just a
+    // hint of accent light, derived from accentColour like
+    // selectedStripColour (the glyph itself carries the glow, painted by the
+    // row).
+    static juce::Colour selectedTypeIconBackground() { return surfaceColour.interpolatedWith(accentColour, 0.08f); }
+
     // Backwards-compatible alias: fader/slider track background = --bg-surface (UiDesign.md §5.4)
     static const juce::Colour faderTrackColour;
 
