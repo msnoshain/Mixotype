@@ -158,6 +158,12 @@ private:
               mainContent(dm, engine, pluginFactory, projectManager)
         {
             setUsingNativeTitleBar(true);
+            // JUCE 9's ResizableWindow defaults to non-resizable and the peer's
+            // windowIsResizable flag (which adds the native resize frame) is
+            // computed at creation — so this must come before setVisible().
+            // UiDesign.md §6.1: freely resizable, no corner handle (the native
+            // frame already provides edge and corner resizing).
+            setResizable(true, false);
             setContentNonOwned(&mainContent, true);
             // UiDesign.md §6.1: min 960×600, default 1280×800, freely resizable
             setResizeLimits(960, 600, 4000, 3000);
@@ -172,6 +178,17 @@ private:
             // Ask about unsaved changes (the "Save / Don't Save / Cancel"
             // prompt) before actually quitting.
             mainContent.confirmQuit();
+        }
+
+        // See PluginWindow::keyPressed: this override runs last in the focus
+        // chain, so no control inside the window accepted the key. Re-focusing
+        // the window by clicking the native title bar leaves the keyboard
+        // focus on this root component (no child has it), so without this
+        // forward the global shortcuts (Space, Ctrl+S/O/N/Z/Y, Home/End)
+        // would only work after clicking an actual control.
+        bool keyPressed(const juce::KeyPress& key) override
+        {
+            return mainContent.keyPressed(key, this);
         }
 
         void refreshPluginBrowser() { mainContent.refreshPluginBrowser(); }
