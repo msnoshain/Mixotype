@@ -16,6 +16,10 @@ const juce::Colour MixotypeLookAndFeel::stateWarning(0xFFFFB300);     // --state
 const juce::Colour MixotypeLookAndFeel::stateError(0xFFFF5252);       // --state-error
 const juce::Colour MixotypeLookAndFeel::stateSolo(0xFFFFD740);        // --state-solo
 const juce::Colour MixotypeLookAndFeel::stateBypass(0xFFFF8A65);      // --state-bypass
+const juce::Colour MixotypeLookAndFeel::meterLowColour(0xFF3D7BFF);   // --meter-low (blue, low level)
+const juce::Colour MixotypeLookAndFeel::meterHighColour(0xFFFF5252);  // --meter-high (red, high level, same value as --state-error)
+// Unlit meter LED: surface colour darkened (must be defined after surfaceColour)
+const juce::Colour MixotypeLookAndFeel::meterLedOffColour = surfaceColour.darker(0.2f);
 const juce::Colour MixotypeLookAndFeel::textColour(0xFFE8E8F0);       // --text-primary
 const juce::Colour MixotypeLookAndFeel::textSecondary(0xFF9898AC);    // --text-secondary
 const juce::Colour MixotypeLookAndFeel::textTertiary(0xFF606078);     // --text-tertiary

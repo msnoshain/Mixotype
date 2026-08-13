@@ -34,6 +34,13 @@ public:
     static const juce::Colour stateSolo;        // --state-solo    #FFD740
     static const juce::Colour stateBypass;      // --state-bypass  #FF8A65
 
+    // Level-meter gradient (UiDesign.md §8.2): each LED's colour interpolates
+    // between the blue low end (-60 dBFS, meter bottom) and the red high end
+    // (0 dBFS, meter top). meterHighColour shares --state-error's value.
+    static const juce::Colour meterLowColour;    // --meter-low    #3D7BFF blue (low level)
+    static const juce::Colour meterHighColour;   // --meter-high   #FF5252 red (high level)
+    static const juce::Colour meterLedOffColour; // unlit LED segment (--bg-surface darkened)
+
     // ---- UiDesign.md §2.4 text hierarchy ----
     static const juce::Colour textColour;       // --text-primary   #E8E8F0 primary text
     static const juce::Colour textSecondary;    // --text-secondary #9898AC secondary text
@@ -143,9 +150,19 @@ public:
     static constexpr float faderThumbHeight = 14.0f;
     // Fixed-width level-meter column LEFT of the fader (same height as the
     // fader area; UiDesign.md §6.6). The gap keeps breathing room between
-    // the strip's left edge and the meter.
+    // the strip's left edge and the meter. The meter is a vertical LED strip:
+    // equal-height segments (mixerMeterLedHeight) with a gap between them
+    // (mixerMeterLedGap); the segment count adapts to the bar height.
     static constexpr int mixerMeterWidth = 12;
     static constexpr int mixerMeterLeftGap = 6;
+    static constexpr int mixerMeterLedHeight = 4;
+    static constexpr int mixerMeterLedGap = 1;
+    // Gradient curve exponent: the blue→red hue progress is compressed
+    // towards the top, so blue dominates the low/mid range and red appears
+    // only near 0 dBFS (t = (i/(n-1))^mixerMeterGradientPower, UiDesign.md
+    // §8.2). With the dB scale's reference points (-6 dB at 0.90 from the
+    // bottom), 3.0 turns the strip red only from roughly -6 dBFS up.
+    static constexpr float mixerMeterGradientPower = 3.0f;
 
     // Track-type icon (UiDesign.md §7.5): 16px square glyph above the mixer
     // strips' name bars (16px also makes the strip's icon row height, §6.6).

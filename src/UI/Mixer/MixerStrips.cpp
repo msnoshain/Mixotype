@@ -14,14 +14,17 @@ namespace
 {
     // Shared peak-meter drawing for the track strips and the master strip.
     // meterRect is the full desired bar area (the strips pass the meter
-    // column left of the fader - UiDesign.md §6.6). The bar grows on a dB
-    // scale (peakToMeterLevel, GainConversions):
+    // column left of the fader - UiDesign.md §6.6). The meter is a vertical
+    // LED strip: equal-height segments with gaps between them, not a
+    // continuous bar. The fill grows on a dB scale (peakToMeterLevel,
+    // GainConversions):
     // 0 dBFS at the top, -60 dBFS at the bottom, the most-used range
     // 0..-30 dBFS spans the top 75%, and the top 20% covers 0..-12 dBFS so
     // windowed-RMS loud material still reaches into it (reference points
-    // -6/-12/-30 dBFS at 0.90/0.80/0.25). Band thresholds are dBFS reference
-    // points: green < -12 dBFS, yellow -12..-6 dBFS, red ≥ -6 dBFS
-    // (UiDesign.md §8.2). `hInset` is the horizontal breathing room per bar:
+    // -6/-12/-30 dBFS at 0.90/0.80/0.25). Each LED's colour follows the
+    // continuous gradient blue (bottom, -60 dBFS) → red (top, 0 dBFS)
+    // (UiDesign.md §8.2): a low level glows blue, a hot level red. `hInset`
+    // is the horizontal breathing room per bar:
     // 1 (default) for the single bar's margins, 0 for the split stereo
     // halves - reduced() would otherwise inset each half on BOTH sides and
     // leave a 2px gap between the two channels' bars.
@@ -34,36 +37,41 @@ namespace
         g.fillRoundedRectangle(meterRect.toFloat(), 1.0f);
 
         const float normalizedLevel = peakToMeterLevel(juce::jlimit(0.0f, 1.0f, level));
-        const float levelH = meterRect.getHeight() * normalizedLevel;
-        if (levelH <= 0.0f)
-            return;
+        const float fillTop = (float) meterRect.getBottom()
+                              - meterRect.getHeight() * normalizedLevel;
 
-        const float fTop = (float) meterRect.getBottom() - levelH;
-        const float fullTop = (float) meterRect.getY();
-        const float fullH = (float) meterRect.getHeight();
-        // Band boundaries positioned by dBFS reference points (inverse of the
-        // level mapping, so a level at a boundary lights exactly up to it):
-        // red ≥ -6 dBFS (top 10%), yellow -12..-6 dBFS (next 10%), green
-        // < -12 dBFS (bottom 80%). Bands are non-overlapping slices of the
-        // full bar, each clipped to the fill [fTop, bottom] — a low level
-        // therefore shows green, a hot level shows red at the top.
-        const float errY  = fullTop + fullH * (1.0f - peakToMeterLevel(0.5f));  //  -6 dBFS
-        const float warnY = fullTop + fullH * (1.0f - peakToMeterLevel(0.25f)); // -12 dBFS
+        // LED strip stacked from the bottom; the count adapts to the bar
+        // height so the strip always fills the column. An LED lights once
+        // the fill reaches its midpoint. Its colour is its position in the
+        // strip (gradient bottom → top), independent of the level; the
+        // position is raised to mixerMeterGradientPower so blue dominates
+        // the low/mid range and the strip only turns red near the top
+        // (UiDesign.md §8.2).
+        const float ledH = (float) MixotypeLookAndFeel::mixerMeterLedHeight;
+        const float ledGap = (float) MixotypeLookAndFeel::mixerMeterLedGap;
+        const float pitch = ledH + ledGap;
+        const int count = juce::jmax(1, (int) ((meterRect.getHeight() + ledGap) / pitch));
+        const float bottom = (float) meterRect.getBottom();
+        const float x = (float) meterRect.getX();
+        const float w = (float) meterRect.getWidth();
 
-        const auto drawBand = [&](float bandTop, float bandBottom, juce::Colour c)
+        for (int i = 0; i < count; ++i)
         {
-            const float top = juce::jmax(fTop, bandTop);
-            const float bottom = juce::jmin((float) meterRect.getBottom(), bandBottom);
-            if (bottom > top)
+            const float ledTop = bottom - i * pitch - ledH;
+            const juce::Rectangle<float> led(x, ledTop, w, ledH);
+            if (fillTop <= ledTop + ledH * 0.5f)
             {
-                g.setColour(c);
-                g.fillRect((float) meterRect.getX(), top, (float) meterRect.getWidth(),
-                           bottom - top);
+                const float p = (float) i / (float) (count - 1);
+                const float t = std::pow(p, MixotypeLookAndFeel::mixerMeterGradientPower);
+                g.setColour(MixotypeLookAndFeel::meterLowColour.interpolatedWith(
+                    MixotypeLookAndFeel::meterHighColour, t));
             }
-        };
-        drawBand(fullTop, errY, MixotypeLookAndFeel::stateError);       // red   ≥ -6 dBFS
-        drawBand(errY, warnY, MixotypeLookAndFeel::stateWarning);       // yellow -12..-6 dBFS
-        drawBand(warnY, (float) meterRect.getBottom(), MixotypeLookAndFeel::stateSuccess); // green < -12 dBFS
+            else
+            {
+                g.setColour(MixotypeLookAndFeel::meterLedOffColour);
+            }
+            g.fillRoundedRectangle(led, 1.0f);
+        }
     }
 
     // Peak hold with exponential decay; shared by both strip types.
