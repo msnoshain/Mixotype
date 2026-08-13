@@ -39,8 +39,8 @@ namespace
               manager(manager),
               targetFile(targetFile),
               options(options),
-              statusText(options.realTime ? "Exporting audio (real time)..."
-                                          : "Exporting audio..."),
+              statusText(juce::translate(options.realTime ? "Exporting audio (real time)..."
+                                                          : "Exporting audio...")),
               finished(std::move(onFinished))
         {
         }
@@ -65,9 +65,11 @@ namespace
                     juce::MessageManager::callAsync([progress, status = statusText]
                     {
                         // An update queued before the cancel click must not
-                        // overwrite the "Cancelling..." status line.
+                        // overwrite the "Cancelling..." status line. The title
+                        // must match the show() call — translated both times,
+                        // since the dialog is matched by its title.
                         if (!ProgressDialog::isCancelRequested())
-                            ProgressDialog::update("Export", status, progress);
+                            ProgressDialog::update(juce::translate("Export"), status, progress);
                     });
                     return true;
                 });
@@ -279,7 +281,11 @@ MainContent::~MainContent()
 
 juce::StringArray MainContent::getMenuBarNames()
 {
-    return { "File", "Edit", "View", "Project" };
+    // Menu names and items are translated at query time (the menu bar and the
+    // popup menus re-query on every open), so a language switch needs no
+    // rebuild beyond repainting the open menu bar.
+    return { juce::translate("File"), juce::translate("Edit"),
+             juce::translate("View"), juce::translate("Project") };
 }
 
 juce::PopupMenu MainContent::getMenuForIndex(int topLevelMenuIndex, const juce::String&)
@@ -289,39 +295,42 @@ juce::PopupMenu MainContent::getMenuForIndex(int topLevelMenuIndex, const juce::
 
     if (topLevelMenuIndex == 0) // File
     {
-        menu.addItem(juce::PopupMenu::Item("New Project").setID(newProject));
-        menu.addItem(juce::PopupMenu::Item("Open Project...").setID(openProject));
-        menu.addItem(juce::PopupMenu::Item("Close Project").setID(closeProject)
+        menu.addItem(juce::PopupMenu::Item(juce::translate("New Project")).setID(newProject));
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Open Project...")).setID(openProject));
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Close Project")).setID(closeProject)
                          .setEnabled(hasProject));
         menu.addSeparator();
-        menu.addItem(juce::PopupMenu::Item("Save Project").setID(saveProject)
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Save Project")).setID(saveProject)
                          .setEnabled(hasProject));
-        menu.addItem(juce::PopupMenu::Item("Save Project As...").setID(saveProjectAs)
-                         .setEnabled(hasProject));
-        menu.addSeparator();
-        menu.addItem(juce::PopupMenu::Item("Import Audio...").setID(importAudio)
-                         .setEnabled(hasProject));
-        menu.addItem(juce::PopupMenu::Item("Export / Bounce...").setID(exportAudio)
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Save Project As..."))
+                         .setID(saveProjectAs)
                          .setEnabled(hasProject));
         menu.addSeparator();
-        menu.addItem(juce::PopupMenu::Item("Preferences...").setID(preferences));
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Import Audio...")).setID(importAudio)
+                         .setEnabled(hasProject));
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Export / Bounce..."))
+                         .setID(exportAudio)
+                         .setEnabled(hasProject));
         menu.addSeparator();
-        menu.addItem(juce::PopupMenu::Item("Quit").setID(quitApp));
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Preferences..."))
+                         .setID(preferences));
+        menu.addSeparator();
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Quit")).setID(quitApp));
     }
     else if (topLevelMenuIndex == 1) // Edit
     {
-        menu.addItem(juce::PopupMenu::Item("Undo").setID(undoAction)
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Undo")).setID(undoAction)
                          .setEnabled(hasProject && projectManager.canUndo()));
-        menu.addItem(juce::PopupMenu::Item("Redo").setID(redoAction)
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Redo")).setID(redoAction)
                          .setEnabled(hasProject && projectManager.canRedo()));
     }
     else if (topLevelMenuIndex == 2) // View
     {
-        menu.addItem(juce::PopupMenu::Item("Zoom In").setID(zoomIn)
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Zoom In")).setID(zoomIn)
                          .setEnabled(hasProject));
-        menu.addItem(juce::PopupMenu::Item("Zoom Out").setID(zoomOut)
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Zoom Out")).setID(zoomOut)
                          .setEnabled(hasProject));
-        menu.addItem(juce::PopupMenu::Item("Zoom to Fit").setID(zoomToFit)
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Zoom to Fit")).setID(zoomToFit)
                          .setEnabled(hasProject));
     }
     else if (topLevelMenuIndex == 3) // Project
@@ -329,9 +338,10 @@ juce::PopupMenu MainContent::getMenuForIndex(int topLevelMenuIndex, const juce::
         // Project-scoped actions: the settings page edits the CURRENT project
         // (disabled without one, like Save), the cache clean needs a saved
         // project directory (Audio//Cache//Peak/ live next to the .mxp).
-        menu.addItem(juce::PopupMenu::Item("Project Settings...").setID(projectSettings)
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Project Settings..."))
+                         .setID(projectSettings)
                          .setEnabled(hasProject));
-        menu.addItem(juce::PopupMenu::Item("Clean Cache...").setID(cleanCache)
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Clean Cache...")).setID(cleanCache)
                          .setEnabled(hasProject
                                      && projectManager.getCurrentFile().existsAsFile()));
     }
@@ -404,6 +414,15 @@ bool MainContent::keyPressed(const juce::KeyPress& key, juce::Component*)
     return false;
 }
 
+void MainContent::refreshTexts()
+{
+    // The menu items are translated at query time; notifying the model makes
+    // the menu bar re-query the (translated) top-level names. The toolbar's
+    // items refresh themselves via their own TextRefreshable implementations.
+    menuItemsChanged();
+    updateWindowTitle();
+}
+
 void MainContent::resized()
 {
     auto area = getLocalBounds();
@@ -463,7 +482,9 @@ void MainContent::timerCallback()
     // progress window visible while any remain and close it when the last one
     // is ready (or the project is gone). The total is captured on first sight
     // — every restored plugin is still a skeleton right after a load.
-    constexpr auto title = "Loading Plugins";
+    // Translated every tick: the window title doubles as the dialog's
+    // identity, so it must stay the same string across the whole load.
+    const auto title = juce::translate("Loading Plugins");
     const int pending = projectManager.isProjectOpen()
                             ? projectManager.getPendingPluginCount() : 0;
     if (pending > 0)
@@ -472,12 +493,13 @@ void MainContent::timerCallback()
             pluginLoadTotal = pending; // first sight: every restored plugin is still a skeleton
         // Idempotent (same title keeps the open window) and re-opens the
         // window if another operation replaced or closed it meanwhile.
-        ProgressDialog::show(title, "Loading plugins...");
+        ProgressDialog::show(title, juce::translate("Loading plugins..."));
         const double progress = juce::jlimit(
             0.0, 1.0, (double) (pluginLoadTotal - pending) / juce::jmax(1, pluginLoadTotal));
         ProgressDialog::update(title,
-                               "Loading plugins (" + juce::String(pluginLoadTotal - pending)
-                                   + "/" + juce::String(pluginLoadTotal) + ")",
+                               juce::translate("Loading plugins ({1}/{2})")
+                                   .replace("{1}", juce::String(pluginLoadTotal - pending))
+                                   .replace("{2}", juce::String(pluginLoadTotal)),
                                progress);
     }
     else
@@ -517,7 +539,7 @@ void MainContent::updateWindowTitle()
     {
         const auto name = projectManager.getCurrentFile().existsAsFile()
                           ? projectManager.getCurrentFile().getFileNameWithoutExtension()
-                          : juce::String("Untitled");
+                          : juce::translate("Untitled");
         title = juce::String(ProjectInfo::projectName) + " - " + name
                 + (projectManager.isDirty() ? " *" : "");
     }
@@ -621,8 +643,8 @@ void MainContent::withUnsavedCheck(const std::function<void()>& action)
     // Custom confirmation dialog (ChromeWindow); the choice arrives
     // asynchronously via the callback on the message thread.
     MessageDialog::showYesNoCancel(
-        "Unsaved Changes",
-        "The project has unsaved changes. Save them before continuing?",
+        juce::translate("Unsaved Changes"),
+        juce::translate("The project has unsaved changes. Save them before continuing?"),
         [this, action](MessageDialog::Result choice)
         {
             if (choice == MessageDialog::Result::yes)
@@ -695,7 +717,8 @@ void MainContent::newProjectAction()
                 if (!projectDir.createDirectory().wasOk())
                 {
                     showError(juce::Result::fail(
-                        "Cannot create the project folder:\n" + projectDir.getFullPathName()));
+                        juce::translate("Cannot create the project folder:\n{1}")
+                            .replace("{1}", projectDir.getFullPathName())));
                     return;
                 }
 
@@ -728,7 +751,7 @@ void MainContent::openProjectAction()
         // The chooser must outlive the async dialog: destroying it cancels the
         // selection, so keep it alive by capturing it in the callback lambda.
         auto chooser = std::make_shared<juce::FileChooser>(
-            "Open Project",
+            juce::translate("Open Project"),
             juce::File::getSpecialLocation(juce::File::userHomeDirectory),
             "*.mxp");
         auto* raw = chooser.get();
@@ -777,7 +800,7 @@ void MainContent::launchSaveChooser(const std::function<void(const juce::File&)>
     // The chooser must outlive the async dialog (destroying it cancels the
     // selection), so it is captured by the callback lambda.
     auto chooser = std::make_shared<juce::FileChooser>(
-        "Save Project",
+        juce::translate("Save Project"),
         juce::File::getSpecialLocation(juce::File::userHomeDirectory)
             .getChildFile("Untitled.mxp"),
         "*.mxp");
@@ -800,7 +823,7 @@ void MainContent::importAudioAction()
     // The chooser must outlive the async dialog (destroying it cancels the
     // selection), so it is captured by the callback lambda.
     auto chooser = std::make_shared<juce::FileChooser>(
-        "Import Audio",
+        juce::translate("Import Audio"),
         juce::File::getSpecialLocation(juce::File::userHomeDirectory),
         "*.wav;*.flac;*.ogg;*.mp3;*.aiff");
     auto* raw = chooser.get();
@@ -841,9 +864,10 @@ void MainContent::exportAudioAction()
             // come back via callAsync; the SafePointer in the completion
             // callback guards a quit that happens mid-export (the destructor
             // joins the worker, see above).
-            ProgressDialog::show("Export",
-                                 options.realTime ? "Exporting audio (real time)..."
-                                                  : "Exporting audio...",
+            ProgressDialog::show(juce::translate("Export"),
+                                 juce::translate(options.realTime
+                                                     ? "Exporting audio (real time)..."
+                                                     : "Exporting audio..."),
                                  true); // cancellable
             // Hoisted to a local: `this` inside the nested lambda's capture
             // initialiser resolves to the enclosing lambda's closure, not to
@@ -923,18 +947,19 @@ void MainContent::cleanCacheAction()
     }
     if (preview.totalFiles() == 0)
     {
-        MessageDialog::showInfo("Clean Cache",
-                                "All audio, cache and peak files are still referenced - "
-                                "nothing to clean.");
+        MessageDialog::showInfo(juce::translate("Clean Cache"),
+                                juce::translate("All audio, cache and peak files are still "
+                                                "referenced - nothing to clean."));
         return;
     }
 
     MessageDialog::showYesNoCancel(
-        "Clean Cache",
-        "Remove " + juce::String(preview.totalFiles()) + " unreferenced file(s) ("
-            + formatBytes(preview.freedBytes) + ") from the Audio/, Cache/ and "
-            "Peak/ folders?\n\nFiles referenced by the project or by any undo/redo "
-            "step are kept.",
+        juce::translate("Clean Cache"),
+        juce::translate("Remove {1} unreferenced file(s) ({2}) from the Audio/, Cache/ "
+                        "and Peak/ folders?\n\nFiles referenced by the project or by "
+                        "any undo/redo step are kept.")
+            .replace("{1}", juce::String(preview.totalFiles()))
+            .replace("{2}", formatBytes(preview.freedBytes)),
         [this](MessageDialog::Result choice)
         {
             if (choice != MessageDialog::Result::yes)
@@ -950,10 +975,10 @@ void MainContent::cleanCacheAction()
                 return;
             }
             MIXO_LOG("project: cleaned " << summary.totalFiles() << " unreferenced file(s)");
-            MessageDialog::showInfo("Clean Cache",
-                                    "Removed " + juce::String(summary.totalFiles())
-                                        + " unreferenced file(s) ("
-                                        + formatBytes(summary.freedBytes) + ").");
+            MessageDialog::showInfo(juce::translate("Clean Cache"),
+                                    juce::translate("Removed {1} unreferenced file(s) ({2}).")
+                                        .replace("{1}", juce::String(summary.totalFiles()))
+                                        .replace("{2}", formatBytes(summary.freedBytes)));
         });
 }
 
@@ -967,8 +992,9 @@ void MainContent::importFileIntoSelectedTrack(const juce::File& file)
         const auto tracks = engine.getAllTracks();
         if (tracks.empty())
         {
-            MessageDialog::showWarning("Import failed",
-                                       "Create a track first, then import audio.");
+            MessageDialog::showWarning(juce::translate("Import failed"),
+                                       juce::translate("Create a track first, then import "
+                                                       "audio."));
             return;
         }
         track = tracks[0];
@@ -978,8 +1004,9 @@ void MainContent::importFileIntoSelectedTrack(const juce::File& file)
     // Group/FX tracks carry only routed audio, never clips.
     if (track->getType() == Track::Type::Group || track->getType() == Track::Type::FX)
     {
-        MessageDialog::showWarning("Import failed",
-                                   "Group and FX tracks cannot hold audio clips.");
+        MessageDialog::showWarning(juce::translate("Import failed"),
+                                   juce::translate("Group and FX tracks cannot hold audio "
+                                                   "clips."));
         return;
     }
 
@@ -990,8 +1017,9 @@ void MainContent::importFileIntoSelectedTrack(const juce::File& file)
 
     if (clipIndex < 0)
     {
-        MessageDialog::showWarning("Import failed",
-                                   "Cannot load audio file:\n" + file.getFullPathName());
+        MessageDialog::showWarning(juce::translate("Import failed"),
+                                   juce::translate("Cannot load audio file:\n{1}")
+                                       .replace("{1}", file.getFullPathName()));
     }
 }
 

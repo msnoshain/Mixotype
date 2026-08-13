@@ -300,6 +300,68 @@ void AudioSettingsPanel::updateAllControls()
     resized();
 }
 
+void AudioSettingsPanel::refreshTexts()
+{
+    // Re-apply the existing rows' texts in place (rows are created once and
+    // kept; the device-dependent ones are rebuilt when the device changes,
+    // so only the rows that exist right now need re-labelling).
+    const bool separateIO = [this]
+    {
+        if (auto* type = getCurrentType())
+            return type->hasSeparateInputsAndOutputs();
+        return false;
+    }();
+
+    auto reapply = [&form = this->form](const std::unique_ptr<juce::Label>& label,
+                                        const juce::String& text)
+    {
+        if (label != nullptr)
+            label->setText(text, juce::dontSendNotification);
+    };
+
+    reapply(form->deviceTypeLabel, juce::translate("Device Type"));
+    reapply(form->outputLabel, juce::translate(separateIO ? "Output" : "Device"));
+    reapply(form->inputLabel, juce::translate("Input"));
+    reapply(form->outputChanLabel, juce::translate("Out Channels"));
+    reapply(form->inputChanLabel, juce::translate("In Channels"));
+    reapply(form->sampleRateLabel, juce::translate("Sample Rate"));
+    reapply(form->bufferSizeLabel, juce::translate("Buffer Size"));
+    reapply(form->midiLabel, juce::translate("MIDI Inputs"));
+
+    if (form->testButton != nullptr)
+    {
+        form->testButton->setButtonText(juce::translate("Test"));
+        form->testButton->setTooltip(juce::translate("Plays a test tone"));
+    }
+    if (form->advancedButton != nullptr)
+        form->advancedButton->setButtonText(form->advancedOpen
+                                                ? juce::translate("Hide advanced settings...")
+                                                : juce::translate("Show advanced settings..."));
+    if (form->controlPanelButton != nullptr)
+    {
+        form->controlPanelButton->setButtonText(juce::translate("Control Panel"));
+        form->controlPanelButton->setTooltip(
+            juce::translate("Opens the device's own control panel"));
+    }
+    if (form->resetDeviceButton != nullptr)
+    {
+        form->resetDeviceButton->setButtonText(juce::translate("Reset Device"));
+        form->resetDeviceButton->setTooltip(juce::translate(
+            "Resets the audio interface - sometimes needed after changing a device's "
+            "properties in its custom control panel"));
+    }
+
+    // The device-name combos keep their device names (external content) and
+    // selection; only the "<< none >>" placeholder item is translated, in
+    // place (changeItemText keeps the selection).
+    if (form->outputBox != nullptr)
+        form->outputBox->changeItemText(noDeviceId, juce::translate("<< none >>"));
+    if (form->inputBox != nullptr)
+        form->inputBox->changeItemText(noDeviceId, juce::translate("<< none >>"));
+
+    updateLatencyLabel();
+}
+
 void AudioSettingsPanel::clearPerTypeRows()
 {
     form->outputLabel.reset();
@@ -344,7 +406,7 @@ void AudioSettingsPanel::updateDeviceTypeComboBox()
 
     if (form->deviceTypeBox == nullptr)
     {
-        form->deviceTypeLabel = makeFormLabel("Device Type");
+        form->deviceTypeLabel = makeFormLabel(juce::translate("Device Type"));
         form->addAndMakeVisible(form->deviceTypeLabel.get());
         form->deviceTypeBox = std::make_unique<juce::ComboBox>();
         form->deviceTypeBox->onChange = [this] { changeDeviceType(); };
@@ -370,13 +432,13 @@ void AudioSettingsPanel::updatePerTypeRows()
     // --- Output device row (with the Test tone button on the right) ---
     if (form->outputBox == nullptr)
     {
-        form->outputLabel = makeFormLabel(separateIO ? "Output" : "Device");
+        form->outputLabel = makeFormLabel(juce::translate(separateIO ? "Output" : "Device"));
         form->addAndMakeVisible(form->outputLabel.get());
         form->outputBox = std::make_unique<juce::ComboBox>();
         form->outputBox->onChange = [this] { updateConfig(true, false, false, false); };
         form->addAndMakeVisible(form->outputBox.get());
-        form->testButton = std::make_unique<juce::TextButton>("Test");
-        form->testButton->setTooltip("Plays a test tone");
+        form->testButton = std::make_unique<juce::TextButton>(juce::translate("Test"));
+        form->testButton->setTooltip(juce::translate("Plays a test tone"));
         form->testButton->onClick = [this] { playTestTone(); };
         form->addAndMakeVisible(form->testButton.get());
     }
@@ -390,7 +452,7 @@ void AudioSettingsPanel::updatePerTypeRows()
     {
         if (form->inputBox == nullptr)
         {
-            form->inputLabel = makeFormLabel("Input");
+            form->inputLabel = makeFormLabel(juce::translate("Input"));
             form->addAndMakeVisible(form->inputLabel.get());
             form->inputBox = std::make_unique<juce::ComboBox>();
             form->inputBox->onChange = [this] { updateConfig(false, true, false, false); };
@@ -416,7 +478,7 @@ void AudioSettingsPanel::updatePerTypeRows()
         {
             if (form->outputChanLabel == nullptr)
             {
-                form->outputChanLabel = makeFormLabel("Out Channels"); // fits the 110px label column
+                form->outputChanLabel = makeFormLabel(juce::translate("Out Channels")); // fits the 110px label column
                 form->addAndMakeVisible(form->outputChanLabel.get());
             }
             updateChannelToggles(form->outputChanToggles, outputNames, false);
@@ -432,7 +494,7 @@ void AudioSettingsPanel::updatePerTypeRows()
         {
             if (form->inputChanLabel == nullptr)
             {
-                form->inputChanLabel = makeFormLabel("In Channels"); // fits the 110px label column
+                form->inputChanLabel = makeFormLabel(juce::translate("In Channels")); // fits the 110px label column
                 form->addAndMakeVisible(form->inputChanLabel.get());
             }
             updateChannelToggles(form->inputChanToggles, inputNames, true);
@@ -445,11 +507,11 @@ void AudioSettingsPanel::updatePerTypeRows()
 
         if (form->sampleRateBox == nullptr)
         {
-            form->sampleRateLabel = makeFormLabel("Sample Rate");
+            form->sampleRateLabel = makeFormLabel(juce::translate("Sample Rate"));
             form->addAndMakeVisible(form->sampleRateLabel.get());
             form->sampleRateBox = std::make_unique<juce::ComboBox>();
             form->addAndMakeVisible(form->sampleRateBox.get());
-            form->bufferSizeLabel = makeFormLabel("Buffer Size");
+            form->bufferSizeLabel = makeFormLabel(juce::translate("Buffer Size"));
             form->addAndMakeVisible(form->bufferSizeLabel.get());
             form->bufferSizeBox = std::make_unique<juce::ComboBox>();
             form->addAndMakeVisible(form->bufferSizeBox.get());
@@ -473,7 +535,8 @@ void AudioSettingsPanel::updatePerTypeRows()
     // --- Advanced settings toggle ---
     if (form->advancedButton == nullptr)
     {
-        form->advancedButton = std::make_unique<juce::TextButton>("Show advanced settings...");
+        form->advancedButton = std::make_unique<juce::TextButton>(
+            juce::translate("Show advanced settings..."));
         form->advancedButton->setClickingTogglesState(true);
         form->advancedButton->onClick = [this] { toggleAdvanced(); };
         form->addAndMakeVisible(form->advancedButton.get());
@@ -606,15 +669,17 @@ void AudioSettingsPanel::updateControlPanelButton()
         if (form->controlPanelButton == nullptr)
         {
             form->controlPanelButton = std::make_unique<juce::TextButton>(
-                "Control Panel", "Opens the device's own control panel");
+                juce::translate("Control Panel"),
+                juce::translate("Opens the device's own control panel"));
             form->controlPanelButton->onClick = [this] { showDeviceControlPanel(); };
             form->addAndMakeVisible(form->controlPanelButton.get());
         }
         if (form->resetDeviceButton == nullptr)
         {
             form->resetDeviceButton = std::make_unique<juce::TextButton>(
-                "Reset Device", "Resets the audio interface - sometimes needed after changing "
-                                "a device's properties in its custom control panel");
+                juce::translate("Reset Device"),
+                juce::translate("Resets the audio interface - sometimes needed after changing "
+                                "a device's properties in its custom control panel"));
             form->resetDeviceButton->onClick = [this] { resetDevice(); };
             form->addAndMakeVisible(form->resetDeviceButton.get());
         }
@@ -636,7 +701,7 @@ void AudioSettingsPanel::addDeviceNames(juce::ComboBox& box, bool isInput)
     box.clear(juce::dontSendNotification);
     for (int i = 0; i < names.size(); ++i)
         box.addItem(names[i], i + 1);
-    box.addItem("<< none >>", noDeviceId);
+    box.addItem(juce::translate("<< none >>"), noDeviceId);
     box.setSelectedId(noDeviceId, juce::dontSendNotification);
 }
 
@@ -706,7 +771,7 @@ void AudioSettingsPanel::updateConfig(bool updateOutput, bool updateInput,
     }
 
     if (error.isNotEmpty())
-        MessageDialog::showWarning("Audio Device", error);
+        MessageDialog::showWarning(juce::translate("Audio Device"), error);
 }
 
 void AudioSettingsPanel::flipChannel(bool isInput, int row)
@@ -751,8 +816,9 @@ void AudioSettingsPanel::changeDeviceType()
 void AudioSettingsPanel::toggleAdvanced()
 {
     form->advancedOpen = form->advancedButton->getToggleState();
-    form->advancedButton->setButtonText(form->advancedOpen ? "Hide advanced settings..."
-                                                           : "Show advanced settings...");
+    form->advancedButton->setButtonText(form->advancedOpen
+                                            ? juce::translate("Hide advanced settings...")
+                                            : juce::translate("Show advanced settings..."));
     resized();
 }
 
@@ -794,16 +860,20 @@ void AudioSettingsPanel::updateLatencyLabel()
         const auto inMs = (sampleRate > 0) ? device->getInputLatencyInSamples() * 1000.0 / sampleRate : 0.0;
         // Compact readout: the full wording would not fit one line at 17px
         // (the buffer/rate values are also visible in the form itself).
+        // {1}..{4} placeholders + replace (I18n.md §2.2): String::formatted
+        // mangles non-ASCII format strings (JUCE 9 converts the format via
+        // raw bytes), so translated text must not go through it.
         latencyLabel.setText(
-            juce::String::formatted("Sample rate: %d Hz   Buffer: %d   Out: %.1f ms   In: %.1f ms",
-                                    (int) sampleRate,
-                                    device->getCurrentBufferSizeSamples(),
-                                    outMs,
-                                    inMs),
+            juce::translate("Sample rate: {1} Hz   Buffer: {2}   Out: {3} ms   In: {4} ms")
+                .replace("{1}", juce::String((int) sampleRate))
+                .replace("{2}", juce::String(device->getCurrentBufferSizeSamples()))
+                .replace("{3}", juce::String(outMs, 1))
+                .replace("{4}", juce::String(inMs, 1)),
             juce::dontSendNotification);
     }
     else
     {
-        latencyLabel.setText("No audio device active", juce::dontSendNotification);
+        latencyLabel.setText(juce::translate("No audio device active"),
+                             juce::dontSendNotification);
     }
 }

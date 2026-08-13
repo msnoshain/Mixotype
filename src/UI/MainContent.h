@@ -16,6 +16,7 @@
 #include "Windows/ProgressDialog.h"
 #include "Windows/PreferencesWindow.h"
 #include "Windows/WelcomePage.h"
+#include "UiHelpers.h"
 
 // The main window content: menu bar, tool bar, track panel, arrangement view,
 // mixer and transport bar. Owns the file/project actions (new/open/save/
@@ -25,7 +26,8 @@ class MainContent : public juce::Component,
                     public juce::MenuBarModel,
                     public juce::KeyListener,
                     public juce::Timer,
-                    public juce::DragAndDropContainer
+                    public juce::DragAndDropContainer,
+                    public TextRefreshable
 {
 public:
     MainContent(juce::AudioDeviceManager& deviceManager,
@@ -44,6 +46,11 @@ public:
 
     void resized() override;
     void timerCallback() override;
+
+    // TextRefreshable: the menu items are translated at query time, but the
+    // menu bar caches the top-level names — notify it to rebuild, then
+    // re-apply the window title (the "Untitled" fallback is translated).
+    void refreshTexts() override;
 
     // Asks the user to save/discard/cancel when the project is dirty, then
     // runs `action` (used for New/Open/Quit). Returns immediately (the

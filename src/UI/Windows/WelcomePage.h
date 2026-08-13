@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../UiHelpers.h"
 
 // Welcome page shown while no project is open (fills the main area below the
 // menu bar; the DAW panels are hidden in that state). Top-left corner holds
@@ -7,7 +8,7 @@
 // headline greeting next to it; below, the New/Open project actions are
 // stacked as two centred rows. The callbacks are wired by MainContent to the
 // corresponding file actions.
-class WelcomePage : public juce::Component
+class WelcomePage : public juce::Component, public TextRefreshable
 {
 public:
     WelcomePage();
@@ -15,6 +16,7 @@ public:
 
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void refreshTexts() override;
 
     std::function<void()> onNewProject;
     std::function<void()> onOpenProject;

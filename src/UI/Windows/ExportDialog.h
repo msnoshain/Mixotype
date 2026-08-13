@@ -1,13 +1,14 @@
 #pragma once
 #include <JuceHeader.h>
 #include "ChromeWindow.h"
+#include "../UiHelpers.h"
 #include "../../App/ProjectManager.h"
 
 // Export / Bounce dialog (UiDesign.md §8.5): output file, render range
 // (whole project / loop region), bit depth and sample rate. The project's
 // bit depth and sample rate are the defaults; the caller owns this window and
 // destroys it inside onExport (which runs on the message thread).
-class ExportDialog : public ChromeWindow
+class ExportDialog : public ChromeWindow, public TextRefreshable
 {
 public:
     // projectBitDepth / projectSampleRate: defaults for the combos
@@ -20,6 +21,11 @@ public:
                  const std::function<void(const juce::File&,
                                           const ProjectManager::ExportOptions&)>& onExport);
     ~ExportDialog() override;
+
+    // TextRefreshable: re-applies the window title and the form texts (the
+    // combos' fixed-rate items are rebuilt with the selection restored; the
+    // "Project (...)" item is rebuilt from the project rate).
+    void refreshTexts() override;
 
 private:
     class Form : public juce::Component

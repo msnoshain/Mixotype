@@ -35,9 +35,9 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 | `src/Audio/` | 音频引擎核心：Engine、图节点（推子/插件/发送）、自动化、延迟回收（线程红线见 §6.1） |
 | `src/PluginHost/` | 插件扫描与实例化：子进程扫描 + XML 缓存 + 黑名单 |
 | `src/ControlAPI/` | AI 控制层：JSON-RPC 服务器 + 方法注册表分发（接口权威见 ControlApi.md） |
-| `src/UI/` | 界面组件：按功能域分子目录（Common/Windows/Arrangement/Mixer/TrackList/Browser/Transport；MainContent/MixotypeLookAndFeel/RenameOverlay/UiHelpers 在根） |
-| `src/Utils/` | 通用工具：命令队列、环形缓冲、音频加载、日志、崩溃捕获 |
-| `src/Assets/` | 自产资源：logo.png（CMake ICON_BIG 生成平台图标 + 运行目录拷贝，见 §6.4）、svg_icon/（图标 SVG 源件——轨道类型图标与图钉，转译为 Path 入库 UiHelpers，仅作交付源件，见 UiDesign.md §7.5/§7.5b） |
+| `src/UI/` | 界面组件：按功能域分子目录（Common/Windows/Arrangement/Mixer/TrackList/Browser/Transport；MainContent/MixotypeLookAndFeel/RenameOverlay/UiHelpers/TextRefreshable 在根） |
+| `src/Utils/` | 通用工具：命令队列、环形缓冲、音频加载、日志、崩溃捕获、I18n（翻译表加载与语言切换，见 I18n.md） |
+| `src/Assets/` | 自产资源：logo.png（CMake ICON_BIG 生成平台图标 + 运行目录拷贝，见 §6.4）、lang/（UI 翻译表 .juce，构建拷贝到 exe 目录，规范见 I18n.md）、svg_icon/（图标 SVG 源件——轨道类型图标与图钉，转译为 Path 入库 UiHelpers，仅作交付源件，见 UiDesign.md §7.5/§7.5b） |
 | `tools/` | 开发期工具（不入构建）：svg2juce.py（SVG → JUCE Path 转译脚本，图标交付用，见 UiDesign.md §7） |
 
 ### 3.2 运行时依赖与数据流
@@ -140,6 +140,7 @@ cmake --build ~/mixotype-build-linux
 - 项目内头文件使用相对路径：`#include "../Audio/Engine.h"`
 - **Mixotype 目标已启用 MSVC `/utf-8`**（CMakeLists.txt）：源码可安全使用 UTF-8 中文注释；移除该选项会导致中文注释被按系统代码页解读而解析失败（C2447）。改 UI 时先读 `UiDesign.md`（UI 设计规范，唯一权威）——所有颜色/字体/间距 token 集中在 `MixotypeLookAndFeel`，组件内禁止硬编码样式
 - **UI 字体与产品图标（运行目录资源文件，不嵌入 exe）**：全 UI 使用 **MiSans**（免费商用，授权见 `src/ThirdParty/Fonts/MiSans-LICENSE.txt`），数字等宽。构建时 CMake `POST_BUILD` 复制两个 TTF 与 `src/Assets/logo.png` 到 exe 目录（发布时须与 exe 同目录），运行时 `getUiTypeface` 从 exe 目录惰性读取、**缺失回退系统字体**并记日志；`getAppIcon` 同模式读取 `logo.png`（缺失跳过绘制并记日志）；**UI 绘制一律用预缩放缓存变体 `getAppIcon(size)`**（渐进式减半 + bicubic 收尾、按尺寸缓存、1:1 blit 防锯齿，见 UiDesign.md §7.4），勿用原图直绘。**exe 自身平台图标（任务栏/原生标题栏/资源管理器）由 CMake `juce_add_gui_app` 的 `ICON_BIG` 在配置期从同一 PNG 生成**（Windows `icon.ico` 嵌入 exe、macOS `.icns`），勿删 `ICON_BIG` 参数与 `src/Assets/logo.png`。**勿删除字体文件、logo.png、构建复制命令或 `juce_generate_juce_header`**（JuceHeader.h 的 BinaryData include 是条件性的，移除 `juce_add_binary_data` 后自动消失）。规格见 UiDesign.md §3.1/§7.4/§8.7
+- **UI 国际化（i18n）**：所有用户可见字符串经 `juce::translate()` 接入，翻译表为 `<exe>/lang/*.juce`（构建从 `src/Assets/lang/` 拷贝，缺失回退英文，与字体同款惰性加载）；语言切换立即生效（`TextRefreshable` 走查刷新，见 I18n.md）；RPC 错误消息与日志保持英文。**改 UI 字符串必须同步翻译表**，规范见 [I18n.md](I18n.md)
 - 目录职责与新增文件摆放见 [Architecture.md](Architecture.md) §2.1（UI 按功能域分子目录：`Common/` 公用控件、`Windows/` 独立窗体、`Arrangement/` 编排视图、`Mixer/` 混音台、`TrackList/` 轨道列表、`Browser/` 插件浏览器、`Transport/` 走带栏；`MainContent`/`MixotypeLookAndFeel`/`RenameOverlay`/`UiHelpers` 在根）
 
 ### 6.5 JUCE 9 API 差异
@@ -156,7 +157,7 @@ JUCE 9 移除了若干旧 API（无 `GainProcessor`/`setBypassed`/`prepare()`/`d
 - **插件宿主**：VST3 扫描（子进程 + 缓存 + 黑名单）、加载、参数读写、旁路（host 与插件内部旁路是同一属性、双向联动）、链内排序、浮动编辑器；工程打开插件延迟实例化（骨架恢复 + 消息线程逐个换入）；插件延迟补偿（有效延迟 + 延迟线对齐 + 防御性扫描）——见 Architecture.md §4.4/§4.7
 - **Control API**：JSON-RPC 2.0 over TCP（端口 9832），方法注册表架构（9 域 79 方法）、`ParamSchema` 契约校验（-32602）、`RpcError` 统一错误信封、资源类错误用 `-32000` 系领域码；RPC 同步修改自动进共享撤销栈（异步 automation 除外）——接口设计与使用手册见 [ControlApi.md](ControlApi.md)（新增/修改 RPC 方法先在该文档定案契约再实现）
 - **工程管理**：工程目录模式（新建对话框创建 `Name/` 目录并立即保存）、`.mxp` v1.1 保存/加载、基于整工程快照的撤销/重做（60 步）、未保存提示、音频导入（菜单 + 拖放 + `clip.import`）、Project 菜单（工程设置/清理缓存）、编排视图拖放为骨架 clip + 后台 worker 并行加载、撤销/重做恢复复用内存中仍存活的片段音频与插件实例、视图状态随 `.mxp` 持久化（播放位置/缩放尺度/轨道高度，不在撤销快照内）、Close Project、导出对话框、自动切换设备采样率——见 Architecture.md §4.3/§4.11，格式规范见 [ProjectFileFormat.md](ProjectFileFormat.md)
-- **UI**：启动开屏页、双状态主界面（欢迎页/DAW 布局）、编排视图（片段编辑、自动化包络线编辑、循环区、多选、时间轴竖网格线、缩放中心以播放头为准、底部缩放条横跨全宽（全局 M/S 静音/独奏总开关 + 轨道高度预设下拉框 + 时间轴 zoom 滑块 + 横向滚动条）+ Height 滑块、**立体声片段上下分声道波形**（只看片段自身声道数，与轨道模式无关））、混音台（94px 轨道条、insert/send 分割条、电平表在推子左侧列（**立体声轨左右拆分 L/R 两条**）、dB 对数推子、数值示数、send 条目与 insert 同构、插槽拖拽重排、插槽右键菜单参数复制/粘贴（同款效果器间参数迁移——Paste 仅当目标插件 id 与剪贴板一致时可用、一次撤销动作）、通道条选中态与轨道菜单、Master 与普通条统一、标题行右上角弹出/关闭按钮——弹出为浮动窗口、关闭隐藏混音台且与走带栏开关同路径）、轨道列表（分级显示轨道头——名称前轨道类型图标（Audio/Group/FX 各配 Path 图标，混音台条名称上方同源，UiDesign.md §7.5）、**audio 轨 M/S 行第三按钮切换工作模式（mono/stereo 单圆环/双圆环，与混音台同源）**、行右键菜单、行拖拽重排、滚轮转发编排视图）、插件浏览器（三模式 + 搜索）、走带栏（纯图形播放按钮、Loop 有范围才可用、BPM 合并控件、面板开关）、全局快捷键（Space、Ctrl+S/O/N/W、Ctrl+Z/Y、Home/End）、独立窗体家族（ChromeWindow/PreferencesWindow/PluginWindow/MixerWindow/ProgressDialog；**导出进度窗口带取消按钮**——中断导出并删除临时文件）——全部视觉/控件规格唯一权威见 [UiDesign.md](UiDesign.md)（布局 §6、控件 §5、面板细则 §8）
+- **UI**：启动开屏页、双状态主界面（欢迎页/DAW 布局）、编排视图（片段编辑、自动化包络线编辑、循环区、多选、时间轴竖网格线、缩放中心以播放头为准、底部缩放条横跨全宽（全局 M/S 静音/独奏总开关 + 轨道高度预设下拉框 + 时间轴 zoom 滑块 + 横向滚动条）+ Height 滑块、**立体声片段上下分声道波形**（只看片段自身声道数，与轨道模式无关））、混音台（94px 轨道条、insert/send 分割条、电平表在推子左侧列（**立体声轨左右拆分 L/R 两条**）、dB 对数推子、数值示数、send 条目与 insert 同构、插槽拖拽重排、插槽右键菜单参数复制/粘贴（同款效果器间参数迁移——Paste 仅当目标插件 id 与剪贴板一致时可用、一次撤销动作）、通道条选中态与轨道菜单、Master 与普通条统一、标题行右上角弹出/关闭按钮——弹出为浮动窗口、关闭隐藏混音台且与走带栏开关同路径）、轨道列表（分级显示轨道头——名称前轨道类型图标（Audio/Group/FX 各配 Path 图标，混音台条名称上方同源，UiDesign.md §7.5）、**audio 轨 M/S 行第三按钮切换工作模式（mono/stereo 单圆环/双圆环，与混音台同源）**、行右键菜单、行拖拽重排、滚轮转发编排视图）、插件浏览器（三模式 + 搜索）、走带栏（纯图形播放按钮、Loop 有范围才可用、BPM 合并控件、面板开关）、全局快捷键（Space、Ctrl+S/O/N/W、Ctrl+Z/Y、Home/End）、独立窗体家族（ChromeWindow/PreferencesWindow/PluginWindow/MixerWindow/ProgressDialog；**导出进度窗口带取消按钮**——中断导出并删除临时文件）、**界面国际化**（英语 + 简体中文；偏好设置 General 页语言下拉框由 `lang/` 目录推导、切换立即生效；首次启动跟随系统语言）——全部视觉/控件规格唯一权威见 [UiDesign.md](UiDesign.md)（布局 §6、控件 §5、面板细则 §8），字符串与翻译规范见 [I18n.md](I18n.md)
 - **删除闭环**：轨道/效果器/发送/自动化曲线的删除入口覆盖各处右键菜单与自动化参数选择器；链结构变更自动清理对应自动化曲线数据与启用状态——见 Architecture.md §4.5
 
 **尚未实现**（见 Architecture.md §6 已知限制）：录音、自动化曲线形状（贝塞尔等插值模式，现仅直折线）、片段交叉淡化/分割、共享内存跨进程监听、MIDI 录制/合成。
@@ -175,6 +176,7 @@ JUCE 9 移除了若干旧 API（无 `GainProcessor`/`setBypassed`/`prepare()`/`d
 |---------|------|------|
 | 任何改动 | 本文（Agents.md） | 定位、结构（§3）、线程模型（§4）、红线（§6）、流程（附录） |
 | 改 UI 视觉/布局/控件/颜色/字体 | `UiDesign.md` | UI 设计规范（唯一权威）：token 与绘制方法清单见 §9，设计意图溯源见 §10。样式一律走 `MixotypeLookAndFeel` token，禁止硬编码（§2 约定 5） |
+| 改 UI 字符串/新增语言 | `I18n.md` | 界面国际化规范（唯一权威）：字符串一律包 `juce::translate()`、长驻组件实现 `TextRefreshable`、改字符串必须同步 `src/Assets/lang/zh-CN.juce`、新增语言流程 |
 | 新增/修改 RPC 方法 | `ControlApi.md` | 接口设计与使用手册：接口增改**先在此定案契约再实现**（§6 参数表 + §9 三步流程） |
 | 工程保存/加载/导出/撤销 | `ProjectFileFormat.md` | `.mxp` 工程文件格式规范 v1.1 |
 | 引擎/线程/图/延迟回收/任一机制实现 | `Architecture.md` | 线程模型 §3、机制细节 §4、红线原理 §5、已知限制 §6、开发环境附录 §8 |

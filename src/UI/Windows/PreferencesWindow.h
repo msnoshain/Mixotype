@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "ChromeWindow.h"
 #include "AudioSettingsPanel.h"
+#include "../UiHelpers.h"
 #include "../../PluginHost/PluginScanner.h"
 #include "../../App/ProjectManager.h"
 
@@ -29,13 +30,14 @@ private:
     // Left tab column: one accent-filled active tab + transparent inactive
     // tabs with a hover highlight — the same state pattern as the plugin
     // browser tab bar (UiDesign.md §5.12), rotated vertical.
-    class TabList : public juce::Component
+    class TabList : public juce::Component, public TextRefreshable
     {
     public:
         TabList();
         void setSelected(Page page);
         std::function<void(Page)> onPageSelected;
 
+        void refreshTexts() override; // the tab names are drawn in paint()
         void paint(juce::Graphics& g) override;
         void mouseMove(const juce::MouseEvent&) override;
         void mouseExit(const juce::MouseEvent&) override;
@@ -70,12 +72,15 @@ private:
         int hoveredIndex = -1;
     };
 
-    // General page: language / theme colour / dark-mode rows. The controls
-    // persist to AppSettings but do not change the app yet.
-    class GeneralPage : public juce::Component
+    // General page: language / theme colour / dark-mode rows. Language is
+    // live (switching installs the table and refreshes every window); theme
+    // colour and dark mode persist to AppSettings but do not change the app
+    // yet.
+    class GeneralPage : public juce::Component, public TextRefreshable
     {
     public:
         GeneralPage();
+        void refreshTexts() override;
         void resized() override;
 
     private:
@@ -90,10 +95,11 @@ private:
     // persisted in the .mxp; the controls are disabled without a project and
     // re-synced from the project periodically (the Content timer) so external
     // changes (project switch / load) stay projected.
-    class ProjectsPage : public juce::Component
+    class ProjectsPage : public juce::Component, public TextRefreshable
     {
     public:
         explicit ProjectsPage(ProjectManager& projectManager);
+        void refreshTexts() override;
         void resized() override;
         // Re-reads the current project's values (also called on a timer);
         // skips the duration editor while it has focus (in-progress edit).
@@ -114,10 +120,11 @@ private:
     // scanned by PluginScanner::scanDefaultPaths on the next scan) and the
     // blacklist of plugins that crashed during scanning (JUCE auto-blacklists
     // them; cleared here to allow a retry).
-    class PluginsPage : public juce::Component
+    class PluginsPage : public juce::Component, public TextRefreshable
     {
     public:
         explicit PluginsPage(PluginScanner& scanner);
+        void refreshTexts() override;
         void resized() override;
         // Re-reads the settings / scanner state (also called when the page
         // becomes visible, so the lists reflect external changes).

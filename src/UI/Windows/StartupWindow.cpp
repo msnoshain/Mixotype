@@ -2,7 +2,8 @@
 #include "../MixotypeLookAndFeel.h"
 
 StartupWindow::StartupWindow()
-    : DocumentWindow("Mixotype - Starting...", MixotypeLookAndFeel::panelColour,
+    : DocumentWindow(juce::translate("Mixotype - Starting..."),
+                     MixotypeLookAndFeel::panelColour,
                      juce::DocumentWindow::closeButton)
 {
     setUsingNativeTitleBar(true);

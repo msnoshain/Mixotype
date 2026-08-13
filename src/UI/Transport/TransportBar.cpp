@@ -90,19 +90,19 @@ TransportBar::TransportBar(Engine& e, ProjectManager& pm)
     : engine(e), projectManager(pm), bpmSpinBox(e, pm)
 {
     // Icon-only buttons: the tooltip explains the function on hover
-    playBtn.setTooltip("Play");
+    playBtn.setTooltip(juce::translate("Play"));
     addAndMakeVisible(playBtn);
     playBtn.onClick = [this] { engine.play(); };
 
-    stopBtn.setTooltip("Stop");
+    stopBtn.setTooltip(juce::translate("Stop"));
     addAndMakeVisible(stopBtn);
     stopBtn.onClick = [this] { engine.stop(); };
 
-    pauseBtn.setTooltip("Pause");
+    pauseBtn.setTooltip(juce::translate("Pause"));
     addAndMakeVisible(pauseBtn);
     pauseBtn.onClick = [this] { engine.pause(); };
 
-    loopBtn.setTooltip("Loop");
+    loopBtn.setTooltip(juce::translate("Loop"));
     loopBtn.setClickingTogglesState(true);
     // The button stays disabled until a loop range exists (the 30 Hz timer
     // keeps this in sync); clicking then toggles whether playback is
@@ -118,7 +118,7 @@ TransportBar::TransportBar(Engine& e, ProjectManager& pm)
     // Panel toggles (right edge): highlight = panel visible. The change
     // callbacks let MainContent flip its visibility flags and re-lay out;
     // the 30 Hz timer then projects the flags back onto the buttons.
-    mixerToggleBtn.setTooltip("Show Mixer");
+    mixerToggleBtn.setTooltip(juce::translate("Show Mixer"));
     mixerToggleBtn.setClickingTogglesState(true);
     mixerToggleBtn.onClick = [this]
     {
@@ -127,7 +127,7 @@ TransportBar::TransportBar(Engine& e, ProjectManager& pm)
     };
     addAndMakeVisible(mixerToggleBtn);
 
-    browserToggleBtn.setTooltip("Show Plugin Browser");
+    browserToggleBtn.setTooltip(juce::translate("Show Plugin Browser"));
     browserToggleBtn.setClickingTogglesState(true);
     browserToggleBtn.onClick = [this]
     {
@@ -138,7 +138,7 @@ TransportBar::TransportBar(Engine& e, ProjectManager& pm)
 
     addAndMakeVisible(bpmSpinBox);
 
-    bpmLabel.setText("BPM", juce::dontSendNotification);
+    bpmLabel.setText(juce::translate("BPM"), juce::dontSendNotification);
     bpmLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .bpm-label
     bpmLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     bpmLabel.setJustificationType(juce::Justification::centredLeft);
@@ -157,6 +157,17 @@ TransportBar::TransportBar(Engine& e, ProjectManager& pm)
     addAndMakeVisible(positionLabel);
 
     startTimerHz(30);
+}
+
+void TransportBar::refreshTexts()
+{
+    playBtn.setTooltip(juce::translate("Play"));
+    stopBtn.setTooltip(juce::translate("Stop"));
+    pauseBtn.setTooltip(juce::translate("Pause"));
+    loopBtn.setTooltip(juce::translate("Loop"));
+    mixerToggleBtn.setTooltip(juce::translate("Show Mixer"));
+    browserToggleBtn.setTooltip(juce::translate("Show Plugin Browser"));
+    bpmLabel.setText(juce::translate("BPM"), juce::dontSendNotification);
 }
 
 TransportBar::~TransportBar() { stopTimer(); }

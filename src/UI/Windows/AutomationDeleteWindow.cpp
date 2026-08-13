@@ -30,7 +30,7 @@ std::vector<AutomationDeleteWindow::ParamRow> AutomationDeleteWindow::buildParam
     {
         juce::String name = id;
         if (track != nullptr)
-            name = automationParamDisplayName(engine, *track, id);
+            name = UiHelpers::translateAutomationParamName(engine, *track, id);
         rows.push_back({id, name});
     }
     return rows;
@@ -54,7 +54,7 @@ void AutomationDeleteWindow::ParamsModel::paintListBoxItem(int row, juce::Graphi
 AutomationDeleteWindow::AutomationDeleteWindow(int trackId_, Engine& engine_, ProjectManager& pm,
                                                const std::vector<juce::String>& paramIds,
                                                std::function<void()> onClose)
-    : ChromeWindow("Delete Automation Curves", false),
+    : ChromeWindow(juce::translate("Delete Automation Curves"), false),
       trackId(trackId_), engine(engine_), projectManager(pm),
       onCloseCb(std::move(onClose)),
       model(buildParamRows(trackId_, engine_, paramIds))
@@ -69,7 +69,7 @@ AutomationDeleteWindow::AutomationDeleteWindow(int trackId_, Engine& engine_, Pr
     auto* panel = new DeleteWindowPanel();
     panel->setSize(320, 492);
 
-    auto* hint = new juce::Label({}, "Select the automation curves to delete:");
+    hint = new juce::Label({}, juce::translate("Select the automation curves to delete:"));
     hint->setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
     hint->setJustificationType(juce::Justification::centredLeft);
     hint->setBounds(8, 8, 304, 20);
@@ -98,6 +98,16 @@ AutomationDeleteWindow::AutomationDeleteWindow(int trackId_, Engine& engine_, Pr
     setSize(320, 520);
     centreWithSize(320, 520);
     setVisible(true);
+}
+
+void AutomationDeleteWindow::refreshTexts()
+{
+    setName(juce::translate("Delete Automation Curves"));
+    if (hint != nullptr)
+        hint->setText(juce::translate("Select the automation curves to delete:"),
+                      juce::dontSendNotification);
+    deleteBtn.setButtonText(juce::translate("Delete Selected"));
+    closeBtn.setButtonText(juce::translate("Close"));
 }
 
 void AutomationDeleteWindow::closeButtonPressed() { dismiss(); }

@@ -1,5 +1,6 @@
 #include "WelcomePage.h"
 #include "../MixotypeLookAndFeel.h"
+#include "../UiHelpers.h"
 
 namespace
 {
@@ -17,7 +18,7 @@ namespace
 
 WelcomePage::WelcomePage()
 {
-    newProjectButton.setButtonText("New Project");
+    newProjectButton.setButtonText(juce::translate("New Project"));
     // Primary action: keep the toggle "on" so the LAF paints the accent
     // background, but make clicking an action rather than a state switch
     // (same idiom as the plugin browser's active tabs).
@@ -28,9 +29,16 @@ WelcomePage::WelcomePage()
     newProjectButton.onClick = [this] { if (onNewProject != nullptr) onNewProject(); };
     addAndMakeVisible(newProjectButton);
 
-    openProjectButton.setButtonText("Open Project");
+    openProjectButton.setButtonText(juce::translate("Open Project"));
     openProjectButton.onClick = [this] { if (onOpenProject != nullptr) onOpenProject(); };
     addAndMakeVisible(openProjectButton);
+}
+
+void WelcomePage::refreshTexts()
+{
+    newProjectButton.setButtonText(juce::translate("New Project"));
+    openProjectButton.setButtonText(juce::translate("Open Project"));
+    repaint(); // the greeting is translated at paint time
 }
 
 WelcomePage::Layout WelcomePage::computeLayout() const
@@ -93,9 +101,9 @@ juce::String WelcomePage::getGreeting()
 {
     const int hour = juce::Time::getCurrentTime().getHours();
     juce::String greeting;
-    if (hour >= 5 && hour < 12)       greeting = "Good morning";
-    else if (hour >= 12 && hour < 18) greeting = "Good afternoon";
-    else                              greeting = "Good evening";
+    if (hour >= 5 && hour < 12)       greeting = juce::translate("Good morning");
+    else if (hour >= 12 && hour < 18) greeting = juce::translate("Good afternoon");
+    else                              greeting = juce::translate("Good evening");
 
     const auto userName = juce::SystemStats::getFullUserName().trim();
     return userName.isEmpty() ? greeting : greeting + ", " + userName;

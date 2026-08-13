@@ -603,8 +603,9 @@ void ArrangementView::showClipMenu(const juce::MouseEvent& e, int trackId, int c
 
     juce::PopupMenu menu;
     menu.addItem(multi
-                     ? "Delete " + juce::String((int) selectedClips.size()) + " Clips"
-                     : "Delete Clip",
+                     ? juce::translate("Delete {1} Clips")
+                           .replace("{1}", juce::String((int) selectedClips.size()))
+                     : juce::translate("Delete Clip"),
                  [this, multi, trackId, clipIndex]
                  {
                      if (multi)
@@ -612,20 +613,21 @@ void ArrangementView::showClipMenu(const juce::MouseEvent& e, int trackId, int c
                      else
                          deleteClip(trackId, clipIndex);
                  });
-    menu.addItem("Duplicate", [this, trackId, clipIndex] { duplicateClip(trackId, clipIndex); });
+    menu.addItem(juce::translate("Duplicate"),
+                 [this, trackId, clipIndex] { duplicateClip(trackId, clipIndex); });
     menu.addSeparator();
     if (found)
     {
-        menu.addItem("Clip Gain...", [this, trackId, clipIndex, level = clip.level]
+        menu.addItem(juce::translate("Clip Gain..."), [this, trackId, clipIndex, level = clip.level]
         {
-            openClipValueEditor("Clip Gain", 0.0, 2.0, level,
+            openClipValueEditor(juce::translate("Clip Gain"), 0.0, 2.0, level,
                 [this, trackId, clipIndex](double v)
                 { engine.setClipLevelOnTrack(trackId, clipIndex, (float) v); });
         });
-        addFadeMenuItem(menu, "Fade In", trackId, clipIndex, clip, true);
-        addFadeMenuItem(menu, "Fade Out", trackId, clipIndex, clip, false);
+        addFadeMenuItem(menu, juce::translate("Fade In"), trackId, clipIndex, clip, true);
+        addFadeMenuItem(menu, juce::translate("Fade Out"), trackId, clipIndex, clip, false);
     }
-    menu.addItem("Clear Fades", [this, trackId, clipIndex]
+    menu.addItem(juce::translate("Clear Fades"), [this, trackId, clipIndex]
     {
         ProjectManager::UndoScope scope(projectManager);
         engine.setClipFadesOnTrack(trackId, clipIndex, 0, 0);
@@ -695,7 +697,7 @@ ArrangementView::ValueEditorWindow::ValueEditorWindow(const juce::String& title,
     slider->setBounds(8, 10, 170, 24);
     panel->addAndMakeVisible(slider);
 
-    auto* ok = new juce::TextButton("OK");
+    auto* ok = new juce::TextButton(juce::translate("OK"));
     ok->setBounds(186, 10, 50, 24);
     ok->onClick = [this] { dismiss(); };
     panel->addAndMakeVisible(ok);
@@ -819,8 +821,9 @@ void ArrangementView::filesDropped(const juce::StringArray& files, int x, int y)
     const auto lanes = dropTargetLanes(tracks, files, y);
     if (lanes.empty())
     {
-        MessageDialog::showWarning("Import failed",
-                                   "Group and FX tracks cannot hold audio clips.");
+        MessageDialog::showWarning(juce::translate("Import failed"),
+                                   juce::translate("Group and FX tracks cannot hold audio "
+                                                   "clips."));
         return;
     }
 

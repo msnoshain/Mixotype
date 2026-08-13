@@ -13,7 +13,8 @@ class AutomationDeleteWindow;
 
 class MixerPanel : public juce::Component,
                    public juce::Timer,
-                   public juce::DragAndDropTarget
+                   public juce::DragAndDropTarget,
+                   public TextRefreshable
 {
 public:
     MixerPanel(Engine& engine, PluginFactory& pluginFactory, ProjectManager& projectManager);
@@ -23,6 +24,10 @@ public:
     void resized() override;
     void timerCallback() override;
     void mouseDown(const juce::MouseEvent& event) override;
+
+    // TextRefreshable: the "MIXER" header is drawn in paint(); the tooltips
+    // are re-applied here (the strips refresh themselves).
+    void refreshTexts() override;
     void mouseDrag(const juce::MouseEvent& event) override;
     void mouseUp(const juce::MouseEvent& event) override;
     void mouseMove(const juce::MouseEvent& event) override;
@@ -425,7 +430,7 @@ private:
         }
     };
 
-    class TrackStrip : public juce::Component
+    class TrackStrip : public juce::Component, public TextRefreshable
     {
     public:
         TrackStrip(int trackId, MixerPanel& panelOwner);
@@ -435,6 +440,10 @@ private:
         void updateFromTrack();
         void updateMeter();
         void showFxMenu();
+
+        // TextRefreshable: re-applies the name placeholder and the routing
+        // combo's "Master" item (the send slots refresh themselves).
+        void refreshTexts() override;
         // Right-click on the strip's blank areas (the background between the
         // widgets: section label rows, level-meter column, margins) pops the
         // same track context menu as the track list rows (UiDesign.md §6.6);
@@ -576,7 +585,7 @@ private:
     // draggable splitter bars) - UiDesign.md §6.6. Backed by the master
     // Track (Engine::masterTrackId). No routing combo and no sends: the
     // master is the terminal output of the mix.
-    class MasterStrip : public juce::Component
+    class MasterStrip : public juce::Component, public TextRefreshable
     {
     public:
         explicit MasterStrip(MixerPanel& panelOwner);
@@ -588,6 +597,10 @@ private:
         // the panel rebuilds this strip after its timer loop has finished
         // (rebuilding mid-iteration would destroy the executing strip).
         bool needsRebuild = false;
+
+        // TextRefreshable: re-applies the "Master" name (the "INSERT" /
+        // "POST-FADER" section headers are drawn in paint()).
+        void refreshTexts() override;
 
     private:
         void drawMeter(juce::Graphics& g);

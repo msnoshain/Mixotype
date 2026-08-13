@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "../../Audio/Engine.h"
 #include "../../App/ProjectManager.h"
+#include "../UiHelpers.h"
 #include <functional>
 
 // Transport controls: play/stop/pause, loop toggle, BPM and a playback
@@ -12,7 +13,8 @@
 // accent highlight mirrors the actual panel visibility (wired by MainContent).
 // Time signature / snap / follow settings live in the toolbar's TimeAxisModule.
 class TransportBar : public juce::Component,
-                     public juce::Timer
+                     public juce::Timer,
+                     public TextRefreshable
 {
 public:
     // Transport button (prototype .transport-btn): a purely graphical square button,
@@ -74,6 +76,9 @@ public: // TransportBar's own public section (re-opened after the nested class)
     void paint(juce::Graphics& g) override;
     void resized() override;
     void timerCallback() override;
+
+    // TextRefreshable: re-applies the transport tooltips and the BPM label.
+    void refreshTexts() override;
 
     // Panel toggles (right edge): the buttons are toggles whose state mirrors
     // the actual panel visibility — MainContent owns the flags, feeds them

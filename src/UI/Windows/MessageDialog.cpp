@@ -72,22 +72,22 @@ MessageDialog::Content::Content(MessageDialog& ownerRef, Buttons buttons,
 
     if (buttons == Buttons::ok)
     {
-        okButton.setButtonText("OK");
+        okButton.setButtonText(juce::translate("OK"));
         okButton.onClick = [this] { owner.finish(Result::yes); };
         styleAffirmative(okButton);
         addAndMakeVisible(okButton);
     }
     else
     {
-        noButton.setButtonText("No");
+        noButton.setButtonText(juce::translate("No"));
         noButton.onClick = [this] { owner.finish(Result::no); };
         addAndMakeVisible(noButton);
 
-        cancelButton.setButtonText("Cancel");
+        cancelButton.setButtonText(juce::translate("Cancel"));
         cancelButton.onClick = [this] { owner.finish(Result::cancel); };
         addAndMakeVisible(cancelButton);
 
-        okButton.setButtonText("Yes");
+        okButton.setButtonText(juce::translate("Yes"));
         okButton.onClick = [this] { owner.finish(Result::yes); };
         styleAffirmative(okButton);
         addAndMakeVisible(okButton);

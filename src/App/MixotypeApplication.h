@@ -12,6 +12,8 @@
 #include "ProjectManager.h"
 #include "StartupSequence.h"
 #include "../Utils/AppLogger.h"
+#include "../Utils/AppSettings.h"
+#include "../Utils/I18n.h"
 
 class MixotypeApplication : public juce::JUCEApplication
 {
@@ -45,6 +47,11 @@ public:
             quit();
             return;
         }
+
+        // Install the UI language before anything draws: the translation
+        // table comes from <exe>/lang/ (I18n); English is the source
+        // language and needs no table.
+        I18n::applyLanguage(AppSettings::get().language);
 
         juce::LookAndFeel::setDefaultLookAndFeel(&lookAndFeel);
         MIXO_LOG("init: look and feel");

@@ -5,6 +5,7 @@
 #include "../../App/ProjectManager.h"
 #include "../MixotypeLookAndFeel.h"
 #include "../RenameOverlay.h"
+#include "../UiHelpers.h"
 #include "../../Utils/GainConversions.h"
 #include "../../Utils/ClipPeaks.h"
 #include <functional>
@@ -38,7 +39,8 @@ class ArrangementBottomBar;
 class ArrangementView : public juce::Component,
                         public juce::Timer,
                         public juce::FileDragAndDropTarget,
-                        public juce::ScrollBar::Listener
+                        public juce::ScrollBar::Listener,
+                        public TextRefreshable
 {
 public:
     ArrangementView(Engine& engine, ProjectManager& projectManager);
@@ -47,6 +49,9 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void timerCallback() override;
+
+    // TextRefreshable: the "Height" lane strip label is drawn in paint().
+    void refreshTexts() override;
 
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     void mouseDown(const juce::MouseEvent& e) override;

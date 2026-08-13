@@ -37,11 +37,11 @@ ArrangementBottomBar::ArrangementBottomBar(Engine& e, ProjectManager& pm,
     // Track-height preset dropdown (next to the M/S buttons, where the strip
     // used to start): absolute preset heights, clearing per-track border
     // adjustments (UiDesign.md §6.5).
-    heightPresetCombo.addItem("Min", 1);
-    heightPresetCombo.addItem("Small", 2);
-    heightPresetCombo.addItem("Medium", 3);
-    heightPresetCombo.addItem("Large", 4);
-    heightPresetCombo.addItem("Max", 5);
+    heightPresetCombo.addItem(juce::translate("Min"), 1);
+    heightPresetCombo.addItem(juce::translate("Small"), 2);
+    heightPresetCombo.addItem(juce::translate("Medium"), 3);
+    heightPresetCombo.addItem(juce::translate("Large"), 4);
+    heightPresetCombo.addItem(juce::translate("Max"), 5);
     heightPresetCombo.setSelectedId(
         ArrangementView::nearestHeightPresetId(arrangementView.getLaneHeight()),
         juce::dontSendNotification);
@@ -51,7 +51,7 @@ ArrangementBottomBar::ArrangementBottomBar(Engine& e, ProjectManager& pm,
         if (id >= 1 && id <= 5)
             arrangementView.applyHeightPreset(id - 1);
     };
-    heightPresetCombo.setTooltip("Track height preset");
+    heightPresetCombo.setTooltip(juce::translate("Track height preset"));
     addAndMakeVisible(heightPresetCombo);
 
     // Global M — mute master switch (mainstream DAW convention): it does not
@@ -94,7 +94,7 @@ ArrangementBottomBar::ArrangementBottomBar(Engine& e, ProjectManager& pm,
             }
         }
     };
-    muteAllBtn.setTooltip("Mute master switch");
+    muteAllBtn.setTooltip(juce::translate("Mute master switch"));
     addAndMakeVisible(muteAllBtn);
 
     // Global S — solo master switch (mainstream DAW convention): it does not
@@ -138,11 +138,29 @@ ArrangementBottomBar::ArrangementBottomBar(Engine& e, ProjectManager& pm,
             }
         }
     };
-    soloAllBtn.setTooltip("Solo master switch");
+    soloAllBtn.setTooltip(juce::translate("Solo master switch"));
     addAndMakeVisible(soloAllBtn);
 }
 
 ArrangementBottomBar::~ArrangementBottomBar() { stopTimer(); }
+
+void ArrangementBottomBar::refreshTexts()
+{
+    muteAllBtn.setTooltip(juce::translate("Mute master switch"));
+    soloAllBtn.setTooltip(juce::translate("Solo master switch"));
+
+    // The height-preset combo's items are added once in the constructor, so
+    // a language switch must rebuild them (clear() drops the selection; the
+    // 30 Hz timer re-asserts it from the arrangement view).
+    const int presetId = heightPresetCombo.getSelectedId();
+    heightPresetCombo.clear(juce::dontSendNotification);
+    heightPresetCombo.addItem(juce::translate("Min"), 1);
+    heightPresetCombo.addItem(juce::translate("Small"), 2);
+    heightPresetCombo.addItem(juce::translate("Medium"), 3);
+    heightPresetCombo.addItem(juce::translate("Large"), 4);
+    heightPresetCombo.addItem(juce::translate("Max"), 5);
+    heightPresetCombo.setSelectedId(presetId, juce::dontSendNotification);
+}
 
 //==============================================================================
 

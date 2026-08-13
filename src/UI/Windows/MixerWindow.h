@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <functional>
 #include "ChromeWindowBase.h"
+#include "../UiHelpers.h"
 
 class MixerPanel;
 class MainContent;
@@ -28,7 +29,7 @@ class MainContent;
 // inside the window accepts are forwarded to the main window's content
 // (MainContent), so the global shortcuts keep working while the floating
 // mixer has focus.
-class MixerWindow : public ChromeWindowBase
+class MixerWindow : public ChromeWindowBase, public TextRefreshable
 {
 public:
     // mixerPanel: the docked mixer panel. It is reparented into this window's
@@ -56,6 +57,10 @@ public:
     // Positions the custom dock button left of the standard buttons (which the
     // look-and-feel positions in DocumentWindow::resized()).
     void resized() override;
+
+    // TextRefreshable: re-applies the window title (drawn from getName() by
+    // the look-and-feel) and the dock button tooltip.
+    void refreshTexts() override;
 
 private:
     // Tool window: never on the taskbar / Alt+Tab (see the class comment).

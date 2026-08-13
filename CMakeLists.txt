@@ -38,6 +38,14 @@ add_custom_command(TARGET Mixotype POST_BUILD
         ${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/logo.png
         $<TARGET_FILE_DIR:Mixotype>)
 
+# UI translation tables (i18n): shipped as resource files next to the exe
+# like the fonts/logo, read at runtime by I18n from <exe>/lang/; English is
+# the built-in source language and needs no file (see docs/I18n.md).
+add_custom_command(TARGET Mixotype POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/lang
+        $<TARGET_FILE_DIR:Mixotype>/lang)
+
 target_sources(Mixotype PRIVATE
     src/App/Main.cpp
     src/App/StartupSequence.cpp
@@ -69,6 +77,7 @@ target_sources(Mixotype PRIVATE
     src/Utils/ClipPeaks.cpp
     src/Utils/AppLogger.cpp
     src/Utils/AppSettings.cpp
+    src/Utils/I18n.cpp
     src/Utils/CrashHandler.cpp
     src/UI/MainContent.cpp
     src/UI/MixotypeLookAndFeel.cpp

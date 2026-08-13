@@ -27,7 +27,7 @@ ProgressDialog::Content::Content(bool cancellable)
         {
             requestCancel();
             cancelButton.setEnabled(false);
-            setStatusText("Cancelling...");
+            setStatusText(juce::translate("Cancelling..."));
         };
         addAndMakeVisible(cancelButton);
     }

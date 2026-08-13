@@ -1,5 +1,6 @@
 #include "AppSettings.h"
 #include "AppDirectory.h"
+#include "I18n.h"
 
 namespace AppSettings
 {
@@ -22,11 +23,20 @@ namespace AppSettings
 
         const auto xml = juce::XmlDocument::parse(getFile());
         if (xml == nullptr)
+        {
+            // First launch (no preferences.xml): follow the system language
+            // instead of the hardcoded English default. Not persisted here —
+            // the next update() writes whatever the user settles on.
+            cached.language = I18n::systemDefaultLanguage();
             return cached;
+        }
 
         if (const auto* general = xml->getChildByName("General"))
         {
-            cached.language = general->getStringAttribute("language", cached.language);
+            if (!general->hasAttribute("language"))
+                cached.language = I18n::systemDefaultLanguage(); // pre-i18n file: no choice recorded yet
+            else
+                cached.language = general->getStringAttribute("language", cached.language);
             cached.themeColour = general->getStringAttribute("themeColour", cached.themeColour);
             cached.darkMode = general->getBoolAttribute("darkMode", cached.darkMode);
         }
@@ -36,6 +46,11 @@ namespace AppSettings
                 if (path->hasTagName("Path"))
                     cached.pluginScanPaths.add(path->getStringAttribute("value"));
         }
+        // Self-heal: a stored language that is no longer available — e.g.
+        // written as mojibake by an older build's UTF-8 handling bug — must
+        // not strand the app in a wrong language; follow the system default.
+        if (!I18n::availableLanguages().contains(cached.language))
+            cached.language = I18n::systemDefaultLanguage();
         return cached;
     }
 

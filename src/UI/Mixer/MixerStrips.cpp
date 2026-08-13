@@ -237,8 +237,10 @@ namespace
     // always re-resolved live - a rename must show up without any rebuild.
     juce::String targetDisplayName(Engine& engine, int target)
     {
+        // "Master" is translated here (it feeds the send labels and the send
+        // control popup titles, which re-resolve every tick).
         if (target == -1)
-            return "Master";
+            return juce::translate("Master");
         if (auto* t = engine.getTrack(target))
             return t->getName();
         return "?";
@@ -402,19 +404,20 @@ MixerPanel::SendControlPopup::SendControlPopup(int tid, int sidx, MixerPanel& pa
         if (sendIndex >= 0 && sendIndex < (int) targets.size())
             targetName = targetDisplayName(owner.engine, targets[sendIndex]);
     }
-    titleLabel.setText("Send to " + targetName, juce::dontSendNotification);
+    titleLabel.setText(juce::translate("Send to {1}").replace("{1}", targetName),
+                       juce::dontSendNotification);
     titleLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs, juce::Font::bold));
     titleLabel.setMinimumHorizontalScale(1.0f);
     titleLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     addAndMakeVisible(titleLabel);
 
     // Row labels (13px secondary, like the slot text).
-    gainLabel.setText("Gain", juce::dontSendNotification);
+    gainLabel.setText(juce::translate("Gain"), juce::dontSendNotification);
     gainLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs));
     gainLabel.setMinimumHorizontalScale(1.0f);
     gainLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     addAndMakeVisible(gainLabel);
-    panLabel.setText("Pan", juce::dontSendNotification);
+    panLabel.setText(juce::translate("Pan"), juce::dontSendNotification);
     panLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs));
     panLabel.setMinimumHorizontalScale(1.0f);
     panLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
@@ -536,7 +539,9 @@ void MixerPanel::SendControlPopup::timerCallback()
     const auto targets = t->getSendTargets();
     if (sendIndex >= 0 && sendIndex < (int) targets.size())
     {
-        const juce::String title = "Send to " + targetDisplayName(owner.engine, targets[sendIndex]);
+        const juce::String title = juce::translate("Send to {1}")
+                                       .replace("{1}", targetDisplayName(owner.engine,
+                                                                          targets[sendIndex]));
         if (titleLabel.getText() != title)
             titleLabel.setText(title, juce::dontSendNotification);
     }
@@ -554,7 +559,7 @@ void MixerPanel::showSendControlPopup(int trackId, int sendIndex,
 MixerPanel::TrackStrip::TrackStrip(int trackId_, MixerPanel& panelOwner)
     : trackId(trackId_), owner(panelOwner), sendContainer(*this)
 {
-    nameLabel.setText("Track", juce::dontSendNotification);
+    nameLabel.setText(juce::translate("Track"), juce::dontSendNotification);
     nameLabel.setJustificationType(juce::Justification::centred);
     nameLabel.setFont(MixotypeLookAndFeel::uiFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .strip-name 14px Bold (name area 20px, UiDesign.md §6.6)
     nameLabel.setColour(juce::Label::textColourId, juce::Colours::white);
@@ -719,8 +724,8 @@ void MixerPanel::TrackStrip::rebuildRoutingItems()
     {
         routingTargets = std::move(targets);
         outputRouting.clear(juce::dontSendNotification);
-        outputRouting.addItem("<None>", 1);
-        outputRouting.addItem("Master", 2);
+        outputRouting.addItem(juce::translate("<None>"), 1);
+        outputRouting.addItem(juce::translate("Master"), 2);
         for (int i = 2; i < (int) routingTargets.size(); ++i)
             outputRouting.addItem(owner.engine.getTrack(routingTargets[i])->getName(), i + 1);
 
@@ -740,6 +745,18 @@ void MixerPanel::TrackStrip::rebuildRoutingItems()
         if (outputRouting.getItemText(i) != name)
             outputRouting.changeItemText(i + 1, name);
     }
+}
+
+void MixerPanel::TrackStrip::refreshTexts()
+{
+    nameLabel.setText(juce::translate("Track"), juce::dontSendNotification);
+    repaint(); // the "INSERT" / "SENDS" section headers are drawn in paint()
+    // Force the routing combo to rebuild its translated items ("<None>" /
+    // "Master"): rebuildRoutingItems only rebuilds when the destination set
+    // changes, so its cache is cleared first (the rebuild path re-arms the
+    // selection sync, which re-asserts on the next 30 Hz tick).
+    routingTargets.clear();
+    rebuildRoutingItems();
 }
 
 int MixerPanel::TrackStrip::routingItemIdForTarget(int target) const
@@ -798,8 +815,8 @@ void MixerPanel::TrackStrip::paint(juce::Graphics& g)
     // secondary colour (UiDesign.md §5.9).
     g.setColour(MixotypeLookAndFeel::textSecondary);
     g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs, juce::Font::bold));
-    g.drawText("INSERT", insertLabelArea, juce::Justification::centredLeft);
-    g.drawText("SENDS", sendsLabelArea, juce::Justification::centredLeft);
+    g.drawText(juce::translate("INSERT"), insertLabelArea, juce::Justification::centredLeft);
+    g.drawText(juce::translate("SENDS"), sendsLabelArea, juce::Justification::centredLeft);
 
     drawMeter(g);
 }
@@ -1067,7 +1084,7 @@ void MixerPanel::TrackStrip::showFxMenu()
 MixerPanel::MasterStrip::MasterStrip(MixerPanel& panelOwner)
     : owner(panelOwner)
 {
-    nameLabel.setText("Master", juce::dontSendNotification);
+    nameLabel.setText(juce::translate("Master"), juce::dontSendNotification);
     nameLabel.setJustificationType(juce::Justification::centred);
     nameLabel.setFont(MixotypeLookAndFeel::uiFont(MixotypeLookAndFeel::fontSm, juce::Font::bold));
     nameLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textOnAccent()); // prototype .master-strip .strip-name
@@ -1134,10 +1151,16 @@ void MixerPanel::MasterStrip::paint(juce::Graphics& g)
     // secondary colour (UiDesign.md §5.9).
     g.setColour(MixotypeLookAndFeel::textSecondary);
     g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs, juce::Font::bold));
-    g.drawText("INSERT", preLabelArea, juce::Justification::centredLeft);
-    g.drawText("POST-FADER", postLabelArea, juce::Justification::centredLeft);
+    g.drawText(juce::translate("INSERT"), preLabelArea, juce::Justification::centredLeft);
+    g.drawText(juce::translate("POST-FADER"), postLabelArea, juce::Justification::centredLeft);
 
     drawMeter(g);
+}
+
+void MixerPanel::MasterStrip::refreshTexts()
+{
+    nameLabel.setText(juce::translate("Master"), juce::dontSendNotification);
+    repaint(); // the "INSERT" / "POST-FADER" section headers are drawn in paint()
 }
 
 void MixerPanel::MasterStrip::updateMeter()

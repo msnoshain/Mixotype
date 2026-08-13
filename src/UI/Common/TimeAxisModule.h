@@ -3,6 +3,7 @@
 #include "../../Audio/Engine.h"
 #include "../../App/ProjectManager.h"
 #include "../Arrangement/ArrangementView.h"
+#include "../UiHelpers.h"
 #include <functional>
 
 // Timeline settings module (one of the modules loadable into the toolbar, registered with
@@ -16,7 +17,8 @@
 // A 30Hz Timer polls the engine and arrangement-view state — the controls are projections
 // of engine state (Agents.md §2.4).
 class TimeAxisModule : public juce::ToolbarItemComponent,
-                       public juce::Timer
+                       public juce::Timer,
+                       public TextRefreshable
 {
 public:
     // Follow toggle (playhead follows): square toggle button with a "→|" glyph (no text);
@@ -48,6 +50,10 @@ public:
 
     // Timer: polls the engine time signature + follow state
     void timerCallback() override;
+
+    // TextRefreshable: re-applies the label texts and the combo items (the
+    // selection is restored; the 30 Hz sync re-asserts the engine-driven ones).
+    void refreshTexts() override;
 
 private:
     Engine& engine;

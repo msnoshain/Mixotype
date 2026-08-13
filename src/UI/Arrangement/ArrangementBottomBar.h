@@ -3,6 +3,7 @@
 #include "../../Audio/Engine.h"
 #include "../../App/ProjectManager.h"
 #include "../MixotypeLookAndFeel.h"
+#include "../UiHelpers.h"
 
 class ArrangementView;
 
@@ -24,7 +25,9 @@ class ArrangementView;
 //     (updateScrollbars / setHScroll) and applies the zoom/preset actions
 //     (setSamplesPerPixel / applyHeightPreset). The bar's constructor
 //     attaches itself to the view (setBottomBar).
-class ArrangementBottomBar : public juce::Component, public juce::Timer
+class ArrangementBottomBar : public juce::Component,
+                             public juce::Timer,
+                             public TextRefreshable
 {
 public:
     ArrangementBottomBar(Engine& engine, ProjectManager& projectManager,
@@ -34,6 +37,10 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void timerCallback() override;
+
+    // TextRefreshable: re-applies the height-preset combo items and the M/S
+    // tooltips (the combo selection is restored).
+    void refreshTexts() override;
 
     // The timeline scrollbar, driven by the arrangement view (ranges and
     // positions are computed there; the view listens to it for user drags).

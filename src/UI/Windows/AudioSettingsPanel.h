@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../UiHelpers.h"
 
 // A settings panel for selecting audio devices, sample rates, buffer sizes
 // and for displaying the current latency of the selected device.
@@ -12,7 +13,8 @@
 // min/max enforcement, MIDI enablement) is ported faithfully from the JUCE
 // component, so the behaviour is unchanged.
 class AudioSettingsPanel : public juce::Component,
-                           public juce::ChangeListener
+                           public juce::ChangeListener,
+                           public TextRefreshable
 {
 public:
     explicit AudioSettingsPanel(juce::AudioDeviceManager& deviceManager);
@@ -21,6 +23,10 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
+
+    // TextRefreshable: re-applies the form labels / buttons / tooltips in
+    // place (the rows are created once; a device change rebuilds them).
+    void refreshTexts() override;
 
 private:
     // Live input level meter (next to the input row): polls the device's

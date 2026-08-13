@@ -165,6 +165,11 @@ bool ArrangementView::findClipAt(juce::Point<float> pos, int& clipIndexOut,
     return found;
 }
 
+void ArrangementView::refreshTexts()
+{
+    repaint(); // the "Height" lane strip label is translated in paint()
+}
+
 void ArrangementView::resized()
 {
     // The bottom strip (zoom slider + h-scrollbar) lives in
@@ -543,7 +548,7 @@ void ArrangementView::paint(juce::Graphics& g)
                                                    (float) hc.getX(), (float) hc.getY()));
     g.setColour(MixotypeLookAndFeel::textSecondary);
     g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm));
-    g.drawText("Height",
+    g.drawText(juce::translate("Height"),
                juce::Rectangle<int>(heightStrip.getX() + 2, heightStrip.getY() + 3,
                                     heightStripWidth - 4, heightStripLabelHeight),
                juce::Justification::centred);

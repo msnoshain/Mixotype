@@ -3,6 +3,7 @@
 #include <functional>
 #include <vector>
 #include "ChromeWindow.h"
+#include "../TextRefreshable.h"
 #include "../../Audio/Engine.h"
 #include "../../App/ProjectManager.h"
 
@@ -16,7 +17,7 @@
 // menu gesture) and `onClose` is invoked on the message thread when it
 // closes, so the caller can release it. Created through
 // UiHelpers::showTrackContextMenu / openAutomationDeleteWindow.
-class AutomationDeleteWindow : public ChromeWindow
+class AutomationDeleteWindow : public ChromeWindow, public TextRefreshable
 {
 public:
     AutomationDeleteWindow(int trackId, Engine& engine, ProjectManager& pm,
@@ -24,6 +25,10 @@ public:
                            std::function<void()> onClose);
 
     void closeButtonPressed() override;
+
+    // TextRefreshable: re-applies the title, the hint and the buttons (the
+    // list rows keep the names resolved at construction).
+    void refreshTexts() override;
 
 private:
     // One list row = {paramId, display name}; names are pre-resolved so the
@@ -58,8 +63,9 @@ private:
     std::function<void()> onCloseCb;
     ParamsModel model;   // member: must outlive the ListBox that references it
     juce::ListBox listBox;
-    juce::TextButton deleteBtn{"Delete Selected"};
-    juce::TextButton closeBtn{"Close"};
+    juce::TextButton deleteBtn{juce::translate("Delete Selected")};
+    juce::TextButton closeBtn{juce::translate("Close")};
+    juce::Label* hint = nullptr; // the content panel's hint label (refreshed in place)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AutomationDeleteWindow)
 };

@@ -4,7 +4,9 @@
 
 PluginWindow::PluginWindow(juce::AudioProcessor& proc, MainContent& mainContent_,
                            std::function<void()> onClose)
-    : ChromeWindowBase("Insert - " + proc.getName(), MixotypeLookAndFeel::backgroundColour,
+    : ChromeWindowBase(juce::translate("Insert - {1}")
+                           .replace("{1}", proc.getName()),
+                       MixotypeLookAndFeel::backgroundColour,
                        DocumentWindow::closeButton),
       processor(proc),
       mainContent(mainContent_),
@@ -28,10 +30,10 @@ PluginWindow::PluginWindow(juce::AudioProcessor& proc, MainContent& mainContent_
     {
         // The tooltip follows the state: what a click would do next.
         pinButton.setTooltip(pinButton.getToggleState()
-                                 ? "Unpin window (closes when another editor opens)"
-                                 : "Pin window (stays open when another editor opens)");
+                                 ? juce::translate("Unpin window (closes when another editor opens)")
+                                 : juce::translate("Pin window (stays open when another editor opens)"));
     };
-    pinButton.setTooltip("Pin window (stays open when another editor opens)");
+    pinButton.setTooltip(juce::translate("Pin window (stays open when another editor opens)"));
     addAndMakeVisible(&pinButton); // pointer form: ResizableWindow hides Component's by-ref overload
 
     // resizeToFit=true makes the window keep its size around the editor: it
@@ -91,6 +93,14 @@ void PluginWindow::closeButtonPressed()
     {
         setVisible(false);
     }
+}
+
+void PluginWindow::refreshTexts()
+{
+    setName(juce::translate("Insert - {1}").replace("{1}", processor.getName()));
+    pinButton.setTooltip(pinButton.getToggleState()
+                             ? juce::translate("Unpin window (closes when another editor opens)")
+                             : juce::translate("Pin window (stays open when another editor opens)"));
 }
 
 void PluginWindow::resized()

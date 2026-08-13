@@ -5,7 +5,7 @@
 
 MixerWindow::MixerWindow(MixerPanel& panel, MainContent& mainContent_,
                          std::function<void()> onDock, std::function<void()> onHide)
-    : ChromeWindowBase("Mixer", MixotypeLookAndFeel::backgroundColour,
+    : ChromeWindowBase(juce::translate("Mixer"), MixotypeLookAndFeel::backgroundColour,
                        DocumentWindow::closeButton | DocumentWindow::maximiseButton),
       mixerPanel(panel),
       mainContent(mainContent_),
@@ -23,7 +23,7 @@ MixerWindow::MixerWindow(MixerPanel& panel, MainContent& mainContent_,
 
     // The dock button sits left of the standard buttons (resized() positions
     // it; the close/maximise buttons are positioned by the look-and-feel).
-    dockButton.setTooltip("Dock Mixer");
+    dockButton.setTooltip(juce::translate("Dock Mixer"));
     // The down-left arrow re-docks the mixer to the bottom bar. Deferred like
     // the close callback: the caller destroys this window inside it.
     dockButton.onClick = [this] { runCallbackDeferred(onDockCallback); };
@@ -43,6 +43,12 @@ MixerWindow::MixerWindow(MixerPanel& panel, MainContent& mainContent_,
 }
 
 MixerWindow::~MixerWindow() = default;
+
+void MixerWindow::refreshTexts()
+{
+    setName(juce::translate("Mixer"));
+    dockButton.setTooltip(juce::translate("Dock Mixer"));
+}
 
 void MixerWindow::resized()
 {

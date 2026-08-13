@@ -32,7 +32,8 @@ class ArrangementView;
 // track above) and scrolls vertically in sync with it, while horizontal
 // timeline scrolling never moves this panel.
 class TrackPanel : public juce::Component,
-                   public juce::Timer
+                   public juce::Timer,
+                   public TextRefreshable
 {
 public:
     TrackPanel(Engine& engine, ProjectManager& projectManager);
@@ -44,6 +45,9 @@ public:
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     void timerCallback() override;
+
+    // TextRefreshable: the "TRACKS" header is drawn in paint().
+    void refreshTexts() override;
 
     // The arrangement view supplies the lane height / vertical scroll the
     // rows align to. Called once by MainContent after construction.
@@ -113,7 +117,7 @@ private:
     // out of it (above into the header or below the panel) are clipped.
     juce::Component rowsHost;
 
-    class TrackRow : public juce::Component
+    class TrackRow : public juce::Component, public TextRefreshable
     {
     public:
         TrackRow(int trackId, TrackPanel& owner);
@@ -126,6 +130,10 @@ private:
         void mouseMove(const juce::MouseEvent& e) override;
         void mouseExit(const juce::MouseEvent& e) override;
         void mouseDoubleClick(const juce::MouseEvent& e) override;
+
+        // TextRefreshable: re-applies the name placeholder and the automation
+        // tooltips (the mode button refreshes itself).
+        void refreshTexts() override;
 
         int trackId;
         // This row's index in the panel's rows (== the lane index in the

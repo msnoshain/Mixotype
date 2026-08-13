@@ -11,8 +11,11 @@ namespace AppSettings
 {
     struct Values
     {
-        // General — control values only; the behaviours (language switching
-        // / retheme / light mode) arrive later.
+        // General — language switching is live (I18n installs the table at
+        // startup and on switch); theme colour / dark mode remain control
+        // values only (retheming not implemented yet). The English default
+        // is overridden by the system language on first launch (no
+        // preferences.xml yet, see AppSettings.cpp).
         juce::String language = "English";
         juce::String themeColour = "6C5CE7";
         bool darkMode = true;

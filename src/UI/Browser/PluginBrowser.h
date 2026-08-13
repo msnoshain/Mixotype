@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../../PluginHost/PluginFactory.h"
+#include "../UiHelpers.h"
 #include <functional>
 
 // A plugin browser widget wrapping a TreeView, used both as a popup (the
@@ -13,7 +14,7 @@
 // Leaf rows are draggable ("PLUGIN:<id>" drag source descriptions) so the
 // docked panel can add plugins to mixer strips via drag-and-drop, and
 // double-clicking a leaf reports it through onPluginSelected.
-class PluginBrowser : public juce::Component
+class PluginBrowser : public juce::Component, public TextRefreshable
 {
 public:
     explicit PluginBrowser(PluginFactory& pluginFactory);
@@ -21,6 +22,10 @@ public:
     enum class DisplayMode { Flat, ByManufacturer, ByCategory };
 
     void resized() override;
+
+    // TextRefreshable: the mode tabs are drawn in paint(); the search
+    // placeholder and the tree group names are re-applied here.
+    void refreshTexts() override;
 
     // Rebuilds the tree from the current plugin list. Called by MainContent
     // when a background plugin scan finishes (the docked panel is created

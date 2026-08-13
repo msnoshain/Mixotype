@@ -1,5 +1,6 @@
 ﻿#include "AutomationParamPicker.h"
 #include "../MixotypeLookAndFeel.h"
+#include "../UiHelpers.h"
 #include <algorithm>
 
 //==============================================================================
@@ -129,17 +130,20 @@ void AutomationParamPicker::buildCategories()
 
     // 1. Basic: volume / pan / mute
     {
-        auto* category = new CategoryItem("Basic");
+        auto* category = new CategoryItem(juce::translate("Basic"));
         category->setOpen(true); // top-level category: expanded
-        category->addSubItem(new ParamItem("volume", "Volume", isEnabled("volume"), onToggle, onRequestDisable));
-        category->addSubItem(new ParamItem("pan", "Pan", isEnabled("pan"), onToggle, onRequestDisable));
-        category->addSubItem(new ParamItem("mute", "Mute", isEnabled("mute"), onToggle, onRequestDisable));
+        category->addSubItem(new ParamItem("volume", juce::translate("Volume"),
+                                           isEnabled("volume"), onToggle, onRequestDisable));
+        category->addSubItem(new ParamItem("pan", juce::translate("Pan"),
+                                           isEnabled("pan"), onToggle, onRequestDisable));
+        category->addSubItem(new ParamItem("mute", juce::translate("Mute"),
+                                           isEnabled("mute"), onToggle, onRequestDisable));
         root.addSubItem(category);
     }
 
     // 2. Inserts: one sub-category per plugin (collapsed), one row per parameter
     {
-        auto* category = new CategoryItem("Inserts");
+        auto* category = new CategoryItem(juce::translate("Inserts"));
         category->setOpen(true); // top-level category: expanded
         if (track != nullptr)
         {
@@ -167,7 +171,7 @@ void AutomationParamPicker::buildCategories()
 
     // 3. Sends: one row trio (volume / pan / mute) per send
     {
-        auto* category = new CategoryItem("Sends");
+        auto* category = new CategoryItem(juce::translate("Sends"));
         category->setOpen(true); // top-level category: expanded
         if (track != nullptr)
         {
@@ -181,19 +185,21 @@ void AutomationParamPicker::buildCategories()
                 const juce::String muteParamId =
                     "send:" + juce::String(sendIndex) + ":mute";
 
-                // automationParamDisplayName yields "Send <n> (<target>) Volume /
-                // Pan / Mute" for the three ids; reuse it verbatim.
+                // translateAutomationParamName yields "Send <n> (<target>)
+                // Volume / Pan / Mute" for the three ids (translated at
+                // display time — the engine-side display name stays English
+                // for the RPC layer).
                 category->addSubItem(new ParamItem(
                     volumeParamId,
-                    automationParamDisplayName(engine, *track, volumeParamId),
+                    UiHelpers::translateAutomationParamName(engine, *track, volumeParamId),
                     isEnabled(volumeParamId), onToggle, onRequestDisable));
                 category->addSubItem(new ParamItem(
                     panParamId,
-                    automationParamDisplayName(engine, *track, panParamId),
+                    UiHelpers::translateAutomationParamName(engine, *track, panParamId),
                     isEnabled(panParamId), onToggle, onRequestDisable));
                 category->addSubItem(new ParamItem(
                     muteParamId,
-                    automationParamDisplayName(engine, *track, muteParamId),
+                    UiHelpers::translateAutomationParamName(engine, *track, muteParamId),
                     isEnabled(muteParamId), onToggle, onRequestDisable));
             }
         }

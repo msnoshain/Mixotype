@@ -14,6 +14,12 @@
 
 // Small shared helpers for UI code (header-only: they are trivial wrappers
 // around engine/UI primitives used identically by several panels).
+// TextRefreshable and the language-switch refresh walk live in their own
+// header (TextRefreshable.h) — included here so every UiHelpers includer
+// gets them; windows that implement the interface include it directly to
+// avoid the include cycle through UiHelpers (which includes window headers).
+#include "TextRefreshable.h"
+
 namespace UiHelpers
 {
     // Anchors a popup menu at the mouse position. The default popup placement
@@ -44,9 +50,12 @@ namespace UiHelpers
     // separator first when they follow other items).
     inline void addTrackMenuItems(juce::PopupMenu& menu)
     {
-        menu.addItem(juce::PopupMenu::Item("Add Audio Track").setID(addAudioTrackItemId));
-        menu.addItem(juce::PopupMenu::Item("Add Group Track").setID(addGroupTrackItemId));
-        menu.addItem(juce::PopupMenu::Item("Add FX Track").setID(addFxTrackItemId));
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Add Audio Track"))
+                         .setID(addAudioTrackItemId));
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Add Group Track"))
+                         .setID(addGroupTrackItemId));
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Add FX Track"))
+                         .setID(addFxTrackItemId));
     }
 
     // Turns an add-track menu result into a track, in one undo gesture;
@@ -107,8 +116,9 @@ namespace UiHelpers
         const auto params = track->getEnabledAutomationParams();
         if (params.empty())
         {
-            MessageDialog::showInfo("Delete Automation Curves",
-                                    "This track has no enabled automation parameters.");
+            MessageDialog::showInfo(juce::translate("Delete Automation Curves"),
+                                    juce::translate("This track has no enabled automation "
+                                                    "parameters."));
             return;
         }
 
@@ -142,8 +152,9 @@ namespace UiHelpers
         juce::PopupMenu menu;
         menu.addItem(juce::PopupMenu::Item(
                          deleteSelection
-                             ? "Delete " + juce::String((int) selectedTracks.size()) + " Tracks"
-                             : "Delete Track")
+                             ? juce::translate("Delete {1} Tracks")
+                                   .replace("{1}", juce::String((int) selectedTracks.size()))
+                             : juce::translate("Delete Track"))
                          .setAction([&engine, &projectManager, trackId, deleteSelection,
                                      selectedTracks]
                          {
@@ -154,7 +165,7 @@ namespace UiHelpers
                              else
                                  engine.removeTrack(trackId);
                          }));
-        menu.addItem(juce::PopupMenu::Item("Delete Automation Curves...")
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Delete Automation Curves..."))
                          .setAction([&engine, &projectManager, trackId, &curvesWindowSlot]
                          {
                              openAutomationDeleteWindow(engine, projectManager, trackId,
@@ -195,7 +206,7 @@ namespace UiHelpers
                                     const juce::MouseEvent& e)
     {
         juce::PopupMenu menu;
-        menu.addItem(juce::PopupMenu::Item("Delete Curve")
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Delete Curve"))
                          .setAction([&engine, &projectManager, trackId, paramId]
                          {
                              ProjectManager::UndoScope scope(projectManager);
@@ -350,13 +361,18 @@ namespace UiHelpers
     // the track's working mode (like the M/S buttons), so RPC / undo /
     // project load changes show up here too; clicking writes the engine
     // through setWorkingMode (one undo step per click, wired by the caller).
-    class TrackModeButton : public juce::ToggleButton
+    class TrackModeButton : public juce::ToggleButton, public TextRefreshable
     {
     public:
         TrackModeButton()
         {
             setClickingTogglesState(true);
-            setTooltip("Track working mode: stereo (two rings) / mono (one ring)");
+            setTooltip(juce::translate("Track working mode: stereo (two rings) / mono (one ring)"));
+        }
+
+        void refreshTexts() override
+        {
+            setTooltip(juce::translate("Track working mode: stereo (two rings) / mono (one ring)"));
         }
 
         void paintButton(juce::Graphics& g, bool isOver, bool isDown) override
@@ -538,6 +554,18 @@ namespace UiHelpers
         return true;
     }
 
+    // The UI display name for an automation parameter, translated at display
+    // time. The engine's automationParamDisplayName (Engine.h) also feeds the
+    // RPC layer — which intentionally stays English (docs/I18n.md) — so the
+    // translation happens on the UI side only. Composed names (plugin / send
+    // params) fall back to the English source, which is fine: only the
+    // built-in "Volume" / "Pan" / "Mute" tokens have translations.
+    inline juce::String translateAutomationParamName(Engine& engine, Track& track,
+                                                     const juce::String& paramId)
+    {
+        return juce::translate(automationParamDisplayName(engine, track, paramId));
+    }
+
     // True for the pan-like automation params ("pan" and "send:<i>:pan"):
     // the same L/R/C readout and input rules as the track pan.
     inline bool isPanAutomationParam(const juce::String& paramId)
@@ -563,7 +591,7 @@ namespace UiHelpers
         if (isPanAutomationParam(paramId))
             return formatPanValue(value * 2.0f - 1.0f);
         if (isMuteAutomationParam(paramId))
-            return value >= 0.5f ? "On" : "Off";
+            return value >= 0.5f ? juce::translate("On") : juce::translate("Off");
         return juce::String(juce::jlimit(0, 100, (int) std::lround(value * 100.0f))) + "%";
     }
 

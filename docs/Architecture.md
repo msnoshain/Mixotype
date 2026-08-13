@@ -102,7 +102,8 @@ src/
 │   ├── MainContent.h/cpp         # 主界面框架：菜单栏 + 各面板布局 + 文件动作（各面板的组装点）
 │   ├── MixotypeLookAndFeel.h/cpp # 深色主题（全部样式 token 唯一来源，各子目录组件经 ../MixotypeLookAndFeel.h 引用）
 │   ├── RenameOverlay.h/cpp       # 共享双击改名浮层（轨道列表与混音台复用）
-│   ├── UiHelpers.h               # 共享 UI 辅助：菜单跟随鼠标锚点、清整条自动化曲线
+│   ├── UiHelpers.h               # 共享 UI 辅助：菜单跟随鼠标锚点、清整条自动化曲线、自动化参数 UI 显示名翻译（translateAutomationParamName）
+│   ├── TextRefreshable.h         # 语言切换刷新接口（refreshTexts 虚接口 + refreshAllTexts 全窗口走查；长驻组件实现接口重设静态文本，见 I18n.md）
 │   ├── Common/                   # 公用控件（跨域通用组件放此处）
 │   │   ├── ToolBarFactory.h/cpp  # 工具栏模块工厂（juce::ToolbarItemFactory 子类：模块注册表 + createItem，见 §1.1）
 │   │   └── TimeAxisModule.h/cpp  # 时间轴设置模块（juce::ToolbarItemComponent 子类：拍号/Snap/Follow，30Hz 轮询引擎）
@@ -112,7 +113,7 @@ src/
 │   │   ├── PluginWindow.h/cpp    # 插件编辑器窗口（ChromeWindowBase 子类：24px 标题栏——Mixotype 品牌字 + "Insert - 插件名"（无产品图标）+ 关闭按钮；始终置顶、不进任务栏；未处理按键转发主窗体，规格 UiDesign.md §5.13b）
 │   │   ├── MixerWindow.h/cpp     # 混音台浮动窗口（ChromeWindowBase 子类：24px 标题栏 "Mixer" + 关闭（隐藏）/最大化还原/左下箭头停靠按钮；始终置顶、不进任务栏；未处理按键转发主窗体；停靠 MixerPanel 重挂载为内容，规格 UiDesign.md §5.13c）
 │   │   ├── StartupWindow.h/cpp   # 启动开屏页（控制台文本显示，启动序列逐行输出）
-│   │   ├── PreferencesWindow.h/cpp  # 偏好设置弹窗（ChromeWindow 子类：左侧 tab 列表 + 页面区；Audio 页复用 AudioSettingsPanel，General/Projects/Plugins 页经 AppSettings 持久化）
+│   │   ├── PreferencesWindow.h/cpp  # 偏好设置弹窗（ChromeWindow 子类：左侧 tab 列表 + 页面区；Audio 页复用 AudioSettingsPanel，General/Projects/Plugins 页经 AppSettings 持久化；General 页语言下拉框由 I18n 驱动，切换立即生效）
 │   │   ├── AudioSettingsPanel.h/cpp # 音频设备设置表单（Preferences 弹窗的 Audio 页）
 │   │   ├── NewProjectDialog.h/cpp # 新建工程对话框（名称/位置/采样率/位深/拷贝策略；确认后创建工程目录并保存空工程）
 │   │   ├── MessageDialog.h/cpp    # 自定义消息弹窗（ChromeWindow 子类：OK / Yes-No-Cancel，模态自销毁，规格 UiDesign.md §8.5）
@@ -144,7 +145,8 @@ src/
     ├── TrackColor.h/cpp          # HSL 轨道配色派生
     ├── TrackListSync.h           # 轨道列表同步辅助（TrackPanel 行与 MixerPanel 条共用，对比 UI 项与引擎轨道列表）
     ├── AppDirectory.h            # 程序目录解析（getAppDirectory 模式；AppLogger/PluginScanner 共享）
-    ├── AppSettings.h/cpp         # 应用偏好设置（preferences.xml 惰性加载/即时保存：General 语言·主题色·明暗、Plugins 扫描路径；Preferences 弹窗读写，扫描子进程启动时读。工程级设置（采样率/位深/时长）不在此处——随工程存 .mxp）
+    ├── AppSettings.h/cpp         # 应用偏好设置（preferences.xml 惰性加载/即时保存：General 语言·主题色·明暗、Plugins 扫描路径；Preferences 弹窗读写，扫描子进程启动时读。语言默认值首次启动跟随系统（I18n::systemDefaultLanguage）。工程级设置（采样率/位深/时长）不在此处——随工程存 .mxp）
+    ├── I18n.h/cpp                # UI 国际化：lang/ 目录扫描（availableLanguages）、翻译表安装（applyLanguage → LocalisedStrings::setCurrentMappings）、系统语言默认检测。规范见 I18n.md
     ├── AppLogger.h/cpp           # 文件日志（轮转）
     ├── GainConversions.h         # dB 对数刻度转换（推子/电平表/自动化共用）
     ├── LevelDetector.h           # 电平表窗口 RMS 检测（逐 block 逐声道，实时安全；算法见 §4.1）

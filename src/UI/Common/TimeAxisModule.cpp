@@ -35,7 +35,7 @@ TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
                                std::function<bool()> queryFollow,
                                std::function<void(ArrangementView::Timebase)> onTimebase,
                                std::function<ArrangementView::Timebase()> queryTimebase)
-    : juce::ToolbarItemComponent(itemId, "Time Axis", false),
+    : juce::ToolbarItemComponent(itemId, juce::translate("Time Axis"), false),
       engine(e), projectManager(pm),
       onSnapChanged(std::move(onSnap)),
       onFollowChanged(std::move(onFollow)),
@@ -45,8 +45,8 @@ TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
 {
     // Ruler timebase: bars (bar numbers) or time (mm:ss) — the arrangement
     // view's ruler mode, projected back on the timer (§2.4).
-    timebaseCombo.addItem("Bars", barsItemId);
-    timebaseCombo.addItem("Time", timeItemId);
+    timebaseCombo.addItem(juce::translate("Bars"), barsItemId);
+    timebaseCombo.addItem(juce::translate("Time"), timeItemId);
     timebaseCombo.setSelectedId(barsItemId, juce::dontSendNotification);
     timebaseCombo.onChange = [this]
     {
@@ -56,7 +56,7 @@ TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
                                   : ArrangementView::Timebase::Bars);
     };
     addAndMakeVisible(timebaseCombo);
-    timebaseLabel.setText("Timebase", juce::dontSendNotification);
+    timebaseLabel.setText(juce::translate("Timebase"), juce::dontSendNotification);
     timebaseLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .sig-label
     timebaseLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     timebaseLabel.setJustificationType(juce::Justification::centredLeft);
@@ -82,7 +82,7 @@ TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
     sigDenCombo.onChange = applyTimeSignature;
     addAndMakeVisible(sigDenCombo);
 
-    sigNumLabel.setText("Time Sig", juce::dontSendNotification);
+    sigNumLabel.setText(juce::translate("Time Sig"), juce::dontSendNotification);
     sigNumLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .sig-label
     sigNumLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     sigNumLabel.setJustificationType(juce::Justification::centredLeft);
@@ -96,12 +96,12 @@ TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
     // Snap grid: <None> / 1/16 / 1/8 / 1/4 / 1/2 / bar. JUCE ComboBox silently
     // drops items with id 0, so the no-snap item uses id -1 and is translated
     // back to snapDivisor 0 in the handler below.
-    snapCombo.addItem("<None>", snapNoneItemId);
+    snapCombo.addItem(juce::translate("<None>"), snapNoneItemId);
     snapCombo.addItem("1/16", 16);
     snapCombo.addItem("1/8", 8);
     snapCombo.addItem("1/4", 4);
     snapCombo.addItem("1/2", 2);
-    snapCombo.addItem("Bar", 1);
+    snapCombo.addItem(juce::translate("Bar"), 1);
     snapCombo.setSelectedId(4, juce::dontSendNotification); // default: 1/4 (matches the arrangement view)
     snapCombo.onChange = [this]
     {
@@ -109,7 +109,7 @@ TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
             onSnapChanged(snapCombo.getSelectedId() == snapNoneItemId ? 0 : snapCombo.getSelectedId());
     };
     addAndMakeVisible(snapCombo);
-    snapLabel.setText("Snap", juce::dontSendNotification);
+    snapLabel.setText(juce::translate("Snap"), juce::dontSendNotification);
     snapLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .snap-label
     snapLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
     snapLabel.setJustificationType(juce::Justification::centredLeft);
@@ -118,7 +118,7 @@ TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
     // Auto-follow toggle: while on, the arrangement view pans to keep the
     // playhead in view during playback.
     followBtn.setClickingTogglesState(true);
-    followBtn.setTooltip("Follow Playhead"); // tooltip for the glyph button
+    followBtn.setTooltip(juce::translate("Follow Playhead")); // tooltip for the glyph button
     followBtn.onClick = [this]
     {
         if (onFollowChanged) onFollowChanged(followBtn.getToggleState());
@@ -159,6 +159,31 @@ void TimeAxisModule::FollowButton::paintButton(juce::Graphics& g, bool highlight
     g.setColour(getToggleState() ? MixotypeLookAndFeel::textOnAccent()
                                  : MixotypeLookAndFeel::textSecondary);
     g.fillPath(icon, juce::AffineTransform::translation(x, y));
+}
+
+void TimeAxisModule::refreshTexts()
+{
+    timebaseLabel.setText(juce::translate("Timebase"), juce::dontSendNotification);
+    sigNumLabel.setText(juce::translate("Time Sig"), juce::dontSendNotification);
+    snapLabel.setText(juce::translate("Snap"), juce::dontSendNotification);
+    followBtn.setTooltip(juce::translate("Follow Playhead"));
+
+    // Combo items are added once in the constructor, so a language switch
+    // must rebuild them. clear() drops the selection, so the snap choice is
+    // restored explicitly (the timebase/time-sig combos are re-asserted by
+    // the 30 Hz sync anyway).
+    const int snapId = snapCombo.getSelectedId();
+    timebaseCombo.clear(juce::dontSendNotification);
+    timebaseCombo.addItem(juce::translate("Bars"), barsItemId);
+    timebaseCombo.addItem(juce::translate("Time"), timeItemId);
+    snapCombo.clear(juce::dontSendNotification);
+    snapCombo.addItem(juce::translate("<None>"), snapNoneItemId);
+    snapCombo.addItem("1/16", 16);
+    snapCombo.addItem("1/8", 8);
+    snapCombo.addItem("1/4", 4);
+    snapCombo.addItem("1/2", 2);
+    snapCombo.addItem(juce::translate("Bar"), 1);
+    snapCombo.setSelectedId(snapId, juce::dontSendNotification);
 }
 
 bool TimeAxisModule::getToolbarItemSizes(int, bool, int& preferredSize, int& minSize, int& maxSize)

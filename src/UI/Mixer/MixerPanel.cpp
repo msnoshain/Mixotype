@@ -22,7 +22,7 @@ MixerPanel::MixerPanel(Engine& e, PluginFactory& pf, ProjectManager& pm)
 
     // Header undock button: pops the mixer out of the bottom bar into a
     // floating window (MainContent wires the callback and owns the window).
-    undockButton.setTooltip("Undock Mixer");
+    undockButton.setTooltip(juce::translate("Undock Mixer"));
     undockButton.onClick = [this]
     {
         if (onUndockRequested != nullptr)
@@ -32,7 +32,7 @@ MixerPanel::MixerPanel(Engine& e, PluginFactory& pf, ProjectManager& pm)
 
     // Header close button: hides the mixer — the same path as the
     // transport-bar mixer toggle (MainContent wires the callback).
-    closeButton.setTooltip("Hide Mixer");
+    closeButton.setTooltip(juce::translate("Hide Mixer"));
     closeButton.onClick = [this]
     {
         if (onCloseRequested != nullptr)
@@ -60,6 +60,13 @@ MixerPanel::MixerPanel(Engine& e, PluginFactory& pf, ProjectManager& pm)
 
 MixerPanel::~MixerPanel() { stopTimer(); }
 
+void MixerPanel::refreshTexts()
+{
+    undockButton.setTooltip(juce::translate("Undock Mixer"));
+    closeButton.setTooltip(juce::translate("Hide Mixer"));
+    repaint(); // the "MIXER" header is drawn in paint(); strips refresh themselves
+}
+
 void MixerPanel::paint(juce::Graphics& g)
 {
     // Mixer header (prototype .mixer-header): 24px, 12px monospace SemiBold
@@ -70,8 +77,8 @@ void MixerPanel::paint(juce::Graphics& g)
     // The text rect ends where the header's two buttons start (close + undock,
     // right-aligned with the same 4px margins).
     const int headerButtonRowW = 2 * (undockButtonSize + MixotypeLookAndFeel::space1);
-    g.drawText("MIXER", juce::Rectangle<int>(MixotypeLookAndFeel::space3, 4,
-                                             getWidth() - headerButtonRowW, 16),
+    g.drawText(juce::translate("MIXER"), juce::Rectangle<int>(MixotypeLookAndFeel::space3, 4,
+                                                              getWidth() - headerButtonRowW, 16),
                juce::Justification::centredLeft);
     g.setColour(MixotypeLookAndFeel::dividerColour);
     g.fillRect(0, 23, getWidth(), 1);
@@ -594,8 +601,9 @@ void MixerPanel::showPluginBrowserFor(int trackId, const juce::Rectangle<int>& a
         auto plugin = panel.pluginFactory.createPlugin(id);
         if (plugin == nullptr)
         {
-            MessageDialog::showWarning("Plugin load failed",
-                                       "Could not load plugin:\n" + id);
+            MessageDialog::showWarning(juce::translate("Plugin load failed"),
+                                       juce::translate("Could not load plugin:\n{1}")
+                                           .replace("{1}", id));
             return;
         }
 
@@ -635,11 +643,11 @@ void MixerPanel::showSendMenu(int trackId, int sendIndex)
 
     juce::PopupMenu menu;
     std::vector<int> targets;
-    menu.addItem(juce::PopupMenu::Item("<None>").setID(1));
+    menu.addItem(juce::PopupMenu::Item(juce::translate("<None>")).setID(1));
     targets.push_back(-2); // sentinel: cancel on add, remove on edit
     if (outputTarget != -1)
     {
-        menu.addItem(juce::PopupMenu::Item("Master").setID(2)
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Master")).setID(2)
                          .setTicked(currentTarget == -1));
         targets.push_back(-1);
     }

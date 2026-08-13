@@ -3,6 +3,7 @@
 #include "../MixotypeLookAndFeel.h"
 #include "../UiHelpers.h"
 #include "../../Utils/AppSettings.h"
+#include "../../Utils/I18n.h"
 
 //==============================================================================
 // Tab list (left column)
@@ -37,7 +38,9 @@ void PreferencesWindow::TabList::setSelected(Page page)
 
 void PreferencesWindow::TabList::paint(juce::Graphics& g)
 {
-    static const juce::String names[] = { "Audio", "General", "Projects", "Plugins" };
+    // Translated at paint time (not cached): a language switch only repaints.
+    const juce::String names[] = { juce::translate("Audio"), juce::translate("General"),
+                                   juce::translate("Projects"), juce::translate("Plugins") };
     g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontMd)); // 16px
 
     for (int i = 0; i < 4; ++i)
@@ -85,6 +88,11 @@ void PreferencesWindow::TabList::mouseDown(const juce::MouseEvent& event)
     const int index = tabAt(event.getPosition());
     if (index >= 0)
         setSelected(static_cast<Page>(index));
+}
+
+void PreferencesWindow::TabList::refreshTexts()
+{
+    repaint(); // the tab names are translated in paint()
 }
 
 //==============================================================================
@@ -178,11 +186,14 @@ void PreferencesWindow::ThemeSwatches::mouseDown(const juce::MouseEvent& event)
 
 PreferencesWindow::GeneralPage::GeneralPage()
 {
-    languageLabel.setText("Language", juce::dontSendNotification);
+    languageLabel.setText(juce::translate("Language"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(languageLabel);
     addAndMakeVisible(languageLabel);
 
-    languageBox.addItemList({ "English", "简体中文", "日本語" }, 1);
+    // The choice list mirrors the tables found in <exe>/lang/ (I18n); a
+    // selection applies immediately — install the table and refresh every
+    // open window's text.
+    languageBox.addItemList(I18n::availableLanguages(), 1);
     const auto& settings = AppSettings::get();
     int langId = languageBox.getItemId(0);
     for (int i = 0; i < languageBox.getNumItems(); ++i)
@@ -194,14 +205,17 @@ PreferencesWindow::GeneralPage::GeneralPage()
     languageBox.setSelectedId(langId, juce::dontSendNotification);
     languageBox.onChange = [this]
     {
-        AppSettings::update([this](AppSettings::Values& v)
+        const auto name = languageBox.getText();
+        AppSettings::update([name](AppSettings::Values& v)
         {
-            v.language = languageBox.getText();
+            v.language = name;
         });
+        I18n::applyLanguage(name);
+        refreshAllTexts();
     };
     addAndMakeVisible(languageBox);
 
-    themeLabel.setText("Theme Colour", juce::dontSendNotification);
+    themeLabel.setText(juce::translate("Theme Colour"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(themeLabel);
     addAndMakeVisible(themeLabel);
 
@@ -212,13 +226,13 @@ PreferencesWindow::GeneralPage::GeneralPage()
     };
     addAndMakeVisible(themeSwatches);
 
-    appearanceLabel.setText("Appearance", juce::dontSendNotification);
+    appearanceLabel.setText(juce::translate("Appearance"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(appearanceLabel);
     addAndMakeVisible(appearanceLabel);
 
     // Named "CheckBox" to opt into the checkbox style (UiDesign.md §5.2b).
     darkToggle.setName("CheckBox");
-    darkToggle.setButtonText("Dark Mode");
+    darkToggle.setButtonText(juce::translate("Dark Mode"));
     darkToggle.setToggleState(settings.darkMode, juce::dontSendNotification);
     darkToggle.onClick = [this]
     {
@@ -228,6 +242,16 @@ PreferencesWindow::GeneralPage::GeneralPage()
         });
     };
     addAndMakeVisible(darkToggle);
+}
+
+void PreferencesWindow::GeneralPage::refreshTexts()
+{
+    // The language box keeps its own selection — only the static texts need
+    // re-applying (the labels would otherwise keep their old language).
+    languageLabel.setText(juce::translate("Language"), juce::dontSendNotification);
+    themeLabel.setText(juce::translate("Theme Colour"), juce::dontSendNotification);
+    appearanceLabel.setText(juce::translate("Appearance"), juce::dontSendNotification);
+    darkToggle.setButtonText(juce::translate("Dark Mode"));
 }
 
 void PreferencesWindow::GeneralPage::resized()
@@ -251,15 +275,16 @@ void PreferencesWindow::GeneralPage::resized()
 PreferencesWindow::ProjectsPage::ProjectsPage(ProjectManager& projectManagerRef)
     : projectManager(projectManagerRef)
 {
-    sampleRateLabel.setText("Sample Rate", juce::dontSendNotification);
+    sampleRateLabel.setText(juce::translate("Sample Rate"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(sampleRateLabel);
     addAndMakeVisible(sampleRateLabel);
 
     static const double rates[] = { 44100.0, 48000.0, 88200.0, 96000.0 };
     for (double r : rates)
         sampleRateBox.addItem(juce::String((int) r) + " Hz", (int) r);
-    sampleRateBox.setTooltip("The current project's sample rate; changing it "
-                             "switches the audio device (persisted in the .mxp)");
+    sampleRateBox.setTooltip(juce::translate(
+        "The current project's sample rate; changing it switches the audio "
+        "device (persisted in the .mxp)"));
     sampleRateBox.onChange = [this]
     {
         // The sync path uses dontSendNotification, so this only fires on a
@@ -268,36 +293,37 @@ PreferencesWindow::ProjectsPage::ProjectsPage(ProjectManager& projectManagerRef)
         const auto error = projectManager.setProjectSampleRate(rate);
         if (error.failed())
         {
-            MessageDialog::showWarning("Project Sample Rate", error.getErrorMessage());
+            MessageDialog::showWarning(juce::translate("Project Sample Rate"),
+                                       error.getErrorMessage());
             refreshFromProject(); // revert the combo to the actual rate
         }
     };
     addAndMakeVisible(sampleRateBox);
 
-    bitDepthLabel.setText("Bit Depth", juce::dontSendNotification);
+    bitDepthLabel.setText(juce::translate("Bit Depth"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(bitDepthLabel);
     addAndMakeVisible(bitDepthLabel);
 
     bitDepthBox.addItem("16-bit", 16);
     bitDepthBox.addItem("24-bit", 24);
     bitDepthBox.addItem("32-bit float", 32);
-    bitDepthBox.setTooltip("The current project's bit depth (export default, "
-                           "persisted in the .mxp)");
+    bitDepthBox.setTooltip(juce::translate("The current project's bit depth "
+                                           "(export default, persisted in the .mxp)"));
     bitDepthBox.onChange = [this]
     {
         projectManager.setBitDepth(bitDepthBox.getSelectedId());
     };
     addAndMakeVisible(bitDepthBox);
 
-    durationLabel.setText("Duration", juce::dontSendNotification);
+    durationLabel.setText(juce::translate("Duration"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(durationLabel);
     addAndMakeVisible(durationLabel);
 
     durationEditor.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontMd)); // §8.8
     durationEditor.setSelectAllWhenFocused(true);
-    durationEditor.setTooltip("Project length: minutes (e.g. 5 or 5.5), or M:SS "
-                              "(e.g. 5:30). The timeline's maximum range; "
-                              "persisted in the .mxp");
+    durationEditor.setTooltip(juce::translate(
+        "Project length: minutes (e.g. 5 or 5.5), or M:SS (e.g. 5:30). The "
+        "timeline's maximum range; persisted in the .mxp"));
     durationEditor.onReturnKey = [this] { commitDuration(); };
     durationEditor.onFocusLost = [this] { commitDuration(); };
     addAndMakeVisible(durationEditor);
@@ -312,6 +338,23 @@ PreferencesWindow::ProjectsPage::ProjectsPage(ProjectManager& projectManagerRef)
     addAndMakeVisible(durationUnitLabel);
 
     refreshFromProject();
+}
+
+void PreferencesWindow::ProjectsPage::refreshTexts()
+{
+    sampleRateLabel.setText(juce::translate("Sample Rate"), juce::dontSendNotification);
+    bitDepthLabel.setText(juce::translate("Bit Depth"), juce::dontSendNotification);
+    durationLabel.setText(juce::translate("Duration"), juce::dontSendNotification);
+    // The tooltips hold the same prose as the labels; re-apply them so a
+    // language switch is reflected everywhere.
+    sampleRateBox.setTooltip(juce::translate(
+        "The current project's sample rate; changing it switches the audio "
+        "device (persisted in the .mxp)"));
+    bitDepthBox.setTooltip(juce::translate("The current project's bit depth "
+                                           "(export default, persisted in the .mxp)"));
+    durationEditor.setTooltip(juce::translate(
+        "Project length: minutes (e.g. 5 or 5.5), or M:SS (e.g. 5:30). The "
+        "timeline's maximum range; persisted in the .mxp"));
 }
 
 void PreferencesWindow::ProjectsPage::resized()
@@ -437,8 +480,10 @@ void PreferencesWindow::PluginsPage::PathListModel::paintListBoxItem(int row, ju
 
 juce::String PreferencesWindow::PluginsPage::PathListModel::getTooltipForRow(int row)
 {
+    // Translated at query time (like TabList::paint): tooltips are fetched
+    // on hover, so no refresh is needed for them.
     if (isDefaultRow(row))
-        return "Standard VST3 location (not removable)";
+        return juce::translate("Standard VST3 location (not removable)");
     return {};
 }
 
@@ -455,7 +500,7 @@ void PreferencesWindow::PluginsPage::BlacklistModel::paintListBoxItem(int row, j
 PreferencesWindow::PluginsPage::PluginsPage(PluginScanner& scannerRef)
     : scanner(scannerRef)
 {
-    pathsLabel.setText("Scan Paths", juce::dontSendNotification);
+    pathsLabel.setText(juce::translate("Scan Paths"), juce::dontSendNotification);
     pathsLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm,
                                                      juce::Font::bold));
     pathsLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
@@ -471,15 +516,15 @@ PreferencesWindow::PluginsPage::PluginsPage(PluginScanner& scannerRef)
     pathsList.setModel(&pathModel);
     addAndMakeVisible(pathsList);
 
-    addPathButton.setButtonText("Add...");
+    addPathButton.setButtonText(juce::translate("Add..."));
     addPathButton.onClick = [this] { addPath(); };
     addAndMakeVisible(addPathButton);
 
-    removePathButton.setButtonText("Remove");
+    removePathButton.setButtonText(juce::translate("Remove"));
     removePathButton.onClick = [this] { removePath(); };
     addAndMakeVisible(removePathButton);
 
-    blacklistLabel.setText("Blacklisted Plugins", juce::dontSendNotification);
+    blacklistLabel.setText(juce::translate("Blacklisted Plugins"), juce::dontSendNotification);
     blacklistLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm,
                                                          juce::Font::bold));
     blacklistLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
@@ -489,12 +534,24 @@ PreferencesWindow::PluginsPage::PluginsPage(PluginScanner& scannerRef)
     blacklistList.setModel(&blacklistModel);
     addAndMakeVisible(blacklistList);
 
-    clearBlacklistButton.setButtonText("Clear");
-    clearBlacklistButton.setTooltip("Un-blacklist all plugins so the next scan retries them");
+    clearBlacklistButton.setButtonText(juce::translate("Clear"));
+    clearBlacklistButton.setTooltip(juce::translate(
+        "Un-blacklist all plugins so the next scan retries them"));
     clearBlacklistButton.onClick = [this] { clearBlacklist(); };
     addAndMakeVisible(clearBlacklistButton);
 
     refresh();
+}
+
+void PreferencesWindow::PluginsPage::refreshTexts()
+{
+    pathsLabel.setText(juce::translate("Scan Paths"), juce::dontSendNotification);
+    blacklistLabel.setText(juce::translate("Blacklisted Plugins"), juce::dontSendNotification);
+    addPathButton.setButtonText(juce::translate("Add..."));
+    removePathButton.setButtonText(juce::translate("Remove"));
+    clearBlacklistButton.setButtonText(juce::translate("Clear"));
+    clearBlacklistButton.setTooltip(juce::translate(
+        "Un-blacklist all plugins so the next scan retries them"));
 }
 
 void PreferencesWindow::PluginsPage::resized()
@@ -534,8 +591,8 @@ void PreferencesWindow::PluginsPage::addPath()
     // The member keeps the chooser alive for the whole dialog, which outlives
     // the async dialog (destroying it would cancel the selection).
     folderChooser = std::make_unique<juce::FileChooser>(
-        "Choose a Plugin Search Directory", juce::File::getSpecialLocation(
-            juce::File::userHomeDirectory), "");
+        juce::translate("Choose a Plugin Search Directory"),
+        juce::File::getSpecialLocation(juce::File::userHomeDirectory), "");
     auto* raw = folderChooser.get();
     raw->launchAsync(juce::FileBrowserComponent::openMode
                          | juce::FileBrowserComponent::canSelectDirectories,

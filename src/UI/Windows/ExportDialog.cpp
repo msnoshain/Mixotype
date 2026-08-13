@@ -11,7 +11,7 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
     : owner(ownerRef)
 {
     // --- Output file row ---
-    fileLabel.setText("Output File", juce::dontSendNotification);
+    fileLabel.setText(juce::translate("Output File"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(fileLabel);
     addAndMakeVisible(fileLabel);
 
@@ -19,24 +19,25 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
     fileEditor.setText(owner.defaultPath.getFullPathName());
     addAndMakeVisible(fileEditor);
 
-    browseButton.setButtonText("Browse...");
+    browseButton.setButtonText(juce::translate("Browse..."));
     browseButton.onClick = [this] { owner.browseForFile(); };
     addAndMakeVisible(browseButton);
 
     // --- Range row ---
-    rangeLabel.setText("Range", juce::dontSendNotification);
+    rangeLabel.setText(juce::translate("Range"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(rangeLabel);
     addAndMakeVisible(rangeLabel);
 
-    rangeBox.addItem("Whole Project", 1);
-    rangeBox.addItem(owner.loopAvailable ? "Loop Region" : "Loop Region (no loop set)", 2);
+    rangeBox.addItem(juce::translate("Whole Project"), 1);
+    rangeBox.addItem(juce::translate(owner.loopAvailable ? "Loop Region"
+                                                         : "Loop Region (no loop set)"), 2);
     rangeBox.setSelectedId(1);
     if (!owner.loopAvailable)
         rangeBox.setItemEnabled(2, false);
     addAndMakeVisible(rangeBox);
 
     // --- Bit depth row ---
-    bitDepthLabel.setText("Bit Depth", juce::dontSendNotification);
+    bitDepthLabel.setText(juce::translate("Bit Depth"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(bitDepthLabel);
     addAndMakeVisible(bitDepthLabel);
 
@@ -49,14 +50,16 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
     addAndMakeVisible(bitDepthBox);
 
     // --- Sample rate row ---
-    sampleRateLabel.setText("Sample Rate", juce::dontSendNotification);
+    sampleRateLabel.setText(juce::translate("Sample Rate"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(sampleRateLabel);
     addAndMakeVisible(sampleRateLabel);
 
     // First item = follow the project sample rate (the default selection),
     // then fixed rates.
-    sampleRateBox.addItem("Project (" + juce::String((int) juce::roundToInt(owner.projectSampleRate))
-                              + " Hz)", owner.followProjectRateId);
+    sampleRateBox.addItem(juce::translate("Project ({1} Hz)")
+                              .replace("{1}", juce::String((int) juce::roundToInt(
+                                                        owner.projectSampleRate))),
+                          owner.followProjectRateId);
     for (double r : { 44100.0, 48000.0, 88200.0, 96000.0 })
         sampleRateBox.addItem(juce::String((int) r) + " Hz", (int) r);
     sampleRateBox.setSelectedId(owner.followProjectRateId);
@@ -65,34 +68,36 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
     // --- Export mode row ---
     // Offline (the default, renders without playing) vs. real-time (the
     // project plays through the device while the master output is recorded).
-    exportModeLabel.setText("Export Mode", juce::dontSendNotification);
+    exportModeLabel.setText(juce::translate("Export Mode"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(exportModeLabel);
     addAndMakeVisible(exportModeLabel);
 
     realTimeCheck.setName("CheckBox"); // opt into the checkbox style (§5.2b)
-    realTimeCheck.setButtonText("Real-time export");
-    realTimeCheck.setTooltip("Plays the project through the audio device while recording "
-                             "the master output; matches live playback (slower than offline).");
+    realTimeCheck.setButtonText(juce::translate("Real-time export"));
+    realTimeCheck.setTooltip(juce::translate(
+        "Plays the project through the audio device while recording the master output; "
+        "matches live playback (slower than offline)."));
     realTimeCheck.onStateChange = [this] { muteCheck.setEnabled(realTimeCheck.getToggleState()); };
     addAndMakeVisible(realTimeCheck);
 
     // --- Monitoring row (real-time only) ---
-    monitoringLabel.setText("Monitoring", juce::dontSendNotification);
+    monitoringLabel.setText(juce::translate("Monitoring"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(monitoringLabel);
     addAndMakeVisible(monitoringLabel);
 
     muteCheck.setName("CheckBox");
-    muteCheck.setButtonText("Mute output during export");
-    muteCheck.setTooltip("Keeps the device silent while a real-time export records the mix.");
+    muteCheck.setButtonText(juce::translate("Mute output during export"));
+    muteCheck.setTooltip(juce::translate(
+        "Keeps the device silent while a real-time export records the mix."));
     muteCheck.setEnabled(false); // only meaningful in real-time mode
     addAndMakeVisible(muteCheck);
 
     // --- Buttons ---
-    cancelButton.setButtonText("Cancel");
+    cancelButton.setButtonText(juce::translate("Cancel"));
     cancelButton.onClick = [this] { owner.confirmOrCancel(false); };
     addAndMakeVisible(cancelButton);
 
-    exportButton.setButtonText("Export");
+    exportButton.setButtonText(juce::translate("Export"));
     exportButton.onClick = [this] { owner.confirmOrCancel(true); };
     addAndMakeVisible(exportButton);
 }
@@ -134,7 +139,7 @@ ExportDialog::ExportDialog(int projectBitDepth, double projectSampleRate, bool l
                            const juce::File& defaultPath,
                            const std::function<void(const juce::File&,
                                                     const ProjectManager::ExportOptions&)>& onExport)
-    : ChromeWindow("Export / Bounce", false),
+    : ChromeWindow(juce::translate("Export / Bounce"), false),
       projectBitDepth(projectBitDepth),
       projectSampleRate(projectSampleRate),
       loopAvailable(loopAvailable),
@@ -151,10 +156,59 @@ ExportDialog::ExportDialog(int projectBitDepth, double projectSampleRate, bool l
 
 ExportDialog::~ExportDialog() = default;
 
+void ExportDialog::refreshTexts()
+{
+    setName(juce::translate("Export / Bounce"));
+    auto& f = form;
+    f.fileLabel.setText(juce::translate("Output File"), juce::dontSendNotification);
+    f.rangeLabel.setText(juce::translate("Range"), juce::dontSendNotification);
+    f.bitDepthLabel.setText(juce::translate("Bit Depth"), juce::dontSendNotification);
+    f.sampleRateLabel.setText(juce::translate("Sample Rate"), juce::dontSendNotification);
+    f.exportModeLabel.setText(juce::translate("Export Mode"), juce::dontSendNotification);
+    f.monitoringLabel.setText(juce::translate("Monitoring"), juce::dontSendNotification);
+    f.browseButton.setButtonText(juce::translate("Browse..."));
+    f.exportButton.setButtonText(juce::translate("Export"));
+    f.cancelButton.setButtonText(juce::translate("Cancel"));
+    f.realTimeCheck.setButtonText(juce::translate("Real-time export"));
+    f.realTimeCheck.setTooltip(juce::translate(
+        "Plays the project through the audio device while recording the master output; "
+        "matches live playback (slower than offline)."));
+    f.muteCheck.setButtonText(juce::translate("Mute output during export"));
+    f.muteCheck.setTooltip(juce::translate(
+        "Keeps the device silent while a real-time export records the mix."));
+
+    // The combos' items were added once in the constructor: rebuild them
+    // with the selection restored (the range combo's enabled state too).
+    const int rangeId = f.rangeBox.getSelectedId();
+    f.rangeBox.clear(juce::dontSendNotification);
+    f.rangeBox.addItem(juce::translate("Whole Project"), 1);
+    f.rangeBox.addItem(juce::translate(loopAvailable ? "Loop Region"
+                                                     : "Loop Region (no loop set)"), 2);
+    f.rangeBox.setItemEnabled(2, loopAvailable);
+    f.rangeBox.setSelectedId(rangeId, juce::dontSendNotification);
+
+    const int bitId = f.bitDepthBox.getSelectedId();
+    f.bitDepthBox.clear(juce::dontSendNotification);
+    f.bitDepthBox.addItem("16-bit", 16);
+    f.bitDepthBox.addItem("24-bit", 24);
+    f.bitDepthBox.addItem("32-bit float", 32);
+    f.bitDepthBox.setSelectedId(bitId, juce::dontSendNotification);
+
+    const int rateId = f.sampleRateBox.getSelectedId();
+    f.sampleRateBox.clear(juce::dontSendNotification);
+    f.sampleRateBox.addItem(juce::translate("Project ({1} Hz)")
+                                .replace("{1}", juce::String((int) juce::roundToInt(
+                                                          projectSampleRate))),
+                            followProjectRateId);
+    for (double r : { 44100.0, 48000.0, 88200.0, 96000.0 })
+        f.sampleRateBox.addItem(juce::String((int) r) + " Hz", (int) r);
+    f.sampleRateBox.setSelectedId(rateId, juce::dontSendNotification);
+}
+
 void ExportDialog::browseForFile()
 {
     fileChooser = std::make_unique<juce::FileChooser>(
-        "Export / Bounce",
+        juce::translate("Export / Bounce"),
         juce::File(form.fileEditor.getText().trim()).getParentDirectory()
             .getChildFile("Mixotype_Export.wav"),
         "*.wav");
@@ -183,7 +237,8 @@ void ExportDialog::confirmOrCancel(bool confirm)
     auto path = form.fileEditor.getText().trim();
     if (path.isEmpty())
     {
-        MessageDialog::showWarning("Export / Bounce", "Choose an output file first.");
+        MessageDialog::showWarning(juce::translate("Export / Bounce"),
+                                   juce::translate("Choose an output file first."));
         return;
     }
     if (!path.endsWithIgnoreCase(".wav"))

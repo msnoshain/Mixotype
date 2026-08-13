@@ -12,17 +12,17 @@ NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
     : owner(ownerRef)
 {
     // --- Name row ---
-    nameLabel.setText("Project Name", juce::dontSendNotification);
+    nameLabel.setText(juce::translate("Project Name"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(nameLabel);
     addAndMakeVisible(nameLabel);
 
     nameEditor.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontMd)); // §8.8
-    nameEditor.setText("Untitled Project");
+    nameEditor.setText(juce::translate("Untitled Project"));
     nameEditor.setSelectAllWhenFocused(true);
     addAndMakeVisible(nameEditor);
 
     // --- Location row ---
-    locationLabel.setText("Location", juce::dontSendNotification);
+    locationLabel.setText(juce::translate("Location"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(locationLabel);
     addAndMakeVisible(locationLabel);
 
@@ -35,12 +35,12 @@ NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
     locationDisplay.setTooltip(locationDir.getFullPathName());
     addAndMakeVisible(locationDisplay);
 
-    browseButton.setButtonText("Browse...");
+    browseButton.setButtonText(juce::translate("Browse..."));
     browseButton.onClick = [this] { owner.browseForFolder(); };
     addAndMakeVisible(browseButton);
 
     // --- Sample rate row ---
-    sampleRateLabel.setText("Sample Rate", juce::dontSendNotification);
+    sampleRateLabel.setText(juce::translate("Sample Rate"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(sampleRateLabel);
     addAndMakeVisible(sampleRateLabel);
 
@@ -56,7 +56,7 @@ NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
     addAndMakeVisible(sampleRateBox);
 
     // --- Bit depth row ---
-    bitDepthLabel.setText("Bit Depth", juce::dontSendNotification);
+    bitDepthLabel.setText(juce::translate("Bit Depth"), juce::dontSendNotification);
     UiHelpers::styleFormLabel(bitDepthLabel);
     addAndMakeVisible(bitDepthLabel);
 
@@ -70,21 +70,22 @@ NewProjectDialog::Form::Form(NewProjectDialog& ownerRef)
     // Named "CheckBox" to opt into the checkbox style (UiDesign.md §5.2b).
     // The label is short enough for the control column at 17px (§8.8).
     copyAudioToggle.setName("CheckBox");
-    copyAudioToggle.setButtonText("Copy imported audio into the project");
+    copyAudioToggle.setButtonText(juce::translate("Copy imported audio into the project"));
     copyAudioToggle.setToggleState(true, juce::dontSendNotification);
-    copyAudioToggle.setTooltip("When enabled, importing a file copies the ORIGINAL audio "
-                               "into the project's Audio/ folder (the resampled audio is "
-                               "never written - only a Cache/ speed-up may be generated).");
+    copyAudioToggle.setTooltip(juce::translate(
+        "When enabled, importing a file copies the ORIGINAL audio into the project's "
+        "Audio/ folder (the resampled audio is never written - only a Cache/ speed-up "
+        "may be generated)."));
     addAndMakeVisible(copyAudioToggle);
 
     // --- Buttons ---
-    cancelButton.setButtonText("Cancel");
+    cancelButton.setButtonText(juce::translate("Cancel"));
     cancelButton.onClick = [this] { owner.confirmOrCancel(false); };
     addAndMakeVisible(cancelButton);
 
     // "Create" rather than "Create Project": short enough to fit the 84px
     // button at natural width (button text never shrinks, §8.8).
-    createButton.setButtonText("Create");
+    createButton.setButtonText(juce::translate("Create"));
     createButton.onClick = [this] { owner.confirmOrCancel(true); };
     addAndMakeVisible(createButton);
 }
@@ -130,7 +131,7 @@ void NewProjectDialog::Form::resized()
 NewProjectDialog::NewProjectDialog(
     double currentDeviceRate,
     const std::function<void(const juce::String&, const juce::File&, double, int, bool)>& onConfirm)
-    : ChromeWindow("New Project", false),
+    : ChromeWindow(juce::translate("New Project"), false),
       initialDeviceRate(currentDeviceRate),
       form(*this),
       onConfirmCallback(onConfirm)
@@ -149,7 +150,7 @@ void NewProjectDialog::browseForFolder()
     // The member keeps the chooser alive for the whole dialog, which outlives
     // the async dialog (destroying it would cancel the selection).
     folderChooser = std::make_unique<juce::FileChooser>(
-        "Choose Project Location", form.locationDir, "");
+        juce::translate("Choose Project Location"), form.locationDir, "");
     auto* raw = folderChooser.get();
     raw->launchAsync(juce::FileBrowserComponent::openMode
                          | juce::FileBrowserComponent::canSelectDirectories,
@@ -175,23 +176,24 @@ void NewProjectDialog::confirmOrCancel(bool create)
 
     auto name = form.nameEditor.getText().trim();
     if (name.isEmpty())
-        name = "Untitled Project";
+        name = juce::translate("Untitled Project");
 
     // Validate before creating anything: the target subfolder must not exist
     // yet, and the parent must be creatable.
     const auto target = form.locationDir.getChildFile(name);
     if (target.exists())
     {
-        MessageDialog::showWarning("Create Project",
-                                   "A file or folder named \"" + name
-                                       + "\" already exists at that location.");
+        MessageDialog::showWarning(juce::translate("Create Project"),
+                                   juce::translate("A file or folder named \"{1}\" already "
+                                                   "exists at that location.")
+                                       .replace("{1}", name));
         return;
     }
     if (!form.locationDir.isDirectory() && !form.locationDir.createDirectory().wasOk())
     {
-        MessageDialog::showWarning("Create Project",
-                                   "Cannot create the project folder:\n"
-                                       + form.locationDir.getFullPathName());
+        MessageDialog::showWarning(juce::translate("Create Project"),
+                                   juce::translate("Cannot create the project folder:\n{1}")
+                                       .replace("{1}", form.locationDir.getFullPathName()));
         return;
     }
 

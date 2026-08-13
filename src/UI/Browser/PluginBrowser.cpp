@@ -122,8 +122,10 @@ void PluginBrowser::ModeTabBar::paint(juce::Graphics& g)
     g.fillRect(2 * segmentWidth, 0, 1, bounds.getHeight());
 
     // Labels: on-accent white for the active tab, primary otherwise.
+    // Translated at paint time (not cached): a language switch only repaints.
     g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm)); // 14px (§3.3)
-    static const juce::String labels[] = { "All", "Vendor", "Type" };
+    const juce::String labels[] = { juce::translate("All"), juce::translate("Vendor"),
+                                    juce::translate("Type") };
     for (int i = 0; i < 3; ++i)
     {
         g.setColour(i == static_cast<int>(mode) ? MixotypeLookAndFeel::textOnAccent()
@@ -184,7 +186,8 @@ PluginBrowser::PluginBrowser(PluginFactory& factory)
     // in the tertiary colour.
     searchBar.setScrollbarsShown(true);
     searchBar.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
-    searchBar.setTextToShowWhenEmpty("Search...", MixotypeLookAndFeel::textTertiary);
+    searchBar.setTextToShowWhenEmpty(juce::translate("Search..."),
+                                     MixotypeLookAndFeel::textTertiary);
     searchBar.onTextChange = [this] { rebuildTree(); };
     addAndMakeVisible(searchBar);
 
@@ -239,13 +242,26 @@ void PluginBrowser::applyFilter(juce::Array<juce::PluginDescription>& result) co
 
 juce::String PluginBrowser::groupKeyFor(const juce::PluginDescription& desc) const
 {
+    // The fallback group names are translated at build time (the tree is
+    // rebuilt on mode changes / refresh); vendor and category names come
+    // from the plugins themselves and stay as-is.
     if (currentMode == DisplayMode::ByManufacturer)
-        return desc.manufacturerName.isEmpty() ? "Unknown" : desc.manufacturerName;
+        return desc.manufacturerName.isEmpty() ? juce::translate("Unknown")
+                                               : desc.manufacturerName;
 
     // ByCategory: the last pipe-separated segment ("Fx|EQ" -> "EQ") is the
     // actual type the user expects to browse by (Reverb / EQ / Dynamics...).
     const auto parts = juce::StringArray::fromTokens(desc.category, "|", "");
-    return parts.size() > 0 ? parts[parts.size() - 1] : juce::String("Uncategorized");
+    return parts.size() > 0 ? parts[parts.size() - 1]
+                            : juce::translate("Uncategorized");
+}
+
+void PluginBrowser::refreshTexts()
+{
+    searchBar.setTextToShowWhenEmpty(juce::translate("Search..."),
+                                     MixotypeLookAndFeel::textTertiary);
+    rebuildTree(); // the fallback group names ("Unknown" / "Uncategorized") are translated
+    repaint();     // the mode tabs are translated in paint()
 }
 
 void PluginBrowser::rebuildTree()

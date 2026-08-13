@@ -59,11 +59,17 @@ void TrackPanel::paint(juce::Graphics& g)
     const int headerH = ArrangementView::getRulerHeight();
     g.setColour(MixotypeLookAndFeel::textSecondary);
     g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::labelFontSize, juce::Font::bold));
-    g.drawText("TRACKS", juce::Rectangle<int>(MixotypeLookAndFeel::space2,
-                                              (headerH - 20) / 2, getWidth() - 16, 20),
+    g.drawText(juce::translate("TRACKS"), juce::Rectangle<int>(MixotypeLookAndFeel::space2,
+                                                               (headerH - 20) / 2,
+                                                               getWidth() - 16, 20),
                juce::Justification::centredLeft);
     g.setColour(MixotypeLookAndFeel::dividerColour);
     g.fillRect(0, headerH - 1, getWidth(), 1);
+}
+
+void TrackPanel::refreshTexts()
+{
+    repaint(); // the "TRACKS" header is translated in paint(); rows refresh themselves
 }
 
 void TrackPanel::paintOverChildren(juce::Graphics& g)
@@ -311,7 +317,7 @@ void TrackPanel::rebuildRows()
 TrackPanel::TrackRow::TrackRow(int trackId_, TrackPanel& panelOwner)
     : trackId(trackId_), owner(panelOwner)
 {
-    nameLabel.setText("Track", juce::dontSendNotification);
+    nameLabel.setText(juce::translate("Track"), juce::dontSendNotification);
     nameLabel.setJustificationType(juce::Justification::centredLeft);
     nameLabel.setFont(MixotypeLookAndFeel::uiFont(MixotypeLookAndFeel::fontMd, juce::Font::bold)); // §5.8 track name 14px Medium
     // The label swallows mouse events, so forward its double-clicks to this
@@ -322,8 +328,9 @@ TrackPanel::TrackRow::TrackRow(int trackId_, TrackPanel& panelOwner)
 
     // Automation curve selector: "<None>" is always item 1 (id 1), enabled
     // params follow as ids 2..n (index into cachedParams = id - 2).
-    automationCombo.setTooltip("Automation curve shown in the arrangement view (right-click: delete curve)");
-    automationCombo.addItem("<None>", 1);
+    automationCombo.setTooltip(juce::translate(
+        "Automation curve shown in the arrangement view (right-click: delete curve)"));
+    automationCombo.addItem(juce::translate("<None>"), 1);
     automationCombo.setSelectedId(1, juce::dontSendNotification);
     automationCombo.onChange = [this] { comboChanged(); };
     // Right-clicks on the combo do not open its popup, so forward them to
@@ -379,13 +386,26 @@ TrackPanel::TrackRow::TrackRow(int trackId_, TrackPanel& panelOwner)
     modeBtn.addMouseListener(this, false);
     addAndMakeVisible(modeBtn);
 
-    addAutomationBtn.setTooltip("Add automation parameter");
+    addAutomationBtn.setTooltip(juce::translate("Add automation parameter"));
     addAutomationBtn.onClick = [this] { showParamPicker(); };
     // Buttons swallow their own mouse events, so right-clicks on them would
     // never reach the row's context menu; forward them (left-clicks still
     // activate the buttons - the forwarded events only select the row).
     addAutomationBtn.addMouseListener(this, false);
     addAndMakeVisible(addAutomationBtn);
+}
+
+void TrackPanel::TrackRow::refreshTexts()
+{
+    nameLabel.setText(juce::translate("Track"), juce::dontSendNotification);
+    automationCombo.setTooltip(juce::translate(
+        "Automation curve shown in the arrangement view (right-click: delete curve)"));
+    // Force the combo to rebuild: syncFromTrack only rebuilds when the
+    // enabled-parameter set changes, so its cache is cleared first (the
+    // "<None>" placeholder and the display names are translated at build
+    // time; the selection is re-asserted by the sync).
+    cachedParams.clear();
+    syncFromTrack();
 }
 
 TrackPanel::TrackRow::~TrackRow()
@@ -891,10 +911,11 @@ void TrackPanel::TrackRow::syncFromTrack()
     if (params != cachedParams)
     {
         automationCombo.clear();
-        automationCombo.addItem("<None>", 1);
+        automationCombo.addItem(juce::translate("<None>"), 1);
         for (int i = 0; i < (int) params.size(); ++i)
-            automationCombo.addItem(automationParamDisplayName(owner.engine, *track, params[i]),
-                                    i + 2);
+            automationCombo.addItem(
+                UiHelpers::translateAutomationParamName(owner.engine, *track, params[i]),
+                i + 2);
         cachedParams = params;
         comboRebuilt = true;
     }
@@ -905,7 +926,7 @@ void TrackPanel::TrackRow::syncFromTrack()
         // place, keeping the selection and any open popup intact.
         for (int i = 0; i < (int) params.size(); ++i)
         {
-            const auto name = automationParamDisplayName(owner.engine, *track, params[i]);
+            const auto name = UiHelpers::translateAutomationParamName(owner.engine, *track, params[i]);
             if (automationCombo.getItemText(i + 1) != name)
                 automationCombo.changeItemText(i + 2, name);
         }
@@ -998,8 +1019,9 @@ void TrackPanel::TrackRow::showParamPicker()
             // on "yes" (the actual deletion happens in the onToggle callback
             // above when the toggle is committed).
             MessageDialog::showYesNoCancel(
-                "Delete Automation Curve",
-                "Delete the " + displayName + " automation curve?",
+                juce::translate("Delete Automation Curve"),
+                juce::translate("Delete the {1} automation curve?")
+                    .replace("{1}", displayName),
                 [onResult](MessageDialog::Result choice)
                 {
                     onResult(choice == MessageDialog::Result::yes);

@@ -73,7 +73,7 @@ MixerPanel::InsertSlot::InsertSlot(int idx, int parentTrackId, MixerPanel& panel
     bypassBtn.addMouseListener(this, false);
     addAndMakeVisible(bypassBtn);
 
-    pluginNameLabel.setText("Plugin", juce::dontSendNotification);
+    pluginNameLabel.setText(juce::translate("Plugin"), juce::dontSendNotification);
     // §5.10 slot text 12px (monospace, consistent with the whole UI).
     // No horizontal compression: oversized text is clipped rather than
     // squeezed (matches the global minimum scale of 1.0; belt and braces).
@@ -177,7 +177,7 @@ void MixerPanel::InsertSlot::mouseDown(const juce::MouseEvent& event)
                               action(panel, tid, idx);
                           }));
         };
-        addAction(menu, "Bypass", bypassed, true, [isPost](MixerPanel& panel, int tid, int idx)
+        addAction(menu, juce::translate("Bypass"), bypassed, true, [isPost](MixerPanel& panel, int tid, int idx)
         {
             if (auto* t = panel.engine.getTrack(tid))
             {
@@ -187,7 +187,7 @@ void MixerPanel::InsertSlot::mouseDown(const juce::MouseEvent& event)
                     panel.engine.setPluginBypass(tid, idx, !t->isPluginBypassed(idx));
             }
         });
-        addAction(menu, "Open Editor", false, true, [isPost](MixerPanel& panel, int tid, int idx)
+        addAction(menu, juce::translate("Open Editor"), false, true, [isPost](MixerPanel& panel, int tid, int idx)
         {
             if (auto* t = panel.engine.getTrack(tid))
             {
@@ -200,25 +200,25 @@ void MixerPanel::InsertSlot::mouseDown(const juce::MouseEvent& event)
         // instance of the same effect (same plugin id, any track, either
         // chain). Paste is offered only when the clipboard holds a matching
         // effect; it applies all parameters in one undo gesture.
-        addAction(menu, "Copy Parameters", false, true, [isPost](MixerPanel& panel, int tid, int idx)
+        addAction(menu, juce::translate("Copy Parameters"), false, true, [isPost](MixerPanel& panel, int tid, int idx)
         {
             panel.copyPluginParameters(tid, idx, isPost);
         }, false /* no undo: read-only action */);
-        addAction(menu, "Paste Parameters", false,
+        addAction(menu, juce::translate("Paste Parameters"), false,
                   owner.canPastePluginParameters(trackId, idx, isPost),
                   [isPost](MixerPanel& panel, int tid, int idx)
         {
             panel.pastePluginParameters(tid, idx, isPost);
         });
         menu.addSeparator();
-        addAction(menu, "Move Up", false, idx > 0, [isPost](MixerPanel& panel, int tid, int idx)
+        addAction(menu, juce::translate("Move Up"), false, idx > 0, [isPost](MixerPanel& panel, int tid, int idx)
         {
             if (isPost)
                 panel.engine.movePostFaderPluginOnTrack(tid, idx, -1);
             else
                 panel.engine.movePluginOnTrack(tid, idx, -1);
         });
-        addAction(menu, "Move Down", false, idx < numPlugins - 1, [isPost](MixerPanel& panel, int tid, int idx)
+        addAction(menu, juce::translate("Move Down"), false, idx < numPlugins - 1, [isPost](MixerPanel& panel, int tid, int idx)
         {
             if (isPost)
                 panel.engine.movePostFaderPluginOnTrack(tid, idx, 1);
@@ -226,7 +226,7 @@ void MixerPanel::InsertSlot::mouseDown(const juce::MouseEvent& event)
                 panel.engine.movePluginOnTrack(tid, idx, 1);
         });
         menu.addSeparator();
-        addAction(menu, "Remove", false, true, [isPost](MixerPanel& panel, int tid, int idx)
+        addAction(menu, juce::translate("Remove"), false, true, [isPost](MixerPanel& panel, int tid, int idx)
         {
             if (auto* t = panel.engine.getTrack(tid))
             {
@@ -355,7 +355,7 @@ MixerPanel::TrackStrip::SendSlot::SendSlot(int idx, int parentTrackId, MixerPane
     sendLed.addMouseListener(this, false);
     addAndMakeVisible(sendLed);
 
-    sendLabel.setText("Send", juce::dontSendNotification);
+    sendLabel.setText(juce::translate("Send"), juce::dontSendNotification);
     // §5.10 slot text 12px (monospace, consistent with the whole UI).
     // No horizontal compression: oversized text is clipped rather than
     // squeezed (matches the global minimum scale of 1.0; belt and braces).
@@ -417,12 +417,12 @@ void MixerPanel::TrackStrip::SendSlot::mouseDown(const juce::MouseEvent& event)
         const int tid = trackId;
         const int sidx = sendIndex;
         juce::PopupMenu menu;
-        menu.addItem(juce::PopupMenu::Item("Retarget...")
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Retarget..."))
                          .setAction([&panel = owner, tid, sidx]
                          {
                              panel.showSendMenu(tid, sidx);
                          }));
-        menu.addItem(juce::PopupMenu::Item("Remove Send")
+        menu.addItem(juce::PopupMenu::Item(juce::translate("Remove Send"))
                          .setAction([&panel = owner, tid, sidx]
                          {
                              ProjectManager::UndoScope scope(panel.projectManager);

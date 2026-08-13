@@ -3,6 +3,7 @@
 #include <functional>
 #include "ChromeWindowBase.h"
 #include "../MainContent.h"
+#include "../UiHelpers.h"
 
 // A real window hosting a plugin's editor UI (UiDesign.md §5.13b). The editor
 // is an OS child window, so the previous FloatingPanel (a Component with a
@@ -33,7 +34,7 @@
 // (Space, Ctrl+S/O/N/Z/Y, Home/End) keep working while the editor has focus —
 // the way a DAW's detached plugin windows behave: the focused window is asked
 // first, the host gets what it does not want.
-class PluginWindow : public ChromeWindowBase
+class PluginWindow : public ChromeWindowBase, public TextRefreshable
 {
 public:
     // processor:   the plugin whose editor is hosted (one editor per processor)
@@ -60,6 +61,10 @@ public:
     // Whether the pin button is active: the window stays open when an editor
     // for another plugin is opened (the singleton rule — see the class comment).
     bool isPinned() const noexcept { return pinButton.getToggleState(); }
+
+    // TextRefreshable: re-applies the window title (drawn from getName() by
+    // the look-and-feel) and the pin button tooltip.
+    void refreshTexts() override;
 
 private:
     // Tool window: never on the taskbar / Alt+Tab (see the class comment).
