@@ -39,6 +39,8 @@ namespace
               manager(manager),
               targetFile(targetFile),
               options(options),
+              statusText(options.realTime ? "Exporting audio (real time)..."
+                                          : "Exporting audio..."),
               finished(std::move(onFinished))
         {
         }
@@ -60,12 +62,12 @@ namespace
                     if (now - lastProgressUpdate.load() < 80)
                         return true;
                     lastProgressUpdate.store(now);
-                    juce::MessageManager::callAsync([progress]
+                    juce::MessageManager::callAsync([progress, status = statusText]
                     {
                         // An update queued before the cancel click must not
                         // overwrite the "Cancelling..." status line.
                         if (!ProgressDialog::isCancelRequested())
-                            ProgressDialog::update("Export", "Exporting audio...", progress);
+                            ProgressDialog::update("Export", status, progress);
                     });
                     return true;
                 });
@@ -83,6 +85,7 @@ namespace
         ProjectManager& manager;
         juce::File targetFile;
         ProjectManager::ExportOptions options;
+        juce::String statusText; // differs between offline and real-time exports
         std::function<void(juce::Result)> finished;
         std::atomic<juce::uint32> lastProgressUpdate{0};
     };
@@ -838,7 +841,10 @@ void MainContent::exportAudioAction()
             // come back via callAsync; the SafePointer in the completion
             // callback guards a quit that happens mid-export (the destructor
             // joins the worker, see above).
-            ProgressDialog::show("Export", "Exporting audio...", true); // cancellable
+            ProgressDialog::show("Export",
+                                 options.realTime ? "Exporting audio (real time)..."
+                                                  : "Exporting audio...",
+                                 true); // cancellable
             // Hoisted to a local: `this` inside the nested lambda's capture
             // initialiser resolves to the enclosing lambda's closure, not to
             // MainContent (MSVC C2440), so the SafePointer is built here.

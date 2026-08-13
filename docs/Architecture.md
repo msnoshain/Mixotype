@@ -347,12 +347,13 @@ TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │
 - `AudioMonitor`：交错缓冲在 `startMonitoring` 时**预分配**（音频线程零分配）；`Engine` 播放分支每 block 写入主输出；`audio.startMonitor/stopMonitor/getBufferStats` 由 RPC 控制。
 - 跨进程共享内存（完整形态）**未实现**——当前为进程内环形缓冲，见 §6。
 
-### 4.10 离线渲染
+### 4.10 导出（离线渲染 / 实时导出）
 
 - `Engine::renderToFile(file, numSamples, progress)`：要求传输停止；置 `rendering` 原子标志（`play()` 拒绝、音频回调跳过处理；**回调同时跳过命令 drain**——渲染线程自己驱动 updateAutomation，并发 drain 会竞争曲线 map）；循环 `updateAutomation + graph.processBlock` 并推进 position（自动化生效）；WAV float32 写出（播放采样率）。`progress` 为可选回调，每 block 从渲染线程调用（0..1，必须廉价——UI 侧经 callAsync 转发），**返回 false 中断渲染**并返回失败结果（部分文件由调用方清理）。
 - 时长由 `ProjectManager::calculateProjectLength()` 计算（最后片段结束 + 2s 尾音）。
 - `ProjectManager::exportAudio`（导出选项：范围 = 全工程/循环区、位深 = 16/24/32、采样率 = 工程/自定义）：先渲染到同目录临时 WAV（播放采样率 float32），目标率/位深不同时读回经 SRC（与导入同一 Lagrange 插值路径）按目标位深重写（JUCE 16/24-bit 写出自带 dither），成功即替换目标文件。**全工程导出从位置 0 开始渲染；循环区导出从 loopStart 开始**。目标目录自动创建。`progress` 可选回调报告 0..1（渲染段 0..95%、重编码 95..100%），**返回 false 即取消**：中断渲染/重编码，删除临时渲染文件与未完成的目标文件后返回失败。
 - **UI 导出在工作线程执行**（`MainContent::ExportThread`，消息线程保持响应、模态进度窗口得以动画）：渲染进度经 callAsync 节流（~12 次/秒）更新 `ProgressDialog`，完成/失败回调同样经 callAsync（SafePointer 守卫退出竞态）；`MainContent` 析构 join 导出线程（退出等待导出完成）。**导出进度窗口带取消按钮**（UiDesign.md §5.13d）：点击置起 `ProgressDialog::isCancelRequested` 原子标志，导出线程每 block 轮询（经 progress 回调返回 false）中断并清理临时文件；完成回调识别为用户取消则不弹错误框。RPC 的 `project.export` 仍同步执行（无进度窗口、不可取消）。
+- **实时导出**（`Engine::renderToFileRealTime(file, numSamples, muteOutput, progress)`，主流 DAW "real-time export" 语义）：工程**正常播放**——插件、自动化、计量与现场一致——同时把 master 输出录制成 WAV float32（播放采样率），导出时长 = 实际播放时长。数据路径：音频回调把每 block 的 master 输出交错写入**预分配 SPSC 环形缓冲**（`RealTimeExportCapture`，2s 容量，音频线程零 I/O、零分配；写不下置 overflow 标志），导出线程排空环形缓冲写盘并实时跟上。传输控制：`exportAudio` 预置 position = 渲染起点后 `play()`（可监听，`muteOutput` 时设备输出静音但录音/监听/电平表照常）；**导出期间循环区不 wrap**（导出范围必须线性）；回调在 position 到达导出终点时**裁剪末块**（超出的部分不进文件）并冻结播放头、停止走带。终止路径：`progress` 返回 false 置 `realTimeExportCancel` 原子标志（回调停止走带）→ 排空余量 → 失败返回（部分文件由调用方清理）；环形缓冲 overflow（磁盘跟不上）或 3s 无新数据（走带/设备被停止）同样失败返回，不挂起。capture 对象在结束时经 **blockCount +2 延迟回收**（`retiredRealTimeCapture`，与轨道/插件同一模式）。`renderToFile`/`renderToFileRealTime` 互斥（并发导出返回失败）；实时导出要求设备在运行。RPC `project.export` 的 `realTime`/`mute` 参数走同一路径（同步阻塞调用方线程）。
 
 ### 4.11 工程文件
 

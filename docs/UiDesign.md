@@ -783,7 +783,7 @@ Audio / Group / FX 三种可创建轨道类型（`Track::Type`）各配一个 **
 | 进度对话框（ProgressDialog） | **自定义风格窗体 ProgressDialog**（无关闭按钮、模态；文本 + 进度条；导出窗口可取消——底部 "Cancel" 按钮，规格见 §5.13d） |
 | 启动开屏页（StartupWindow） | 560×340、原生标题栏；控制台文本区等宽 15px、独立深底 `#101018`、无边框；逐行输出启动序列日志 |
 | 新建工程对话框（NewProjectDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 480×330；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px/ComboBox 15px，§8.8）；工程名 TextEditor（§5.8）；位置 Label（surface 底、16px 文字）+ "Browse..." 按钮（目录 FileChooser）；采样率 ComboBox（44.1/48/88.2/96 kHz，预选当前设备率）；位深 ComboBox（16/24/32，默认 24）；拷贝策略 CheckBox（§5.2b "Copy imported audio into the project"，默认勾选）；底部 "Cancel" / "Create"（accent 选中态） |
-| 导出对话框（ExportDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 500×320；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px，§8.8）；输出文件 TextEditor + "Browse..."（*.wav 保存）；范围 ComboBox（Whole Project / Loop Region，无循环时禁用）；位深 ComboBox（默认工程位深）；采样率 ComboBox（首项 "Project (N Hz)" + 44.1/48/88.2/96 kHz，默认跟随工程）；底部 "Cancel" / "Export"。默认路径 `<工程目录>/Export/<工程名>.wav`（未保存工程 = 用户主目录） |
+| 导出对话框（ExportDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 500×320；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px，§8.8）；输出文件 TextEditor + "Browse..."（*.wav 保存）；范围 ComboBox（Whole Project / Loop Region，无循环时禁用）；位深 ComboBox（默认工程位深）；采样率 ComboBox（首项 "Project (N Hz)" + 44.1/48/88.2/96 kHz，默认跟随工程）；**导出模式行**：标签 "Export Mode" + CheckBox "Real-time export"（§5.2b，默认不勾选 = 离线渲染；勾选 = 实时导出——播放走带同时录制，见 Architecture.md §4.10）；**监听行**：标签 "Monitoring" + CheckBox "Mute output during export"（§5.2b，仅实时导出有效——未勾选实时导出时禁用）；底部 "Cancel" / "Export"。默认路径 `<工程目录>/Export/<工程名>.wav`（未保存工程 = 用户主目录） |
 
 ### 8.6 轨道色派生（TrackColor）
 

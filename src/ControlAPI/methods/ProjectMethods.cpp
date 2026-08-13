@@ -83,6 +83,8 @@ namespace
                 throw RpcError(RpcErrorCode::invalidParams, "range must be \"project\" or \"loop\"");
             options.bitDepth = static_cast<int>(p.getInt64("bitDepth", 0));
             options.sampleRate = p.getDouble("sampleRate", 0.0);
+            options.realTime = p.getBool("realTime", false);
+            options.muteOutput = p.getBool("mute", false);
             return checkResult(ctx.projectManager.exportAudio(juce::File(path), options));
         }
         const std::vector<ParamSchema>& schema() const override
@@ -92,7 +94,9 @@ namespace
                 {"duration",   ParamSchema::Type::Int64,  false},
                 {"range",      ParamSchema::Type::String, false},
                 {"bitDepth",   ParamSchema::Type::Int64,  false},
-                {"sampleRate", ParamSchema::Type::Double, false}
+                {"sampleRate", ParamSchema::Type::Double, false},
+                {"realTime",   ParamSchema::Type::Bool,   false},
+                {"mute",       ParamSchema::Type::Bool,   false}
             };
             return s;
         }

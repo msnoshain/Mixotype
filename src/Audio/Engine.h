@@ -4,6 +4,7 @@
 #include "AutomationSystem.h"
 #include "../Utils/AudioCommandQueue.h"
 #include "../Utils/LevelDetector.h"
+#include "../Utils/RingBuffer.h"
 #include <functional>
 #include <memory>
 #include <unordered_map>
@@ -273,6 +274,22 @@ public:
     juce::Result renderToFile(const juce::File& file, juce::int64 numSamples,
                               const std::function<bool(double)>& progress = {});
 
+    // Real-time render (mainstream-DAW "real-time export"): the project plays
+    // through the audio device at normal speed — plugins, automation and
+    // metering behave exactly like live playback — while the master output is
+    // recorded to a float32 WAV at the playback sample rate. The position must
+    // be pre-set to the render start (setPosition) and the transport stopped;
+    // playback starts audibly, the loop region does not wrap for the render
+    // range, and the transport stops exactly at the export end. `muteOutput`
+    // keeps the device silent while recording (the master meter and the
+    // audio monitor still see the signal). The audio callback pushes each
+    // block into a pre-allocated ring (zero I/O on the audio thread); this
+    // thread drains the ring to disk, so a stall (stopped transport/device)
+    // aborts instead of hanging. `progress` behaves like renderToFile's.
+    juce::Result renderToFileRealTime(const juce::File& file, juce::int64 numSamples,
+                                      bool muteOutput,
+                                      const std::function<bool(double)>& progress = {});
+
     // AudioIODeviceCallback
     void audioDeviceIOCallbackWithContext(const float* const* inputChannelData,
                                           int numInputChannels,
@@ -335,11 +352,46 @@ private:
         std::vector<std::unique_ptr<TrackAutomationSnapshot>> automationSnapshots;
     };
 
+    // Real-time export capture (see renderToFileRealTime): the audio callback
+    // writes the interleaved master output into the ring (same SPSC protocol
+    // as the audio monitor); the export thread drains it to the WAV file. The
+    // ring and the interleave scratch are pre-allocated here — the audio
+    // thread never allocates. Allocated on the export thread and retired
+    // through the block-count graveyard once the callback stopped referencing
+    // it (the same pattern as every object the audio thread touches).
+    struct RealTimeExportCapture
+    {
+        RealTimeExportCapture(int channels, double rate, int maxBlockSize)
+            : ring((size_t) channels * (size_t) (rate * captureSeconds)),
+              interleaved((size_t) channels * (size_t) maxBlockSize),
+              numChannels(channels)
+        {
+        }
+        RingBuffer<float> ring;           // interleaved float32, 2 s capacity
+        std::vector<float> interleaved;   // audio-thread interleave scratch
+        int numChannels = 0;
+        std::atomic<bool> overflow{false}; // ring overflow / oversized block
+        static constexpr double captureSeconds = 2.0;
+    };
+
     void rebuildGraph();
     // The AudioProcessorGraph requires topology updates on the message thread
     // (its async update mechanism runs there). Runs op on the message thread
     // and waits for completion when called from RPC threads.
     void runTopologyUpdate(const std::function<void()>& op);
+    // Creates (or replaces) a float32 WAV writer over `file`; the existing
+    // file is removed first — JUCE 9's createOutputStream opens in append
+    // mode (Agents.md §6.5). Returns nullptr when the file cannot be created.
+    // Shared by the offline and the real-time render.
+    std::unique_ptr<juce::AudioFormatWriter> createFloat32WavWriter(
+        const juce::File& file, double rate, int numChannels);
+    // Audio thread only: interleaves the first n samples of each channel of
+    // `buffer` into the capture's pre-allocated scratch and pushes them into
+    // the export ring (zero allocation). A ring that cannot take the whole
+    // block marks the capture overflowed — dropping audio would corrupt the
+    // export silently, so the export thread aborts on the flag.
+    void writeRealTimeCaptureBlock(RealTimeExportCapture& capture,
+                                   const juce::AudioBuffer<float>& buffer, int n);
     // Message-thread sweep (called from timerCallback with engineLock held):
     // plugins may report or change their latency after the graph was built
     // (VST3 kLatencyChanged, or a latency that only appears after the first
@@ -408,6 +460,18 @@ private:
     std::atomic<bool> playing{false};
     std::atomic<bool> rendering{false};
     std::atomic<juce::int64> position{0};
+
+    // Real-time export state (renderToFileRealTime): the capture is created
+    // on the export thread, published to the callback before playback starts
+    // and retired through the block-count graveyard at the end. The callback
+    // reads end/mute/cancel per block; the export thread writes them.
+    std::unique_ptr<RealTimeExportCapture> realTimeExportCapture;  // export thread owner
+    std::unique_ptr<RealTimeExportCapture> retiredRealTimeCapture; // graveyard slot
+    std::atomic<RealTimeExportCapture*> audioRealTimeCapture{nullptr}; // audio thread view
+    std::atomic<juce::int64> realTimeCaptureRetireAfterBlock{0};
+    std::atomic<juce::int64> realTimeExportEnd{0};   // stop bound (position-based)
+    std::atomic<bool> realTimeExportMute{false};     // keep the device silent
+    std::atomic<bool> realTimeExportCancel{false};   // export thread -> stop transport
     std::atomic<double> bpm{120.0};
 
     // "Any track soloed" flag, computed by the audio thread once per block and

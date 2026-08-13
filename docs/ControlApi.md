@@ -256,7 +256,7 @@ def call(s, method, params=None, next_id=[0]):
 | `project.new` | `sampleRate?` double（默认 = 当前设备采样率；提供时自动尝试切换设备采样率，失败返回 `-32603` 携带提示）、`bitDepth?` int 16/24/32（默认 32，工程元数据，导出默认位深） | `true` | ✅ |
 | `project.save` | **`path`** string（`.mxp` 文件） | `true` | ✅ |
 | `project.load` | **`path`** string | `true`（要求停止；缺失插件/文件跳过并记日志；加载时自动尝试切换设备采样率到工程采样率） | ✅ |
-| `project.export` | **`path`** string, `duration?` int64（默认 = 工程长度 + 2s 尾音）, `range?` string `"project"`/`"loop"`（默认 `"project"`；`"loop"` 要求已启用循环区）, `bitDepth?` int 16/24/32（默认 = 工程位深）, `sampleRate?` double（默认 = 工程采样率；与工程不同时导出后重采样） | `true`（要求停止；离线渲染时自动化生效） | ✅ |
+| `project.export` | **`path`** string, `duration?` int64（默认 = 工程长度 + 2s 尾音）, `range?` string `"project"`/`"loop"`（默认 `"project"`；`"loop"` 要求已启用循环区）, `bitDepth?` int 16/24/32（默认 = 工程位深）, `sampleRate?` double（默认 = 工程采样率；与工程不同时导出后重采样）, `realTime?` bool（默认 false；true = 实时导出——播放走带同时录制 master 输出，时长 = 实际播放时长，**同步调用将阻塞该客户端线程数分钟**）, `mute?` bool（默认 false；仅实时导出有效——录制时设备静音） | `true`（要求停止；离线渲染时自动化生效） | ✅ |
 | `project.getInfo` | — | `{name, path, length, sampleRate, bitDepth, trackCount, dirty}`（`name` 为工程显示名，可经 `project.rename` 修改；`path` 未保存过为空串；`length` 为 `max(clip.start+length)` + 2s 尾音；`sampleRate`/`bitDepth` 为工程元数据，新建时设置、加载时恢复） | ✅ |
 | `project.rename` | **`name`** string | `true`（随 `project.save` 持久化到 `.mxp` 根元素，加载时恢复） | ✅ |
 | `project.getLoadStatus` | — | `{fullyLoaded, pendingClips, pendingPlugins}`（`pendingClips` = 音频尚未后台加载完成的片段数；`pendingPlugins` = 尚未实例化的插件数（打开时骨架恢复，消息线程逐个实例化，见 Architecture.md §4.4）；`fullyLoaded` = 两者均为 0；无工程打开时 `{fullyLoaded:true, pendingClips:0, pendingPlugins:0}`） | ✅ `project.load` 返回时界面即可操作，片段音频在后台并行加载、插件延迟实例化；AI 工作流轮询此方法，待 `fullyLoaded` 后再开始混音 |

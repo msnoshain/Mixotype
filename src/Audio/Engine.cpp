@@ -239,24 +239,17 @@ juce::Result Engine::renderToFile(const juce::File& file, juce::int64 numSamples
 {
     if (playing.load())
         return juce::Result::fail("Stop transport before rendering");
+    if (audioRealTimeCapture.load(std::memory_order_relaxed) != nullptr)
+        return juce::Result::fail("An export is already running");
 
     const double rate = sampleRate.load() > 0 ? sampleRate.load() : 44100.0;
     const int numChannels = juce::jmax(1, juce::jmax(graph.getTotalNumInputChannels(),
                                                      graph.getTotalNumOutputChannels()));
     const int renderBlockSize = juce::jmax(64, blockSize);
 
-    // Remove a stale render (e.g. from a crashed previous export) first:
-    // JUCE 9's createOutputStream opens in append mode (Agents.md §6.5).
-    file.deleteFile();
-    std::unique_ptr<juce::OutputStream> stream(file.createOutputStream());
-    if (stream == nullptr)
-        return juce::Result::fail("Cannot create output file: " + file.getFullPathName());
-
-    juce::WavAudioFormat wavFormat;
-    std::unique_ptr<juce::AudioFormatWriter> writer(wavFormat.createWriterFor(
-        stream.release(), rate, numChannels, 32, {}, 0));
+    std::unique_ptr<juce::AudioFormatWriter> writer(createFloat32WavWriter(file, rate, numChannels));
     if (writer == nullptr)
-        return juce::Result::fail("Cannot create WAV writer for: " + file.getFullPathName());
+        return juce::Result::fail("Cannot create output file: " + file.getFullPathName());
 
     rendering.store(true);
     MIXO_LOG("engine: render start -> " << file.getFullPathName() << " (" << numSamples << " samples)");
@@ -294,6 +287,164 @@ juce::Result Engine::renderToFile(const juce::File& file, juce::int64 numSamples
 
     rendering.store(false);
     MIXO_LOG("engine: render finished (" << rendered << " samples)");
+    return juce::Result::ok();
+}
+
+std::unique_ptr<juce::AudioFormatWriter> Engine::createFloat32WavWriter(
+    const juce::File& file, double rate, int numChannels)
+{
+    // Remove a stale render (e.g. from a crashed previous export) first:
+    // JUCE 9's createOutputStream opens in append mode (Agents.md §6.5).
+    file.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream(file.createOutputStream());
+    if (stream == nullptr)
+        return nullptr;
+    juce::WavAudioFormat wavFormat;
+    return std::unique_ptr<juce::AudioFormatWriter>(
+        wavFormat.createWriterFor(stream.release(), rate, numChannels, 32, {}, 0));
+}
+
+void Engine::writeRealTimeCaptureBlock(RealTimeExportCapture& capture,
+                                       const juce::AudioBuffer<float>& buffer, int n)
+{
+    // Same interleave layout as the audio monitor: sample-major [L,R,L,R,...].
+    // The scratch holds maxBlockSize frames; a bigger block (device restart
+    // while exporting) cannot be recorded — flag the capture so the export
+    // thread aborts instead of writing a corrupted file.
+    const size_t numFrames = (size_t) n * (size_t) capture.numChannels;
+    if (numFrames > capture.interleaved.size())
+    {
+        capture.overflow.store(true, std::memory_order_relaxed);
+        return;
+    }
+    auto* dst = capture.interleaved.data();
+    for (int s = 0; s < n; ++s)
+        for (int ch = 0; ch < capture.numChannels; ++ch)
+            dst[(size_t) s * (size_t) capture.numChannels + (size_t) ch]
+                = buffer.getReadPointer(ch)[s];
+    if (capture.ring.write(dst, numFrames) < numFrames)
+        capture.overflow.store(true, std::memory_order_relaxed);
+}
+
+// Real-time render: play the project through the device while recording the
+// master output. The audio callback pushes each block into the capture ring
+// (audio-thread zero-I/O, see writeRealTimeCaptureBlock); this thread drains
+// the ring to the WAV file and keeps up in real time. The transport stops
+// exactly at the export end (the callback trims the final block), and a
+// starved ring — stopped transport or device — aborts with a clear error
+// instead of hanging.
+juce::Result Engine::renderToFileRealTime(const juce::File& file, juce::int64 numSamples,
+                                          bool muteOutput,
+                                          const std::function<bool(double)>& progress)
+{
+    if (playing.load())
+        return juce::Result::fail("Stop transport before rendering");
+    if (rendering.load() || audioRealTimeCapture.load(std::memory_order_relaxed) != nullptr)
+        return juce::Result::fail("An export is already running");
+    if (audioDevice == nullptr)
+        return juce::Result::fail("No audio device is running; cannot export in real time");
+
+    const double rate = sampleRate.load() > 0 ? sampleRate.load() : 44100.0;
+    const int numChannels = juce::jmax(1, juce::jmax(graph.getTotalNumInputChannels(),
+                                                     graph.getTotalNumOutputChannels()));
+
+    std::unique_ptr<juce::AudioFormatWriter> writer(createFloat32WavWriter(file, rate, numChannels));
+    if (writer == nullptr)
+        return juce::Result::fail("Cannot create output file: " + file.getFullPathName());
+
+    // Publish the capture before playback starts: the callback writes into it
+    // from the first block on.
+    realTimeExportCapture = std::make_unique<RealTimeExportCapture>(numChannels, rate, blockSize);
+    auto* capture = realTimeExportCapture.get();
+    realTimeExportEnd.store(position.load(std::memory_order_relaxed) + numSamples,
+                            std::memory_order_relaxed);
+    realTimeExportMute.store(muteOutput, std::memory_order_relaxed);
+    realTimeExportCancel.store(false, std::memory_order_relaxed);
+    audioRealTimeCapture.store(capture, std::memory_order_release);
+
+    MIXO_LOG("engine: real-time export start -> " << file.getFullPathName()
+             << " (" << numSamples << " samples, " << (muteOutput ? "muted" : "audible") << ")");
+    play(); // audible unless muted; the loop region does not wrap while exporting
+
+    const int chunkFrames = 4096;
+    juce::AudioBuffer<float> planar(numChannels, chunkFrames);
+    std::vector<float> interleaved((size_t) numChannels * (size_t) chunkFrames);
+
+    juce::int64 written = 0;
+    bool aborted = false;
+    juce::Result failure = juce::Result::ok();
+    const juce::uint32 stallTimeoutMs = 3000;
+    auto lastDataMs = juce::Time::getMillisecondCounter();
+
+    while (written < numSamples)
+    {
+        // The callback returns false to abort (e.g. a user-cancelled export);
+        // the engine cancel flag stops the transport, the partial file is
+        // left for the caller to clean up.
+        if (progress != nullptr && !progress((double) written / (double) numSamples))
+        {
+            realTimeExportCancel.store(true, std::memory_order_relaxed);
+            failure = juce::Result::fail("Export cancelled");
+            aborted = true;
+            break;
+        }
+        if (capture->overflow.load(std::memory_order_relaxed))
+        {
+            failure = juce::Result::fail("Export aborted: the capture could not keep up");
+            aborted = true;
+            break;
+        }
+
+        const size_t available = capture->ring.getAvailableToRead();
+        if (available > 0)
+        {
+            lastDataMs = juce::Time::getMillisecondCounter();
+            const int frames = (int) juce::jmin(available, interleaved.size()) / numChannels;
+            capture->ring.read(interleaved.data(), (size_t) frames * (size_t) numChannels);
+            for (int f = 0; f < frames; ++f)
+                for (int ch = 0; ch < numChannels; ++ch)
+                    planar.getWritePointer(ch)[f]
+                        = interleaved[(size_t) f * (size_t) numChannels + (size_t) ch];
+            if (!writer->writeFromFloatArrays(planar.getArrayOfReadPointers(),
+                                              numChannels, frames))
+            {
+                failure = juce::Result::fail("Failed to write audio data");
+                aborted = true;
+                break;
+            }
+            written += frames;
+            continue;
+        }
+
+        // Nothing new to record: the ring only refills while the transport
+        // runs, so a stopped transport or device starves it. Fail with a
+        // clear message instead of waiting forever.
+        if (juce::Time::getMillisecondCounter() - lastDataMs > stallTimeoutMs)
+        {
+            failure = juce::Result::fail("The transport stopped during the real-time export");
+            aborted = true;
+            break;
+        }
+        juce::Thread::sleep(2);
+    }
+
+    playing.store(false, std::memory_order_relaxed);
+
+    // The audio thread may still be inside a block that loaded the capture
+    // pointer; retire it through the block-count graveyard like every object
+    // the callback references.
+    audioRealTimeCapture.store(nullptr, std::memory_order_release);
+    retiredRealTimeCapture = std::move(realTimeExportCapture);
+    realTimeCaptureRetireAfterBlock = audioBlockCount.load(std::memory_order_relaxed) + 2;
+    realTimeExportCancel.store(false, std::memory_order_relaxed);
+    realTimeExportMute.store(false, std::memory_order_relaxed);
+
+    if (aborted)
+    {
+        MIXO_LOG("engine: real-time export aborted (" << written << " samples)");
+        return failure;
+    }
+    MIXO_LOG("engine: real-time export finished (" << written << " samples)");
     return juce::Result::ok();
 }
 
@@ -362,46 +513,74 @@ void Engine::audioDeviceIOCallbackWithContext(
             const auto prevPos = position.fetch_add(samples);
             const auto newPos = prevPos + samples;
 
-            // Loop wrap: only an actual crossing of the loop end wraps back to
-            // the start — the playhead must have been inside (or before) the
-            // region, not starting beyond it. A position manually placed after
-            // the loop end therefore plays through untouched, instead of being
-            // yanked back to the loop start on the first block. Only live
-            // playback loops; offline renders do not wrap.
-            if (loopEnabled.load(std::memory_order_relaxed))
+            auto* capture = audioRealTimeCapture.load(std::memory_order_acquire);
+            if (capture != nullptr)
             {
-                const auto loopStartVal = loopStart.load(std::memory_order_relaxed);
-                const auto loopEndVal = loopEnd.load(std::memory_order_relaxed);
-                if (loopEndVal > loopStartVal && prevPos < loopEndVal && newPos >= loopEndVal)
-                    position.store(loopStartVal, std::memory_order_relaxed);
-            }
+                // Real-time export: record the master output into the capture
+                // ring and stop the transport exactly at the export end (the
+                // final block is trimmed to the range). No loop wrap — the
+                // export range is linear even with the loop enabled — and no
+                // timeline-end stop: the export end always precedes it.
+                if (realTimeExportCancel.load(std::memory_order_relaxed))
+                    playing.store(false, std::memory_order_relaxed);
 
-            // Stop at the end of the timeline: the visible range ends at the
-            // project end (duration or last clip — whichever is later) plus a
-            // one-minute tail (Engine::timelineTailSeconds), so the playhead
-            // must not run past it. Derived from the immutable snapshot +
-            // the pushed project duration, so clip edits need no sync. Never
-            // call stop() here: it resets the position and logs, both
-            // forbidden on the audio thread — two atomic stores suffice.
-            juce::int64 timelineEnd = projectDuration.load(std::memory_order_relaxed);
-            if (auto* array = audioTrackArray.load(std::memory_order_acquire))
-                for (auto* track : array->tracks)
-                    if (const auto* list = track->getAudioClips())
-                        for (const auto& clip : list->clips)
-                            timelineEnd = juce::jmax(timelineEnd,
-                                                     clip.startTime + clip.length);
-            if (timelineEnd > 0)
-            {
-                timelineEnd += (juce::int64) (getEffectiveSampleRate()
-                                              * timelineTailSeconds);
-                const auto pos = position.load(std::memory_order_relaxed);
-                if (pos >= timelineEnd)
+                const auto exportEnd = realTimeExportEnd.load(std::memory_order_relaxed);
+                const auto recordSamples = newPos >= exportEnd
+                                               ? juce::jmax<juce::int64>(0, exportEnd - prevPos)
+                                               : (juce::int64) samples;
+                if (recordSamples > 0)
+                    writeRealTimeCaptureBlock(*capture, buffer, (int) recordSamples);
+                if (newPos >= exportEnd)
                 {
-                    // Freeze the playhead at the end (not reset to 0).
-                    position.store(timelineEnd, std::memory_order_relaxed);
+                    position.store(exportEnd, std::memory_order_relaxed);
                     playing.store(false, std::memory_order_relaxed);
                 }
             }
+            else
+            {
+                // Loop wrap: only an actual crossing of the loop end wraps
+                // back to the start — the playhead must have been inside (or
+                // before) the region, not starting beyond it. A position
+                // manually placed after the loop end therefore plays through
+                // untouched, instead of being yanked back to the loop start on
+                // the first block. Only live playback loops; offline renders
+                // do not wrap.
+                if (loopEnabled.load(std::memory_order_relaxed))
+                {
+                    const auto loopStartVal = loopStart.load(std::memory_order_relaxed);
+                    const auto loopEndVal = loopEnd.load(std::memory_order_relaxed);
+                    if (loopEndVal > loopStartVal && prevPos < loopEndVal && newPos >= loopEndVal)
+                        position.store(loopStartVal, std::memory_order_relaxed);
+                }
+
+                // Stop at the end of the timeline: the visible range ends at
+                // the project end (duration or last clip — whichever is later)
+                // plus a one-minute tail (Engine::timelineTailSeconds), so the
+                // playhead must not run past it. Derived from the immutable
+                // snapshot + the pushed project duration, so clip edits need
+                // no sync. Never call stop() here: it resets the position and
+                // logs, both forbidden on the audio thread — two atomic
+                // stores suffice.
+                juce::int64 timelineEnd = projectDuration.load(std::memory_order_relaxed);
+                if (auto* array = audioTrackArray.load(std::memory_order_acquire))
+                    for (auto* track : array->tracks)
+                        if (const auto* list = track->getAudioClips())
+                            for (const auto& clip : list->clips)
+                                timelineEnd = juce::jmax(timelineEnd,
+                                                         clip.startTime + clip.length);
+                if (timelineEnd > 0)
+                {
+                    timelineEnd += (juce::int64) (getEffectiveSampleRate()
+                                                  * timelineTailSeconds);
+                    const auto pos = position.load(std::memory_order_relaxed);
+                    if (pos >= timelineEnd)
+                    {
+                        // Freeze the playhead at the end (not reset to 0).
+                        position.store(timelineEnd, std::memory_order_relaxed);
+                        playing.store(false, std::memory_order_relaxed);
+                    }
+                }
+            } // !capture (live playback)
         }
 
         // Publish the solo mix state before the next block: any track in solo
@@ -543,10 +722,17 @@ void Engine::audioDeviceIOCallbackWithContext(
 
         if (transportRunning)
         {
-            for (int ch = 0; ch < juce::jmin(graphOuts, numOutputChannels); ++ch)
-                if (outputChannelData[ch] != nullptr)
-                    juce::FloatVectorOperations::copy(outputChannelData[ch],
-                                                      buffer.getReadPointer(ch), samples);
+            // A muted real-time export keeps the device silent while the
+            // master output is still recorded (and the monitor below still
+            // receives it) — the audible and the recorded signals stay
+            // identical by construction.
+            const bool mutedExport = audioRealTimeCapture.load(std::memory_order_relaxed) != nullptr
+                                     && realTimeExportMute.load(std::memory_order_relaxed);
+            if (!mutedExport)
+                for (int ch = 0; ch < juce::jmin(graphOuts, numOutputChannels); ++ch)
+                    if (outputChannelData[ch] != nullptr)
+                        juce::FloatVectorOperations::copy(outputChannelData[ch],
+                                                          buffer.getReadPointer(ch), samples);
 
             // Feed the master-bus output into the shared-memory monitor if
             // enabled.
@@ -612,6 +798,10 @@ void Engine::timerCallback()
             delete arr;
         retiredTrackArrays.clear();
     }
+
+    if (retiredRealTimeCapture != nullptr
+        && blockCount >= realTimeCaptureRetireAfterBlock.load(std::memory_order_relaxed))
+        retiredRealTimeCapture.reset();
 
     for (auto& track : tracks)
         track->flushRetired(blockCount);

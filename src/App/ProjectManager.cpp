@@ -1014,12 +1014,19 @@ juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOpt
         file.getFileNameWithoutExtension() + ".render.wav");
     engine.setPosition(renderStart);
     // The render dominates the export time; report it as 0..95% and let the
-    // re-encode below finish at 100%.
-    const auto renderResult = engine.renderToFile(
-        renderTemp, numSamples,
-        progress != nullptr
-            ? std::function<bool(double)>([&progress](double p) { return progress(0.95 * p); })
-            : std::function<bool(double)>{});
+    // re-encode below finish at 100%. Real-time export plays the project
+    // through the device (optionally muted) while recording it.
+    const auto renderResult = options.realTime
+        ? engine.renderToFileRealTime(
+              renderTemp, numSamples, options.muteOutput,
+              progress != nullptr
+                  ? std::function<bool(double)>([&progress](double p) { return progress(0.95 * p); })
+                  : std::function<bool(double)>{})
+        : engine.renderToFile(
+              renderTemp, numSamples,
+              progress != nullptr
+                  ? std::function<bool(double)>([&progress](double p) { return progress(0.95 * p); })
+                  : std::function<bool(double)>{});
     if (renderResult.failed())
     {
         renderTemp.deleteFile();

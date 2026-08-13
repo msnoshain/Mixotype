@@ -90,6 +90,8 @@ public:
         bool useLoopRange = false;        // render loopStart..loopEnd instead
         int bitDepth = 0;                 // 16/24/32; 0 = project bit depth
         double sampleRate = 0.0;          // 0 = project sample rate
+        bool realTime = false;            // play through the device while recording
+        bool muteOutput = false;          // real-time only: keep the device silent
     };
     // Offline bounce with the given options (bit depth 16/24/32; the target
     // sample rate is resampled from the rendered playback-rate audio). No

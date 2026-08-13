@@ -31,9 +31,11 @@ private:
 
         ExportDialog& owner;
         juce::Label fileLabel, rangeLabel, bitDepthLabel, sampleRateLabel;
+        juce::Label exportModeLabel, monitoringLabel;
         juce::TextEditor fileEditor;
         juce::TextButton browseButton, exportButton, cancelButton;
         juce::ComboBox rangeBox, bitDepthBox, sampleRateBox;
+        juce::ToggleButton realTimeCheck, muteCheck; // §5.2b checkboxes
     };
 
     int projectBitDepth = 32;

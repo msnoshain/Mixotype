@@ -62,6 +62,31 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
     sampleRateBox.setSelectedId(owner.followProjectRateId);
     addAndMakeVisible(sampleRateBox);
 
+    // --- Export mode row ---
+    // Offline (the default, renders without playing) vs. real-time (the
+    // project plays through the device while the master output is recorded).
+    exportModeLabel.setText("Export Mode", juce::dontSendNotification);
+    UiHelpers::styleFormLabel(exportModeLabel);
+    addAndMakeVisible(exportModeLabel);
+
+    realTimeCheck.setName("CheckBox"); // opt into the checkbox style (§5.2b)
+    realTimeCheck.setButtonText("Real-time export");
+    realTimeCheck.setTooltip("Plays the project through the audio device while recording "
+                             "the master output; matches live playback (slower than offline).");
+    realTimeCheck.onStateChange = [this] { muteCheck.setEnabled(realTimeCheck.getToggleState()); };
+    addAndMakeVisible(realTimeCheck);
+
+    // --- Monitoring row (real-time only) ---
+    monitoringLabel.setText("Monitoring", juce::dontSendNotification);
+    UiHelpers::styleFormLabel(monitoringLabel);
+    addAndMakeVisible(monitoringLabel);
+
+    muteCheck.setName("CheckBox");
+    muteCheck.setButtonText("Mute output during export");
+    muteCheck.setTooltip("Keeps the device silent while a real-time export records the mix.");
+    muteCheck.setEnabled(false); // only meaningful in real-time mode
+    addAndMakeVisible(muteCheck);
+
     // --- Buttons ---
     cancelButton.setButtonText("Cancel");
     cancelButton.onClick = [this] { owner.confirmOrCancel(false); };
@@ -94,6 +119,8 @@ void ExportDialog::Form::resized()
     y = UiHelpers::layoutFormRow(area, y, rangeLabel, rangeBox);
     y = UiHelpers::layoutFormRow(area, y, bitDepthLabel, bitDepthBox);
     y = UiHelpers::layoutFormRow(area, y, sampleRateLabel, sampleRateBox);
+    y = UiHelpers::layoutFormRow(area, y, exportModeLabel, realTimeCheck);
+    y = UiHelpers::layoutFormRow(area, y, monitoringLabel, muteCheck);
 
     const int buttonY = area.getBottom() - 30;
     cancelButton.setBounds(area.getRight() - 170, buttonY, 80, 28);
@@ -169,6 +196,8 @@ void ExportDialog::confirmOrCancel(bool confirm)
     // the project rate (ProjectManager::exportAudio resolves it).
     const int rateId = form.sampleRateBox.getSelectedId();
     options.sampleRate = rateId > 0 ? (double) rateId : 0.0;
+    options.realTime = form.realTimeCheck.getToggleState();
+    options.muteOutput = form.muteCheck.getToggleState();
 
     if (onExportCallback != nullptr)
         onExportCallback(juce::File(path), options);
