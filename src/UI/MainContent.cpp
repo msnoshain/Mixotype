@@ -52,14 +52,22 @@ namespace
                     // throttle state lives here, so the queued lambdas capture
                     // only the progress value — never this object (a callback
                     // still queued when the app quits must not dangle).
+                    // Returning false aborts the render; the dialog's status
+                    // line already says "Cancelling...".
+                    if (ProgressDialog::isCancelRequested())
+                        return false;
                     const auto now = juce::Time::getMillisecondCounter();
                     if (now - lastProgressUpdate.load() < 80)
-                        return;
+                        return true;
                     lastProgressUpdate.store(now);
                     juce::MessageManager::callAsync([progress]
                     {
-                        ProgressDialog::update("Export", "Exporting audio...", progress);
+                        // An update queued before the cancel click must not
+                        // overwrite the "Cancelling..." status line.
+                        if (!ProgressDialog::isCancelRequested())
+                            ProgressDialog::update("Export", "Exporting audio...", progress);
                     });
+                    return true;
                 });
 
             // Completion on the message thread; the callback carries its own
@@ -830,7 +838,7 @@ void MainContent::exportAudioAction()
             // come back via callAsync; the SafePointer in the completion
             // callback guards a quit that happens mid-export (the destructor
             // joins the worker, see above).
-            ProgressDialog::show("Export", "Exporting audio...");
+            ProgressDialog::show("Export", "Exporting audio...", true); // cancellable
             // Hoisted to a local: `this` inside the nested lambda's capture
             // initialiser resolves to the enclosing lambda's closure, not to
             // MainContent (MSVC C2440), so the SafePointer is built here.
@@ -842,9 +850,17 @@ void MainContent::exportAudioAction()
                     if (owner == nullptr)
                         return; // the app quit while the export was running
                     if (error.failed())
-                        owner->showError(error);
+                    {
+                        // A user-initiated cancel is not an error: the export
+                        // already removed its temporary files, so just close
+                        // the window without alarming the user.
+                        if (!ProgressDialog::isCancelRequested())
+                            owner->showError(error);
+                    }
                     else
+                    {
                         MIXO_LOG("project: exported " << target.getFullPathName());
+                    }
                     ProgressDialog::dismiss();
                     owner->exportDialog.reset();
                 });

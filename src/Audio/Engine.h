@@ -265,8 +265,13 @@ public:
     // given) is called from the rendering thread once per block with the
     // fraction 0..1; it must be cheap (no UI work — callAsync to the message
     // thread when driving a progress window).
+    // Offline render of numSamples to a float32 WAV at the playback sample
+    // rate; requires a stopped transport (the rendering flag isolates the
+    // device callback). `progress` (if given) is called once per block from
+    // this thread with 0..1 — returning false aborts the render (the caller
+    // cleans up the partial file, e.g. a user-cancelled export).
     juce::Result renderToFile(const juce::File& file, juce::int64 numSamples,
-                              const std::function<void(double)>& progress = {});
+                              const std::function<bool(double)>& progress = {});
 
     // AudioIODeviceCallback
     void audioDeviceIOCallbackWithContext(const float* const* inputChannelData,

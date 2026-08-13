@@ -406,24 +406,25 @@
 
 ### 5.13d 进度对话框（ProgressDialog）
 
-工程打开加载插件与导出音频时显示进度的**模态弹窗**（`src/UI/Windows/ProgressDialog.h/cpp`，`ChromeWindowBase` 子类）。标题栏与 PluginWindow 同构（24px、无产品图标），**没有关闭按钮**——运行中的操作拥有窗口生命周期，用户不可提前关闭；**模态**——打开期间其他窗口不可交互，同时充当"操作进行中"守卫。
+工程打开加载插件与导出音频时显示进度的**模态弹窗**（`src/UI/Windows/ProgressDialog.h/cpp`，`ChromeWindowBase` 子类）。标题栏与 PluginWindow 同构（24px、无产品图标），**没有关闭按钮**——运行中的操作拥有窗口生命周期，用户不可提前关闭（唯一例外：**导出窗口的取消按钮**，见下）；**模态**——打开期间其他窗口不可交互，同时充当"操作进行中"守卫。
 
 | 属性 | 值 |
 |------|-----|
 | 标题栏高度 | **24px** 固定（同 PluginWindow，`ProgressDialog::titleBarHeight`） |
 | 标题栏内容 | **无产品图标**；左侧主题色加粗 "Mixotype" 品牌字 + 窗口标题（等宽 14px、`--text-secondary`，超宽截断）——同 PluginWindow（§5.13b），绘制在 `MixotypeLookAndFeel::drawDocumentWindowTitleBar`（§9.2） |
 | 标题栏按钮 | **无**（`requiredButtons = 0`，无关闭按钮） |
-| 窗口 | 固定 360×104、不可缩放（无缩放手柄）、主窗体内居中 |
+| 窗口 | 固定 360 宽、不可缩放（无缩放手柄）、主窗体内居中；高度 104px（无取消按钮）或 **136px**（导出窗口，多出取消按钮行） |
 | 内容底 | `--bg-elevated`（同消息对话框）；内边距 20px（`--space-5`） |
 | 第一行 | 状态文本：等宽 15px（`--text-base`）`--text-primary` 左对齐（`statusLabel`） |
 | 第二行 | 进度条：8px 高、3px 圆角（`--radius-md`），`--bg-surface` 轨道 + `--accent` 90% 填充（同滑杆填充手法 §5.4）——`juce::ProgressBar` 线性样式，绘制在 `MixotypeLookAndFeel::drawProgressBar`（§9.2），数值由进度条自身 30ms 定时器轮询刷新 |
+| 取消按钮 | **仅导出窗口**（`show` 传 `cancellable = true`）：进度条下方第三行**右下角** TextButton "Cancel"（72×24px，§5.1 规格）；点击置起取消标志（`ProgressDialog::isCancelRequested`——运行操作所在线程每 block 轮询，中断渲染并删除临时文件）、按钮禁用、状态文本切换为 "Cancelling..."；中断后窗口由导出控制器关闭，用户取消不算错误、不弹错误框 |
 | 模态 | **是**（`enterModalState`，同消息对话框） |
-| 生命周期 | **fire-and-forget 单例**（消息线程）：`show(title, text)` 打开（标题不同则替换当前窗口）、`update(title, text, progress)` 更新文本与进度（0..1；仅当打开的窗口标题一致——各控制器只操作自己打开的窗口）、`dismiss(title = "")` 关闭并自销毁（带标题时仅关闭匹配窗口，避免误关其他控制器的窗口）；同一时间最多一个进度窗口 |
+| 生命周期 | **fire-and-forget 单例**（消息线程）：`show(title, text, cancellable = false)` 打开（标题不同则替换当前窗口；新窗口取消标志复位）、`update(title, text, progress)` 更新文本与进度（0..1；仅当打开的窗口标题一致——各控制器只操作自己打开的窗口）、`dismiss(title = "")` 关闭并自销毁（带标题时仅关闭匹配窗口，避免误关其他控制器的窗口）；同一时间最多一个进度窗口 |
 
 使用处（均为消息线程驱动）：
 
-- **工程打开插件加载**："Loading Plugins"——`MainContent` 4Hz 定时器按 `ProjectManager::getPendingPluginCount` 驱动：有骨架待实例化时打开、显示 "Loading plugins (N/M)"、全部就绪自动关闭（首见骨架数记为总进度分母）。
-- **导出音频**："Export"——导出在工作线程执行（消息线程保持响应、进度窗口得以动画），渲染进度与重编码收尾经 `callAsync` 节流回传更新，完成/失败后关闭（进度分段与节流频率见 Architecture.md §4.10）。
+- **工程打开插件加载**："Loading Plugins"——`MainContent` 4Hz 定时器按 `ProjectManager::getPendingPluginCount` 驱动：有骨架待实例化时打开、显示 "Loading plugins (N/M)"、全部就绪自动关闭（首见骨架数记为总进度分母）。**不可取消**——插件实例化中断会留下不完整工程。
+- **导出音频**："Export"——导出在工作线程执行（消息线程保持响应、进度窗口得以动画），渲染进度与重编码收尾经 `callAsync` 节流回传更新，完成/失败/取消后关闭（进度分段与节流频率见 Architecture.md §4.10）；**带取消按钮**——点击中断导出、删除临时渲染文件与未完成的目标文件，关闭窗口不报错误。
 
 实现分工：窗口行为（无按钮标题栏、模态、文本+进度条内容）在 `src/UI/Windows/ProgressDialog.h/cpp`（共享行为在 ChromeWindowBase）；进度条绘制在 `MixotypeLookAndFeel::drawProgressBar`（§9.2）。
 
@@ -779,7 +780,7 @@ Audio / Group / FX 三种可创建轨道类型（`Track::Type`）各配一个 **
 | 工具提示 | `--bg-elevated` 底 + `--border-default` 描边 |
 | 插件编辑器窗口（PluginWindow） | **自定义风格窗体 PluginWindow**，规格见 §5.13b |
 | 混音台浮动窗口（MixerWindow） | **自定义风格窗体 MixerWindow**，规格见 §5.13c |
-| 进度对话框（ProgressDialog） | **自定义风格窗体 ProgressDialog**（无关闭按钮、模态；文本 + 进度条），规格见 §5.13d |
+| 进度对话框（ProgressDialog） | **自定义风格窗体 ProgressDialog**（无关闭按钮、模态；文本 + 进度条；导出窗口可取消——底部 "Cancel" 按钮，规格见 §5.13d） |
 | 启动开屏页（StartupWindow） | 560×340、原生标题栏；控制台文本区等宽 15px、独立深底 `#101018`、无边框；逐行输出启动序列日志 |
 | 新建工程对话框（NewProjectDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 480×330；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px/ComboBox 15px，§8.8）；工程名 TextEditor（§5.8）；位置 Label（surface 底、16px 文字）+ "Browse..." 按钮（目录 FileChooser）；采样率 ComboBox（44.1/48/88.2/96 kHz，预选当前设备率）；位深 ComboBox（16/24/32，默认 24）；拷贝策略 CheckBox（§5.2b "Copy imported audio into the project"，默认勾选）；底部 "Cancel" / "Create"（accent 选中态） |
 | 导出对话框（ExportDialog） | **自定义风格窗体 ChromeWindow**（§5.13）不可缩放 500×320；表单行 = 标签 124px（等宽 16px 主要色）+ 控件（TextEditor 16px，§8.8）；输出文件 TextEditor + "Browse..."（*.wav 保存）；范围 ComboBox（Whole Project / Loop Region，无循环时禁用）；位深 ComboBox（默认工程位深）；采样率 ComboBox（首项 "Project (N Hz)" + 44.1/48/88.2/96 kHz，默认跟随工程）；底部 "Cancel" / "Export"。默认路径 `<工程目录>/Export/<工程名>.wav`（未保存工程 = 用户主目录） |

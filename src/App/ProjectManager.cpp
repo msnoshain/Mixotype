@@ -974,7 +974,7 @@ void ProjectManager::processImport(const PendingImport& job)
 }
 
 juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOptions& options,
-                                         const std::function<void(double)>& progress)
+                                         const std::function<bool(double)>& progress)
 {
     if (engine.isPlaying())
         return juce::Result::fail("Stop transport before rendering");
@@ -1018,8 +1018,8 @@ juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOpt
     const auto renderResult = engine.renderToFile(
         renderTemp, numSamples,
         progress != nullptr
-            ? std::function<void(double)>([&progress](double p) { progress(0.95 * p); })
-            : std::function<void(double)>{});
+            ? std::function<bool(double)>([&progress](double p) { return progress(0.95 * p); })
+            : std::function<bool(double)>{});
     if (renderResult.failed())
     {
         renderTemp.deleteFile();
@@ -1100,6 +1100,17 @@ juce::Result ProjectManager::exportAudio(const juce::File& file, const ExportOpt
             int srcPos = 0, dstPos = 0;
             while (dstPos < outLength)
             {
+                // Cancellation check: the re-encode can be long for big
+                // projects; abort and remove both the partial target and the
+                // temporary render file.
+                if (progress != nullptr
+                    && !progress(0.95 + 0.05 * dstPos / outLength))
+                {
+                    writer.reset(); // close the stream before deleting the file
+                    renderTemp.deleteFile();
+                    file.deleteFile();
+                    return juce::Result::fail("Export cancelled");
+                }
                 const int outChunk = juce::jmin(1024, outLength - dstPos);
                 const int available = rendered.getNumSamples() - srcPos;
                 if (available <= 0)

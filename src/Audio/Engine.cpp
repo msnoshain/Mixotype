@@ -235,7 +235,7 @@ bool Engine::applyCommand(const AudioCommand& cmd)
 // Offline render
 
 juce::Result Engine::renderToFile(const juce::File& file, juce::int64 numSamples,
-                                  const std::function<void(double)>& progress)
+                                  const std::function<bool(double)>& progress)
 {
     if (playing.load())
         return juce::Result::fail("Stop transport before rendering");
@@ -283,8 +283,13 @@ juce::Result Engine::renderToFile(const juce::File& file, juce::int64 numSamples
         position.fetch_add(n);
         rendered += n;
 
-        if (progress != nullptr)
-            progress(rendered / (double) numSamples);
+        // The callback returns false to abort (e.g. a user-cancelled export);
+        // the partial file is left for the caller to clean up.
+        if (progress != nullptr && !progress(rendered / (double) numSamples))
+        {
+            rendering.store(false);
+            return juce::Result::fail("Export cancelled");
+        }
     }
 
     rendering.store(false);

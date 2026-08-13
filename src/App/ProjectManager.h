@@ -98,11 +98,13 @@ public:
     // inside the enclosing class ("default member initializer required before
     // the end of its enclosing class"). Callers pass explicit options.
     // `progress` (if given) reports 0..1 from the calling thread — the render
-    // phase covers 0..95%, the re-encode finishes at 100%. The UI path runs
-    // the export on a worker thread and forwards this to the progress window
-    // via callAsync; it must be cheap (no UI work).
+    // phase covers 0..95%, the re-encode finishes at 100%. Returning false
+    // cancels the export: the render stops and the temporary render file (and
+    // any partially written target) is deleted. The UI path runs the export on
+    // a worker thread and forwards this to the progress window via callAsync;
+    // it must be cheap (no UI work).
     juce::Result exportAudio(const juce::File& file, const ExportOptions& options,
-                             const std::function<void(double)>& progress = {});
+                             const std::function<bool(double)>& progress = {});
 
     // Imports an audio file as a clip on a track (shared by the UI and the
     // clip.import RPC): when the project has a directory and the source lies

@@ -17,12 +17,20 @@
 //
 // The progress bar is a plain juce::ProgressBar drawn by
 // MixotypeLookAndFeel::drawProgressBar (UiDesign.md §9.2).
+//
+// Cancellation (export window only): show(..., cancellable) adds a Cancel
+// button below the bar. Clicking it latches cancelRequested (a cheap atomic,
+// polled by the worker thread that runs the operation), disables the button
+// and switches the status line to "Cancelling..." — the operation aborts and
+// its controller dismisses the window once it has cleaned up.
 class ProgressDialog : public ChromeWindowBase
 {
 public:
     // Opens a modal progress window (or replaces the open one when its title
-    // differs). text is the initial status line.
-    static void show(const juce::String& title, const juce::String& text);
+    // differs). text is the initial status line. With cancellable, the window
+    // shows a Cancel button (the export window; the plugin-load window stays
+    // non-cancellable).
+    static void show(const juce::String& title, const juce::String& text, bool cancellable = false);
     // Updates the status line and the bar (0..1, clamped) of the open window;
     // no-op when no window is open or it carries a different title — each
     // controller only touches the window it opened (the plugin-load controller
@@ -32,18 +40,24 @@ public:
     // carries that title (a controller can dismiss its own window without
     // stealing another controller's). No-op otherwise.
     static void dismiss(const juce::String& title = {});
+    // True once the Cancel button was clicked on the current window (cleared
+    // when the window is replaced or dismissed). Polled from the worker thread
+    // running the operation — lock-free, must stay cheap.
+    static bool isCancelRequested();
 
     // Title bar height (same as PluginWindow — no icon, just brand + name)
     static constexpr int titleBarHeight = 24;
 
 private:
-    ProgressDialog(const juce::String& title, const juce::String& text);
+    ProgressDialog(const juce::String& title, const juce::String& text, bool cancellable);
     ~ProgressDialog() override;
+
+    static void requestCancel(); // latches the flag (Cancel button, message thread)
 
     class Content : public juce::Component
     {
     public:
-        Content();
+        explicit Content(bool cancellable);
         void setStatusText(const juce::String& text);
         void setProgress(double value);
         void paint(juce::Graphics&) override;
@@ -54,13 +68,18 @@ private:
         double progressValue = 0.0;
         juce::Label statusLabel;
         juce::ProgressBar progressBar; // declared after progressValue: binds to it
+        juce::TextButton cancelButton{"Cancel"}; // export window only
 
         static constexpr int statusLabelHeight = 24;
         static constexpr int progressBarHeight = 8;
+        static constexpr int cancelButtonHeight = 24;
+        static constexpr int cancelButtonWidth = 72;
     };
 
     // The one open dialog; auto-cleared when it deletes itself on dismiss.
     static juce::Component::SafePointer<ProgressDialog> current;
+    // Latched by the Cancel button, read by the running operation's thread.
+    static std::atomic<bool> cancelRequested;
 
     Content content; // declared last: the constructor enters modal state after building it
 

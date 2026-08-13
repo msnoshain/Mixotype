@@ -5,7 +5,7 @@
 // Content (sits below the title bar): the status line on top, the progress
 // bar underneath (elevated dialog background, UiDesign.md §8.5).
 
-ProgressDialog::Content::Content()
+ProgressDialog::Content::Content(bool cancellable)
     : progressBar(progressValue)
 {
     statusLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase));
@@ -16,6 +16,21 @@ ProgressDialog::Content::Content()
     progressBar.setTextToDisplay({}); // the status label carries the text
     progressBar.setStyle(juce::ProgressBar::Style::linear);
     addAndMakeVisible(progressBar);
+
+    if (cancellable)
+    {
+        // Cancel: latch the flag polled by the worker thread (requestCancel),
+        // then disable the button — one click is enough, the operation aborts
+        // within a block. The status line switches to "Cancelling..." so the
+        // user sees the request was registered.
+        cancelButton.onClick = [this]
+        {
+            requestCancel();
+            cancelButton.setEnabled(false);
+            setStatusText("Cancelling...");
+        };
+        addAndMakeVisible(cancelButton);
+    }
 }
 
 void ProgressDialog::Content::setStatusText(const juce::String& text)
@@ -43,24 +58,32 @@ void ProgressDialog::Content::resized()
     statusLabel.setBounds(area.getX(), area.getY(), area.getWidth(), statusLabelHeight);
     progressBar.setBounds(area.getX(), area.getY() + statusLabelHeight + MixotypeLookAndFeel::space2,
                           area.getWidth(), progressBarHeight);
+    if (cancelButton.isVisible())
+        cancelButton.setBounds(area.getRight() - cancelButtonWidth,
+                               progressBar.getBottom() + MixotypeLookAndFeel::space2,
+                               cancelButtonWidth, cancelButtonHeight);
 }
 
 //==============================================================================
 // Dialog
 
 juce::Component::SafePointer<ProgressDialog> ProgressDialog::current;
+std::atomic<bool> ProgressDialog::cancelRequested{false};
 
-void ProgressDialog::show(const juce::String& title, const juce::String& text)
+void ProgressDialog::show(const juce::String& title, const juce::String& text, bool cancellable)
 {
     // Message thread only. The dialog is a singleton: re-showing the same
-    // title keeps the open window, a different title replaces it.
+    // title keeps the open window, a different title replaces it. A fresh
+    // window starts with a clean cancel flag — a stale cancellation from a
+    // previous operation must never kill the next one.
     if (current != nullptr)
     {
         if (current->getName() == title)
             return;
         dismiss();
     }
-    current = new ProgressDialog(title, text);
+    cancelRequested = false;
+    current = new ProgressDialog(title, text, cancellable);
 }
 
 void ProgressDialog::update(const juce::String& title, const juce::String& text, double progress)
@@ -81,6 +104,8 @@ void ProgressDialog::dismiss(const juce::String& title)
     if (title.isNotEmpty() && current->getName() != title)
         return;
 
+    // The window is gone, so no operation is polling the flag any more.
+    cancelRequested = false;
     // Clear the pointer first: exitModalState runs the modal callback, which
     // deletes the window; the guard keeps dismiss() re-entrant.
     auto* dialog = current.getComponent();
@@ -91,15 +116,28 @@ void ProgressDialog::dismiss(const juce::String& title)
         delete dialog;
 }
 
-ProgressDialog::ProgressDialog(const juce::String& title, const juce::String& text)
-    : ChromeWindowBase(title, MixotypeLookAndFeel::backgroundColour, 0) // no close button: the operation owns the lifetime
+void ProgressDialog::requestCancel()
+{
+    cancelRequested = true;
+}
+
+bool ProgressDialog::isCancelRequested()
+{
+    return cancelRequested.load();
+}
+
+ProgressDialog::ProgressDialog(const juce::String& title, const juce::String& text, bool cancellable)
+    : ChromeWindowBase(title, MixotypeLookAndFeel::backgroundColour, 0), // no close button: the operation owns the lifetime
+      content(cancellable)
 {
     setTitleBarHeight(titleBarHeight);
     setResizable(false, false);
     setContentNonOwned(&content, true);
     content.setStatusText(text);
-    setSize(360, 104);
-    centreWithSize(360, 104);
+    // The cancellable variant (export) adds a Cancel button row below the bar.
+    const int height = cancellable ? 136 : 104;
+    setSize(360, height);
+    centreWithSize(360, height);
     setVisible(true);
 
     // Modal: blocks the other windows (the operation must not be interrupted);
