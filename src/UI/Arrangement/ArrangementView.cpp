@@ -483,10 +483,10 @@ void ArrangementView::paint(juce::Graphics& g)
                 // plus a little overshoot is all the preview needs.
                 const float viewOvershoot = (float) content.getWidth() + 40.0f;
                 auto skeleton = juce::Rectangle<float>(
-                    startX, (float) laneRect.getY() + 8,
+                    startX, (float) laneRect.getY() + clipInset,
                     juce::jmin(viewOvershoot,
                                juce::jmax(2.0f, (float) dragLengths[i] * (float) samplesPerPixel)),
-                    (float) laneRect.getHeight() - 16);
+                    (float) laneRect.getHeight() - 2 * clipInset);
 
                 const bool isNewTrack = lane >= (int) tracks.size();
                 g.setColour((isNewTrack ? MixotypeLookAndFeel::accentColour

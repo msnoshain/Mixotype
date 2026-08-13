@@ -222,6 +222,7 @@ private:
     static constexpr float pointHitTolerance = 7.0f; // automation point / clip-edge grab radius
     static constexpr float clipEdgeHitTolerance = 3.0f; // clip body hit zone beyond the edges
     static constexpr float automationMargin = 8.0f;  // envelope inset inside a lane
+    static constexpr float clipInset = 4.0f;         // clip top/bottom inset inside a lane (UiDesign.md §8.1)
     static constexpr float followMargin = 0.8f;      // auto-follow: playhead must stay left of this
     static constexpr int heightStripLabelHeight = 34; // "Height" label area (prototype .height-label 34px)
 

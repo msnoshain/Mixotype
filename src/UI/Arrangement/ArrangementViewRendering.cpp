@@ -293,15 +293,15 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
     const auto laneRect = laneRectFor(lane, content);
     const auto& colors = track.getColors();
 
-    // Clip (prototype .clip): 8px inset top and bottom, 2px rounded corners,
+    // Clip (prototype .clip): 4px inset top and bottom, 2px rounded corners,
     // 1px semi-transparent white border; theme-coloured border when selected.
     // The fill is translucent so the vertical grid lines behind the clip stay
     // readable (UiDesign.md §8.1); the opaque waveform lines above still
     // carry the audio content.
     const auto xRange = clipXRange(clip);
-    auto clipRect = juce::Rectangle<float>(xRange.getStart(), (float) laneRect.getY() + 8,
+    auto clipRect = juce::Rectangle<float>(xRange.getStart(), (float) laneRect.getY() + clipInset,
                                            juce::jmax(1.0f, xRange.getLength()),
-                                           (float) laneRect.getHeight() - 16);
+                                           (float) laneRect.getHeight() - 2 * clipInset);
 
     const bool isSelected = isClipSelected(track.getId(), clipIndex);
     // Automation edit mode (a parameter is selected for this track): clips
