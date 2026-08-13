@@ -5,7 +5,7 @@
 > 一款为 AI 混音时代打造的数字音频工作站。AI agent 通过实时控制接口像专业混音师一样操作混音，实时聆听结果并不断迭代，直到声音满意——而你始终掌控全局，与 AI 在同一工程上并肩工作。🎵
 
 <p align="center">
-  <img src="logo.png" alt="Mixotype 图标" width="200"/>
+  <img src="assets/logo.png" alt="Mixotype 图标" width="200"/>
 </p>
 
 ---
@@ -36,6 +36,12 @@ Mixotype 从根上回答这两个问题：给 AI 一个真实、可感知、实�
 - 🧑‍🎤 **人机同台协作**——同一工程、同一撤销历史、两种工作方式，互不覆盖
 - 📦 **工程管理**——便携工程目录、快照式撤销/重做、离线导出 WAV
 - 🎨 **完整图形界面**——深色主题：编排视图、dB 对数刻度推子与电平表的混音台、插件浏览器、走带栏
+
+## 📸 界面预览
+
+<p align="center">
+  <img src="assets/screenshots/main-ui.png" alt="Mixotype 主界面"/>
+</p>
 
 ## 🚀 快速开始
 

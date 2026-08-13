@@ -5,7 +5,7 @@
 > A digital audio workstation built for the age of AI-assisted mixing. An AI agent drives the mixer through a live control interface, listens to the result in real time, and iterates until the mix feels right — while you stay in control, working on the same project side by side. 🎵
 
 <p align="center">
-  <img src="logo.png" alt="Mixotype logo" width="200"/>
+  <img src="assets/logo.png" alt="Mixotype logo" width="200"/>
 </p>
 
 ---
@@ -36,6 +36,12 @@ Mixotype answers both at the root: AI gets a real, observable, real-time workspa
 - 🧑‍🎤 **Human–AI collaboration** — one project, one undo history, two ways of working; nothing overwrites each other
 - 📦 **Project management** — portable project folders, snapshot undo/redo, offline export to WAV
 - 🎨 **Complete human UI** — a dark-themed interface: arrangement view, mixer with dB-scale faders and meters, plugin browser, transport bar
+
+## 📸 Screenshots
+
+<p align="center">
+  <img src="assets/screenshots/main-ui.png" alt="Mixotype main interface"/>
+</p>
 
 ## 🚀 Getting started
 

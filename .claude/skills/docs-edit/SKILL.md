@@ -58,5 +58,6 @@ description: 编辑 Mixotype 项目文档（docs/ 文档体系）的规范流程
 | UI 实现偏离了规范（用户明确要求的改法） | 把当前标准并入 UiDesign.md 规范正文（标准 + 现在时理由），规范正文即目标态；不新增差异记录条目 |
 | 新增 RPC 方法 | 先在 ControlApi.md 定案（✅/➕ 标记、参数表、错误码），再实现代码 |
 | 文档引用了不存在的文件 | 修正引用路径或删除；改名时全仓库 grep 同步（含源码注释） |
+| README/文档需要插图（截图、logo） | 图片统一放 `assets/`：logo 直接放 `assets/`，截图放 `assets/screenshots/`（英文命名，如 `main-ui.png`）；README 用相对路径引用（`assets/screenshots/main-ui.png`）。注意区分 `src/Assets/`——那是构建期应用资源（产品图标），README 展示用 logo 是 `assets/logo.png` |
 | 写新文档 | 放进 docs/，Title Case 命名，头部注明"本文档的权威性与配套文档"，在 Agents.md §9 决策表中登记 |
 | 清理/整理文档（去重、删除历史措辞） | 用 **docs-clean** 技能（本技能管编辑规范，清理流程见该技能） |
