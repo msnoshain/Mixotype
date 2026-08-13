@@ -213,21 +213,9 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
 
     // Transport-bar panel toggles: MainContent owns the visibility flags and
     // re-lays out when they flip; the buttons project the flags back at 30 Hz.
-    transportBar.onMixerVisibleChanged = [this](bool visible)
-    {
-        if (mixerFloating)
-        {
-            // Floating: the toggle reads "visible" (the mixer IS visible, in
-            // its own window); switching it off closes the window and hides
-            // the mixer (same path as the window's close / hide buttons).
-            // Toggling on is a no-op — there is nothing to re-show.
-            if (! visible)
-                closeMixerWindow(true);
-            return;
-        }
-        mixerVisible = visible;
-        resized();
-    };
+    // The mixer toggle and the mixer header's close button share one path
+    // (setMixerVisible), so hiding via either stays in sync.
+    transportBar.onMixerVisibleChanged = [this](bool visible) { setMixerVisible(visible); };
     transportBar.queryMixerVisible = [this] { return mixerVisible || mixerFloating; };
     transportBar.onBrowserVisibleChanged = [this](bool visible)
     {
@@ -239,6 +227,9 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
     // Mixer header undock button: pops the mixer out of the bottom bar into a
     // floating always-on-top window (UiDesign.md §5.13c).
     mixerPanel.onUndockRequested = [this] { floatMixerWindow(); };
+    // Mixer header close button: hides the mixer — the same path as the
+    // transport-bar mixer toggle (UiDesign.md §6.6).
+    mixerPanel.onCloseRequested = [this] { setMixerVisible(false); };
 
     // Welcome page: the New/Open buttons run the same file actions as the menu.
     welcomePage.onNewProject = [this] { newProjectAction(); };
@@ -551,15 +542,32 @@ void MainContent::updateLayoutForProjectState()
 //==============================================================================
 // Floating mixer window (UiDesign.md §5.13c)
 
+// Shows/hides the mixer panel — the single path shared by the transport-bar
+// mixer toggle and the mixer header's close button. Floating: the toggle
+// reads "visible" (the mixer IS visible, in its own window); hiding closes
+// the window (same path as the window's close button). Showing while
+// floating is a no-op — there is nothing to re-show.
+void MainContent::setMixerVisible(bool visible)
+{
+    if (mixerFloating)
+    {
+        if (! visible)
+            closeMixerWindow(true);
+        return;
+    }
+    mixerVisible = visible;
+    resized();
+}
+
 void MainContent::floatMixerWindow()
 {
     if (mixerWindow != nullptr || ! projectManager.isProjectOpen())
         return; // already floating, or no DAW state to float from
 
     mixerFloating = true;
-    // The header undock button is a dead affordance while floating; the
-    // window's own title bar carries the dock / hide buttons.
-    mixerPanel.setUndockButtonVisible(false);
+    // The header undock/close buttons are dead affordances while floating;
+    // the window's own title bar carries the dock / hide buttons.
+    mixerPanel.setHeaderButtonsVisible(false);
     // The window reparents the panel into its content (setContentNonOwned).
     // Down-left arrow: dock back to the bottom bar; close: hide the mixer.
     mixerWindow = std::make_unique<MixerWindow>(
@@ -580,7 +588,7 @@ void MainContent::closeMixerWindow(bool hidePanel)
         mixerPanel.setMixerHeight(content->getHeight());
 
     mixerFloating = false;
-    mixerPanel.setUndockButtonVisible(true);
+    mixerPanel.setHeaderButtonsVisible(true);
     addAndMakeVisible(mixerPanel); // reparent the panel back into this layout
     mixerWindow.reset();           // the window does not own the panel
     if (hidePanel)

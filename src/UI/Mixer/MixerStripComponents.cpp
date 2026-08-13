@@ -487,6 +487,23 @@ void MixerPanel::UndockButton::paintButton(juce::Graphics& g, bool isOver, bool 
     g.drawLine(cx + side * 0.5f, cy - side * 0.5f, cx + side * 0.18f, cy - side * 0.5f, 1.5f);
 }
 
+MixerPanel::CloseButton::CloseButton()
+    : juce::Button("close")
+{
+}
+
+void MixerPanel::CloseButton::paintButton(juce::Graphics& g, bool isOver, bool isDown)
+{
+    // Header close button (UiDesign.md §6.6): background-less — only the X
+    // cross, accent-coloured on hover/press (no background tint).
+    const auto side = jmin(getWidth(), getHeight()) * 0.42f;
+    const auto cx = getWidth() * 0.5f, cy = getHeight() * 0.5f;
+    g.setColour((isOver || isDown) ? MixotypeLookAndFeel::accentColour
+                                   : MixotypeLookAndFeel::textSecondary);
+    g.drawLine(cx - side * 0.5f, cy - side * 0.5f, cx + side * 0.5f, cy + side * 0.5f, 1.5f);
+    g.drawLine(cx + side * 0.5f, cy - side * 0.5f, cx - side * 0.5f, cy + side * 0.5f, 1.5f);
+}
+
 void MixerPanel::AddButton::paintButton(juce::Graphics& g, bool isOver, bool)
 {
     // Add button (prototype .section-add-btn): 16×16; hover background +

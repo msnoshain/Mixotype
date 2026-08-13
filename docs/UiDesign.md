@@ -401,7 +401,7 @@
 | 交互 | 标题栏拖动移动、四边/四角拖拽缩放（`ChromeWindowBase`，最小 320×240）；首次打开为固定适中尺寸 **720×420**，在主窗体内居中；关闭（X）经 `callAsync` 回调把面板重挂载回主窗体布局、隐藏混音台并销毁窗口（同走带栏开关；重新显示经走带栏开关停靠回底部栏）；左下箭头经同一延迟回调把面板重挂载回主窗体布局、以窗口当前高度停靠回底部栏并销毁窗口 |
 | 内容 | 停靠的 `MixerPanel`（含其 24px 标题行）填充窗口标题栏以下区域 |
 
-实现分工：窗口特定行为（标题、按钮组、任务栏标志、按键转发、停靠按钮定位）在 `src/UI/Windows/MixerWindow.h/cpp`；`MixerPanel` 标题行弹出按钮（`MixerPanel::UndockButton`）经 `onUndockRequested` 回调交给 `MainContent::floatMixerWindow` 创建窗口、`MainContent::closeMixerWindow(hidePanel)` 回收（左下箭头传 false = 停靠、关闭按钮与走带栏开关传 true = 隐藏）；浮动期间弹出按钮隐藏（窗口标题栏已有停靠按钮）、底部栏区域归编排视图。浮动为瞬时 UI 状态（非工程状态、不持久化）：关闭工程回到欢迎页前先停靠回底部栏；走带栏混音台开关在浮动时读作"已开"，切换关闭与窗口关闭按钮同路径（隐藏混音台）。
+实现分工：窗口特定行为（标题、按钮组、任务栏标志、按键转发、停靠按钮定位）在 `src/UI/Windows/MixerWindow.h/cpp`；`MixerPanel` 标题行按钮（`MixerPanel::UndockButton` 弹出 / `MixerPanel::CloseButton` 关闭）经 `onUndockRequested`/`onCloseRequested` 回调交给 `MainContent`：弹出经 `MainContent::floatMixerWindow` 创建窗口、关闭经 `MainContent::setMixerVisible(false)` 隐藏（与走带栏开关同路径）、`MainContent::closeMixerWindow(hidePanel)` 回收浮动窗口（左下箭头传 false = 停靠、关闭按钮与走带栏开关传 true = 隐藏）；浮动期间标题行两按钮隐藏（窗口标题栏已有停靠/关闭按钮）、底部栏区域归编排视图。浮动为瞬时 UI 状态（非工程状态、不持久化）：关闭工程回到欢迎页前先停靠回底部栏；走带栏混音台开关在浮动时读作"已开"，切换关闭与窗口关闭按钮同路径（隐藏混音台）。
 
 ### 5.13d 进度对话框（ProgressDialog）
 
@@ -527,7 +527,7 @@ Lane 高度范围 36-320px（统一基高，逐轨道高度经轨道列表 borde
 | Master POST 区域 | 拉伸填满 | 可拖拽分配 | **与普通通道 Send 区同位**：位于 Insert 区之下、M/S 之上，前后各一条分割条（insert 分割条在 pre/post 间互分；post 分割条在 post 与推子间互分） |
 | **通道条间分隔线** | 1px | `--divider` | **相邻通道条之间**：条间 4px 空隙居中 1px 竖线（自条顶 24px 下至条底），空白区（轨道少、条未排满）不画 |
 
-**面板标题行**：顶部 **24px**——左侧 "MIXER"（等宽 14px Bold、`--text-secondary`）+ 底部 1px `--divider` 分隔线；**右侧无背景弹出按钮**（`MixerPanel::UndockButton`：20×20、右上箭头 ↗ 1.5px 描边、常态 `--text-secondary`、悬停/按下 `--accent`，悬停提示 "Undock Mixer"）——点击把混音台弹出为浮动窗口（§5.13c）；浮动期间按钮隐藏（窗口标题栏已有停靠/关闭按钮）。
+**面板标题行**：顶部 **24px**——左侧 "MIXER"（等宽 14px Bold、`--text-secondary`）+ 底部 1px `--divider` 分隔线；**右侧无背景按钮对**（20×20、右对齐、间距 4px，常态 `--text-secondary`、悬停/按下 `--accent`，无背景）——最右为**关闭按钮**（`MixerPanel::CloseButton`：X 形两条 45° 对角线、1.5px 描边，悬停提示 "Hide Mixer"）——点击隐藏混音台（与走带栏混音台开关同路径，§6.9）；其左为**弹出按钮**（`MixerPanel::UndockButton`：右上箭头 ↗ 1.5px 描边、悬停提示 "Undock Mixer"）——点击把混音台弹出为浮动窗口（§5.13c）；浮动期间两按钮隐藏（窗口标题栏已有停靠/关闭按钮）。
 
 **空白处右键 = 添加音轨菜单**（`MixerPanel::mouseDown`）：**轨道条区未排满的留白**（strips 容器空白处，经 `stripsContainer.addMouseListener(this, false)` 转发——JUCE 鼠标事件只送达最深命中组件，不向父链冒泡）右键弹出 **Add Audio Track / Add Group Track / Add FX Track**，选择后新建对应类型轨道并立即重建条（30Hz 同步亦会捕捉新轨）；**面板标题行与轨道条内均不触发**——标题行无处理器、各条及其子控件处理自己的点击。菜单内容与轨道创建逻辑**共用一处定义**（`UiHelpers::showAddTrackMenu`，内含 `addTrackMenuItems`/`createTrackFromMenuResult`）——与轨道列表空白处菜单（§6.4）及行/通道条菜单同源。
 
@@ -614,7 +614,7 @@ Pan 示数行 20px
 - Play/Pause/Stop/Loop：**纯图形方形按钮 32×32px**（无文字；图标画布 10×12，按按钮高度 50% 等比缩放居中，Loop 环形箭头描边随缩放），Loop 为 toggle（激活 `--accent`）；悬停提示功能名。**Loop 按钮仅在存在有效循环范围（`loopEnd > loopStart`）时可用**——创建范围后激活、无范围时禁用（surface 底 + `--text-tertiary` 图标）；点击切换 loop 激活状态（播放是否受范围限制，**不清除范围**）
 - BPM 组：标签 40px + BpmSpinBox 78px（§5.11，28px 高垂直居中）
 - 位置显示：右侧 160px、等宽 18px Bold、右对齐、可双击编辑
-- **面板开关**（右缘固定，距右边 8px、两钮间距 8px；与居中播放组互不重叠）：混音台（下边栏）与插件浏览器（右边栏）各一个 **32×32px 方形 toggle**（与播放按钮同尺寸同状态样式）；图标为**矩形 + 按停靠边填充条**的矢量形（§7.1：混音台 = 矩形框 + 底部填充条，浏览器 = 矩形框 + 右侧填充条）；**面板打开 = 按钮激活高亮（`--accent`），关闭 = 常态**（图标色随状态：常态 `--text-primary`、激活 `--text-on-accent`）；悬停提示 "Show Mixer" / "Show Plugin Browser"。可见性为 UI 偏好（非工程状态）：面板隐藏时其区域归编排视图、宽度/高度记忆，重新打开恢复；跨工程开/关保留
+- **面板开关**（右缘固定，距右边 8px、两钮间距 8px；与居中播放组互不重叠）：混音台（下边栏）与插件浏览器（右边栏）各一个 **32×32px 方形 toggle**（与播放按钮同尺寸同状态样式）；图标为**矩形 + 按停靠边填充条**的矢量形（§7.1：混音台 = 矩形框 + 底部填充条，浏览器 = 矩形框 + 右侧填充条）；**面板打开 = 按钮激活高亮（`--accent`），关闭 = 常态**（图标色随状态：常态 `--text-primary`、激活 `--text-on-accent`）；悬停提示 "Show Mixer" / "Show Plugin Browser"。可见性为 UI 偏好（非工程状态）：面板隐藏时其区域归编排视图、宽度/高度记忆，重新打开恢复；跨工程开/关保留。隐藏混音台也可经混音台标题行关闭按钮（§6.6）触发——两处同一条路径（`MainContent::setMixerVisible`），开关按钮状态始终投影一致
 
 走带栏视觉区分：底色 `transportBarColour`（`panelColour` 微亮 8%）+ 上下 1px `--border-default` 边框
 

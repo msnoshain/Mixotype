@@ -30,6 +30,16 @@ MixerPanel::MixerPanel(Engine& e, PluginFactory& pf, ProjectManager& pm)
     };
     addAndMakeVisible(undockButton);
 
+    // Header close button: hides the mixer — the same path as the
+    // transport-bar mixer toggle (MainContent wires the callback).
+    closeButton.setTooltip("Hide Mixer");
+    closeButton.onClick = [this]
+    {
+        if (onCloseRequested != nullptr)
+            onCloseRequested();
+    };
+    addAndMakeVisible(closeButton);
+
     // Track strips scroll horizontally when they overflow the panel; the
     // master strip stays fixed at the right edge (UiDesign.md §6.6).
     stripsViewport.setScrollBarsShown(false, true); // horizontal only
@@ -57,8 +67,11 @@ void MixerPanel::paint(juce::Graphics& g)
     g.fillAll(MixotypeLookAndFeel::panelColour);
     g.setColour(MixotypeLookAndFeel::textSecondary);
     g.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::labelFontSize, juce::Font::bold));
+    // The text rect ends where the header's two buttons start (close + undock,
+    // right-aligned with the same 4px margins).
+    const int headerButtonRowW = 2 * (undockButtonSize + MixotypeLookAndFeel::space1);
     g.drawText("MIXER", juce::Rectangle<int>(MixotypeLookAndFeel::space3, 4,
-                                             getWidth() - 16, 16),
+                                             getWidth() - headerButtonRowW, 16),
                juce::Justification::centredLeft);
     g.setColour(MixotypeLookAndFeel::dividerColour);
     g.fillRect(0, 23, getWidth(), 1);
@@ -95,9 +108,11 @@ void MixerPanel::resized()
     auto area = getLocalBounds();
     area.removeFromTop(24);
 
-    // Header undock button: right-aligned in the 24px header row (UiDesign.md
-    // §5.13c).
-    undockButton.setBounds(getWidth() - undockButtonSize - MixotypeLookAndFeel::space1,
+    // Header close / undock buttons: right-aligned in the 24px header row —
+    // close at the right edge, undock to its left (UiDesign.md §5.13c/§6.6).
+    closeButton.setBounds(getWidth() - undockButtonSize - MixotypeLookAndFeel::space1,
+                          2, undockButtonSize, undockButtonSize);
+    undockButton.setBounds(closeButton.getX() - undockButtonSize - MixotypeLookAndFeel::space1,
                            2, undockButtonSize, undockButtonSize);
 
     // Master strip fixed at the right edge; the track strips scroll in the
@@ -226,9 +241,10 @@ int MixerPanel::getMixerHeight() const
     return mixerHeight;
 }
 
-void MixerPanel::setUndockButtonVisible(bool visible)
+void MixerPanel::setHeaderButtonsVisible(bool visible)
 {
     undockButton.setVisible(visible);
+    closeButton.setVisible(visible);
 }
 
 void MixerPanel::setSelectedTrack(int trackId)

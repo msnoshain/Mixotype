@@ -84,13 +84,18 @@ public:
     static constexpr int minMixerHeight = 300;
     static constexpr int maxMixerHeight = 800;
 
-    // Shows/hides the header's undock button. While the mixer is floating in
-    // its own window (MainContent) the button would be a dead affordance, so
-    // the host hides it and restores it on re-dock (UiDesign.md §5.13c).
-    void setUndockButtonVisible(bool visible);
+    // Shows/hides the header's undock and close buttons. While the mixer is
+    // floating in its own window (MainContent) both would be dead
+    // affordances — the window's title bar carries the dock / hide buttons —
+    // so the host hides them and restores them on re-dock (UiDesign.md
+    // §5.13c).
+    void setHeaderButtonsVisible(bool visible);
     // Called when the header's undock button is clicked; MainContent pops the
     // mixer out of the bottom bar into a floating MixerWindow.
     std::function<void()> onUndockRequested;
+    // Called when the header's close button is clicked; MainContent hides the
+    // mixer (same path as the transport-bar mixer toggle, UiDesign.md §6.6).
+    std::function<void()> onCloseRequested;
 
 private:
     Engine& engine;
@@ -264,6 +269,16 @@ private:
     {
     public:
         UndockButton();
+        void paintButton(juce::Graphics& g, bool isOver, bool isDown) override;
+    };
+
+    // Header close button (24px mixer header, left of the undock button,
+    // UiDesign.md §6.6): a small background-less X button that hides the
+    // mixer — the same path as the transport-bar mixer toggle.
+    class CloseButton : public juce::Button
+    {
+    public:
+        CloseButton();
         void paintButton(juce::Graphics& g, bool isOver, bool isDown) override;
     };
 
@@ -593,9 +608,11 @@ private:
         juce::Rectangle<int> meterArea;
     };
 
-    // Header undock button (§5.13c): 20×20, right-aligned in the 24px header
-    // row (declared after the class definition above).
+    // Header close / undock buttons (§5.13c/§6.6): 20×20, right-aligned in
+    // the 24px header row — close at the right edge, undock to its left
+    // (declared after the class definitions above).
     UndockButton undockButton;
+    CloseButton closeButton;
     static constexpr int undockButtonSize = 20;
 
     // Track strips scroll horizontally (stripsViewport → stripsContainer →

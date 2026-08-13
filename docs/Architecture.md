@@ -126,7 +126,7 @@ src/
 │   │   ├── ArrangementViewAutomationEditing.cpp # 自动化曲线编辑（加点/拖点/删点）
 │   │   └── AutomationParamPicker.h/cpp # 自动化参数选择树（基础/插入/发送 三类，CallOutBox 弹出）
 │   ├── Mixer/                    # 混音台
-│   │   ├── MixerPanel.h/cpp      # 面板级：布局（轨道条水平滚动视口 + master 固定右侧）、timer 同步、插件编辑器窗口、发送菜单、插件拖放
+│   │   ├── MixerPanel.h/cpp      # 面板级：布局（轨道条水平滚动视口 + master 固定右侧）、timer 同步、插件编辑器窗口、发送菜单、插件拖放、标题行弹出/关闭按钮（关闭与走带栏开关同路径，UiDesign.md §6.6）
 │   │   ├── MixerStrips.cpp       # TrackStrip/MasterStrip：构建、布局、引擎状态同步、FX 菜单
 │   │   └── MixerStripComponents.cpp # 槽位组件：insert/send 槽、加号按钮、分割条与拖拽
 │   ├── TrackList/                # 左侧轨道列表

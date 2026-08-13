@@ -205,6 +205,11 @@ private:
     // (down-left arrow) and project close pass false, keeping the mixer
     // visible (docked).
     void closeMixerWindow(bool hidePanel);
+    // Shows/hides the mixer panel (docked flag + re-layout, or closing the
+    // floating window when hiding while floating). Shared by the
+    // transport-bar mixer toggle and the mixer header's close button — one
+    // path, so both stay in sync (UiDesign.md §5.13c/§6.6).
+    void setMixerVisible(bool visible);
 
     void newProjectAction();
     void openProjectAction();
