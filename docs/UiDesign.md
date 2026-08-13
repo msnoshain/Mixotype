@@ -374,7 +374,8 @@
 | 标题栏内容 | **无产品图标**（不调 `DocumentWindow::setIcon`）；左侧主题色加粗 "Mixotype" 品牌字 + 窗口标题（等宽 14px、`--text-secondary`、超宽截断）——与 ChromeWindow 同构（§5.13），绘制在 `MixotypeLookAndFeel::drawDocumentWindowTitleBar`（§9.2） |
 | 窗口标题 | **`Insert - <插件名>`**（插件实例的编辑器窗口命名规则） |
 | 标题栏背景 | `--bg-panel` + 底部 1px `--divider`（与 ChromeWindow 标题栏同构） |
-| 关闭按钮 | 最右侧（DocumentWindow 按钮布局）；复用 `ChromeCloseButton`（常态透明 + X `--text-secondary`；悬停/按下 `--state-error` 红底 + 白 X）；无最大化按钮 |
+| 标题栏右侧按钮 | **自右向左**：关闭按钮（`ChromeCloseButton`：常态透明 + X `--text-secondary`；悬停/按下 `--state-error` 红底 + 白 X）→ **图钉按钮**（`PluginWindow::PinButton`：可切换激活——常态无背景 + 图钉图标 `--text-secondary`、悬停/按下 `--accent`；**激活态** `--accent-muted` 背景 + `--accent` 图标（同 §5.6 开启态功能色背景惯例），悬停提示随状态切换 "Pin window (stays open when another editor opens)" / "Unpin window (...)"）。图标为 `pin.svg` 转译 Path（`UiHelpers::pinPath`，§7.5b），描边随图标尺寸等比缩放（2/24）、圆头圆角；按钮为窗口子组件、在 `resized()` 中置于关闭按钮左侧（JUCE 9 标题栏按钮槽仅容纳标准三按钮，无法经 DocumentWindow 机制添加自定义按钮——同 §5.13c 停靠按钮）；无最大化按钮 |
+| 单例规则 | **同一时刻最多一个未激活图钉的编辑器窗口**：为另一个插件打开编辑器前，关闭所有未激活图钉的已开窗口（`MixerPanel::showPluginWindow` 经 `isPinned()` 判定后擦除，窗口析构时释放编辑器）；**图钉激活的窗口保留**——可与新窗口并存，便于并排对比多个插件界面。图钉为窗口生命周期内瞬态状态，关闭窗口即丢失（不持久化） |
 | 窗口边框 | 四周 1px `--border-default`（`ChromeWindowBase::paint` 自绘） |
 | 置顶 | **始终置顶**（`setAlwaysOnTop(true)`——Windows 为 HWND_TOPMOST，X11 peer 重建带置顶提示） |
 | 任务栏 | **不进任务栏 / Alt+Tab**：peer 创建时不带 `ComponentPeer::windowAppearsOnTaskbar` 样式标志（`PluginWindow::getDesktopWindowStyleFlags` 覆盖清除）——Windows 为工具窗口（WS_EX_TOOLWINDOW）、X11 为 `_NET_WM_STATE_SKIP_TASKBAR` |
@@ -382,7 +383,7 @@
 | 交互 | 标题栏拖动移动、四边/四角拖拽缩放（`ChromeWindowBase`：标题栏命中测试走 JUCE `ComponentDragger`，拖动期间 30Hz 面板同步暂停，§5.13 拖动协调）；打开/重复打开 `toFront(true)` 置顶并聚焦；首次打开在主窗体内居中 |
 | 内容 | `setContentOwned(content, resizeToFit)`：窗口包裹内容并**跟随内容尺寸变化**（插件 editor 异步上报 UI 尺寸时窗口自动调整） |
 
-实现分工：共享窗口行为在 `src/UI/Windows/ChromeWindowBase.h/cpp`；插件特定行为（窗口标题、置顶、任务栏标志、按键转发）在 `src/UI/Windows/PluginWindow.h/cpp`；标题栏绘制在 `MixotypeLookAndFeel::drawDocumentWindowTitleBar`、关闭按钮为 `MixotypeLookAndFeel::ChromeCloseButton`（§9.2）。宿主：`MixerPanel::showPluginWindow` 创建窗口并把主窗体内容（MainContent，即混音台面板的父组件）作为按键转发目标；重复打开 `toFront(true)` 置顶并聚焦。
+实现分工：共享窗口行为在 `src/UI/Windows/ChromeWindowBase.h/cpp`；插件特定行为（窗口标题、置顶、任务栏标志、按键转发、图钉按钮与单例豁免）在 `src/UI/Windows/PluginWindow.h/cpp`；标题栏绘制在 `MixotypeLookAndFeel::drawDocumentWindowTitleBar`、关闭按钮为 `MixotypeLookAndFeel::ChromeCloseButton`（§9.2）、图钉按钮为 `PluginWindow::PinButton`（自绘，同 §5.13c 停靠按钮模式）。宿主：`MixerPanel::showPluginWindow` 创建窗口并把主窗体内容（MainContent，即混音台面板的父组件）作为按键转发目标，打开前按单例规则关闭未激活图钉的已开窗口（`isPinned()`）；重复打开 `toFront(true)` 置顶并聚焦。
 
 ### 5.13c 混音台浮动窗口（MixerWindow）
 
@@ -687,7 +688,15 @@ Audio / Group / FX 三种可创建轨道类型（`Track::Type`）各配一个 **
 | 轨道列表行（§6.4） | **20px 图标 + 24×24 圆角凹陷方块**（`--bg-surface` 底 + 上缘 1px 黑 30% 内阴影 + 下缘 1px 白 7% 内高光，3px 圆角），占满名称文本框高度——图标与名称共用垂直中线，名称前 8px。**选中态**：凹槽仅微染 accent（`--bg-surface` 与 `--accent` 8% 插值，凹陷描边保留）；图标笔触改 `--accent` 普通高亮 | 图标 `--text-secondary`；选中态 `--accent` |
 | 混音台条（§6.6） | 16px，名称区之上 4px 的 16px 图标行内、水平居中（图标底部边距 4px） | 轨道色（静音用 muted 变体）；master 为 `--accent` |
 
-**后续新增/替换图标**：SVG 放入 `src/Assets/svg_icon/`，用 §7 的 `tools/svg2juce.py` 生成 path 代码，核对后补进 `UiHelpers::trackTypePath`，并同步更新本表与 §7 素材清单。
+**后续新增/替换图标**：SVG 放入 `src/Assets/svg_icon/`，用 §7 的 `tools/svg2juce.py` 生成 path 代码，核对后补进 `UiHelpers` 对应 Path 函数（轨道类型进 `trackTypePath`，其他用途另建独立 Path，见 §7.5b），并同步更新本表与 §7 素材清单。
+
+### 7.5b 图钉图标（`UiHelpers::pinPath`）
+
+插件编辑器窗口标题栏图钉按钮（§5.13b）的图标。素材为 `src/Assets/svg_icon/pin.svg`（Tabler outline 风格 "pin"：24×24 画布、2px 描边），经 §7 约定转译为 JUCE `Path` 入库 `UiHelpers::pinPath`——**非轨道类型图标**，独立于 `trackTypePath`，绘制不经过 `drawTrackTypeIcon`（调用方自行按图标尺寸等比缩放描边并描边绘制，与 §5.13b 按钮规格一致）：
+
+| 图标 | 素材（SVG） | Path 构造 |
+|------|------------|-----------|
+| 斜向图钉（大头针：头部折线 + 针杆 + 针尖） | `pin.svg`（pin） | 三个开放子路径：`(15,4.5)` 起八段折线（头部 → 针杆 → 针尖，至 (19.5,9)）+ 针尖延伸 `(9,15)→(4.5,19.5)` + 头部顶线 `(14.5,4)→(20,9.5)` |
 
 ---
 

@@ -308,6 +308,33 @@ namespace UiHelpers
                                                 juce::PathStrokeType::rounded));
     }
 
+    // Slanted thumbtack glyph (pin.svg, same delivery convention as the
+    // track-type icons above): the plugin editor window's pin button
+    // (PluginWindow::PinButton, UiDesign.md §5.13b) draws it to mark a window
+    // that stays open when another editor is opened. Same 24×24 canvas /
+    // 2px stroke as the track-type paths.
+    inline const juce::Path& pinPath()
+    {
+        static const juce::Path pin = []
+        {
+            juce::Path p;
+            p.startNewSubPath (15.0f, 4.5f);
+            p.lineTo (11.0f, 8.5f);
+            p.lineTo (7.0f, 10.0f);
+            p.lineTo (5.5f, 11.5f);
+            p.lineTo (12.5f, 18.5f);
+            p.lineTo (14.0f, 17.0f);
+            p.lineTo (15.5f, 13.0f);
+            p.lineTo (19.5f, 9.0f);
+            p.startNewSubPath (9.0f, 15.0f);
+            p.lineTo (4.5f, 19.5f);
+            p.startNewSubPath (14.5f, 4.0f);
+            p.lineTo (20.0f, 9.5f);
+            return p;
+        }();
+        return pin;
+    }
+
     // ---- Form-page standard (UiDesign.md §8.8) ----
     // Pages showing a series of information + controls (new-project / export
     // dialogs, audio settings) share one row layout: a fixed-width left label

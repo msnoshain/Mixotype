@@ -470,6 +470,23 @@ void MixerPanel::showPluginWindow(juce::AudioProcessor* plugin)
         return;
     }
 
+    // Singleton rule (UiDesign.md §5.13b): at most one unpinned editor at a
+    // time — opening an editor for another plugin closes the previously open
+    // unpinned windows. Pinned windows (pin button active) stay open so
+    // several editors can be compared side by side.
+    for (auto other = pluginWindows.begin(); other != pluginWindows.end();)
+    {
+        if (other->second->isPinned())
+        {
+            ++other;
+        }
+        else
+        {
+            // Erasing destroys the window; ~PluginWindow releases the editor.
+            other = pluginWindows.erase(other);
+        }
+    }
+
     // The editor is a real top-level window (UiDesign.md §5.13b); keys it does
     // not accept are forwarded to the main window's content (this mixer
     // panel's parent) so the global shortcuts keep working.

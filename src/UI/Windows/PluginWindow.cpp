@@ -1,5 +1,6 @@
 #include "PluginWindow.h"
 #include "../MixotypeLookAndFeel.h"
+#include "../UiHelpers.h"
 
 PluginWindow::PluginWindow(juce::AudioProcessor& proc, MainContent& mainContent_,
                            std::function<void()> onClose)
@@ -17,6 +18,21 @@ PluginWindow::PluginWindow(juce::AudioProcessor& proc, MainContent& mainContent_
     // The editor stays above the app's other windows while open (HWND_TOPMOST
     // on Windows; the X11 peer recreates the window with the topmost hint).
     setAlwaysOnTop(true);
+
+    // The pin button sits left of the close button (resized() positions it;
+    // the close button is positioned by the look-and-feel). A pinned window
+    // stays open when an editor for another plugin is opened (UiDesign.md
+    // §5.13b — the host MixerPanel enforces the singleton rule via isPinned()).
+    pinButton.setClickingTogglesState(true);
+    pinButton.onClick = [this]
+    {
+        // The tooltip follows the state: what a click would do next.
+        pinButton.setTooltip(pinButton.getToggleState()
+                                 ? "Unpin window (closes when another editor opens)"
+                                 : "Pin window (stays open when another editor opens)");
+    };
+    pinButton.setTooltip("Pin window (stays open when another editor opens)");
+    addAndMakeVisible(&pinButton); // pointer form: ResizableWindow hides Component's by-ref overload
 
     // resizeToFit=true makes the window keep its size around the editor: it
     // snaps to the editor's size at creation and follows later size changes —
@@ -77,6 +93,16 @@ void PluginWindow::closeButtonPressed()
     }
 }
 
+void PluginWindow::resized()
+{
+    DocumentWindow::resized(); // positions the standard buttons (close rightmost)
+
+    // Pin button: title-bar row, same size as the standard buttons
+    // (LookAndFeel_V4 uses titleBarH * 1.2), left of the close button.
+    const int buttonW = (int) (getTitleBarHeight() * 1.2);
+    pinButton.setBounds(getWidth() - 2 * buttonW, 0, buttonW, getTitleBarHeight());
+}
+
 bool PluginWindow::keyPressed(const juce::KeyPress& key)
 {
     // JUCE's peer dispatch has already offered the key to the focused
@@ -89,6 +115,43 @@ bool PluginWindow::keyPressed(const juce::KeyPress& key)
     // plugin editor has focus — a modal dialog never reaches this point: its
     // peer routes every key to the modal component.
     return mainContent.keyPressed(key, this);
+}
+
+void PluginWindow::PinButton::paintButton(juce::Graphics& g, bool isMouseOverButton,
+                                          bool isButtonDown)
+{
+    const bool pinned = getToggleState();
+    if (pinned)
+    {
+        // Active state: accent-muted background + accent icon (like the
+        // enabled switches, §5.6 — a functional-colour background; the accent
+        // button's rest colour is the accent itself).
+        g.setColour(MixotypeLookAndFeel::accentMuted());
+        g.fillRect(getLocalBounds());
+    }
+
+    // The slanted thumbtack glyph from pin.svg (UiHelpers::pinPath, §7.5
+    // delivery convention: 24×24 canvas, 2px stroke that scales with the
+    // icon). Sized like the close button's X glyph (~60% of the bar height).
+    const float size = jmin(getWidth(), getHeight()) * 0.6f;
+    const float scale = size / 24.0f;
+    juce::Path path = UiHelpers::pinPath();
+    path.applyTransform(juce::AffineTransform::scale(scale)
+                            .translated((getWidth() - size) * 0.5f,
+                                        (getHeight() - size) * 0.5f));
+    g.setColour(pinned
+                    ? (isMouseOverButton || isButtonDown ? MixotypeLookAndFeel::accentHover()
+                                                         : MixotypeLookAndFeel::accentColour)
+                    : (isMouseOverButton || isButtonDown ? MixotypeLookAndFeel::accentColour
+                                                         : MixotypeLookAndFeel::textSecondary));
+    g.strokePath(path, juce::PathStrokeType(2.0f * scale,
+                                            juce::PathStrokeType::curved,
+                                            juce::PathStrokeType::rounded));
+}
+
+PluginWindow::PinButton::PinButton()
+    : juce::Button("pin")
+{
 }
 
 int PluginWindow::getDesktopWindowStyleFlags() const

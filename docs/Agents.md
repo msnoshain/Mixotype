@@ -37,7 +37,7 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 | `src/ControlAPI/` | AI 控制层：JSON-RPC 服务器 + 方法注册表分发（接口权威见 ControlApi.md） |
 | `src/UI/` | 界面组件：按功能域分子目录（Common/Windows/Arrangement/Mixer/TrackList/Browser/Transport；MainContent/MixotypeLookAndFeel/RenameOverlay/UiHelpers 在根） |
 | `src/Utils/` | 通用工具：命令队列、环形缓冲、音频加载、日志、崩溃捕获 |
-| `src/Assets/` | 自产资源：logo.png（CMake ICON_BIG 生成平台图标 + 运行目录拷贝，见 §6.4）、svg_icon/（轨道类型图标 SVG 源件，转译为 Path 入库 UiHelpers，仅作交付源件，见 UiDesign.md §7.5） |
+| `src/Assets/` | 自产资源：logo.png（CMake ICON_BIG 生成平台图标 + 运行目录拷贝，见 §6.4）、svg_icon/（图标 SVG 源件——轨道类型图标与图钉，转译为 Path 入库 UiHelpers，仅作交付源件，见 UiDesign.md §7.5/§7.5b） |
 | `tools/` | 开发期工具（不入构建）：svg2juce.py（SVG → JUCE Path 转译脚本，图标交付用，见 UiDesign.md §7） |
 
 ### 3.2 运行时依赖与数据流
