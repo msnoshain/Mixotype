@@ -44,6 +44,14 @@ struct LevelDetector
         level += alpha * (maxRms - level);
     }
 
+    // Feed one channel of a block (the split L/R meter bars: one detector
+    // instance per channel, so each bar gets its own smoothed window).
+    void processChannel(const juce::AudioBuffer<float>& buffer, int channel)
+    {
+        const float rms = buffer.getRMSLevel(channel, 0, buffer.getNumSamples());
+        level += alpha * (rms - level);
+    }
+
     float getLevel() const { return level; }
 
 private:

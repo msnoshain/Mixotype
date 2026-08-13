@@ -21,10 +21,14 @@ namespace
     // windowed-RMS loud material still reaches into it (reference points
     // -6/-12/-30 dBFS at 0.90/0.80/0.25). Band thresholds are dBFS reference
     // points: green < -12 dBFS, yellow -12..-6 dBFS, red ≥ -6 dBFS
-    // (UiDesign.md §8.2).
-    void drawPeakMeter(juce::Graphics& g, float level, juce::Rectangle<int> meterRect)
+    // (UiDesign.md §8.2). `hInset` is the horizontal breathing room per bar:
+    // 1 (default) for the single bar's margins, 0 for the split stereo
+    // halves - reduced() would otherwise inset each half on BOTH sides and
+    // leave a 2px gap between the two channels' bars.
+    void drawPeakMeter(juce::Graphics& g, float level, juce::Rectangle<int> meterRect,
+                       int hInset = 1)
     {
-        meterRect = meterRect.reduced(1, 4);
+        meterRect = meterRect.reduced(hInset, 4);
 
         g.setColour(MixotypeLookAndFeel::surfaceColour);
         g.fillRoundedRectangle(meterRect.toFloat(), 1.0f);
@@ -558,6 +562,18 @@ MixerPanel::TrackStrip::TrackStrip(int trackId_, MixerPanel& panelOwner)
     setupMuteSoloButtons(*this, owner.projectManager, muteBtn, soloBtn,
                          [this] { return getTrack(); });
 
+    // Working-mode toggle (mono/stereo): the M/S row's third button, only on
+    // audio tracks (group / FX / MIDI tracks are always-stereo buses - see
+    // Track::setWorkingMode). One undo step per click, like M/S.
+    modeBtn.onClick = [this]
+    {
+        ProjectManager::UndoScope scope(owner.projectManager);
+        if (auto* track = getTrack())
+            track->setWorkingMode(modeBtn.getToggleState() ? Track::WorkingMode::Stereo
+                                                           : Track::WorkingMode::Mono);
+    };
+    addAndMakeVisible(modeBtn);
+
     setupListViewport(insertViewport, insertContainer, *this, MixerPanel::scrollBarThickness);
     setupListViewport(sendViewport, sendContainer, *this, MixerPanel::scrollBarThickness);
 
@@ -764,14 +780,38 @@ void MixerPanel::TrackStrip::paint(juce::Graphics& g)
 void MixerPanel::TrackStrip::updateMeter()
 {
     if (auto* track = getTrack())
-        meterLevel = decayPeak(meterLevel, track->getOutputPeak());
+    {
+        meterLevelL = decayPeak(meterLevelL, track->getOutputPeakL());
+        meterLevelR = decayPeak(meterLevelR, track->getOutputPeakR());
+    }
 }
 
 void MixerPanel::TrackStrip::drawMeter(juce::Graphics& g)
 {
     // Level meter LEFT of the fader (UiDesign.md §6.6): a fixed-width column
     // with the same height as the fader area, carved out of it in resized().
-    drawPeakMeter(g, meterLevel, meterArea);
+    // A stereo track splits it into two L/R bars (one per channel); a mono
+    // track's two channels carry the same placed signal, so it shows a single
+    // bar at the louder side.
+    if (auto* track = getTrack())
+    {
+        if (track->getWorkingMode() == Track::WorkingMode::Stereo)
+        {
+            // Split the 12px column into two equal halves, flush against
+            // each other - the two channels' bars touch (UiDesign.md §6.6/
+            // §8.2). No horizontal inset on the halves (hInset 0): reduced()
+            // would inset each half on both sides and reopen a 2px gap
+            // between them.
+            const int halfW = meterArea.getWidth() / 2;
+            const auto leftBar = meterArea.withWidth(halfW);
+            const auto rightBar = meterArea.withLeft(meterArea.getX() + halfW)
+                                           .withRight(meterArea.getRight());
+            drawPeakMeter(g, meterLevelL, leftBar, 0);
+            drawPeakMeter(g, meterLevelR, rightBar, 0);
+            return;
+        }
+    }
+    drawPeakMeter(g, juce::jmax(meterLevelL, meterLevelR), meterArea);
 }
 
 void MixerPanel::TrackStrip::resized()
@@ -825,8 +865,15 @@ void MixerPanel::TrackStrip::resized()
     sendSplitter->setBounds(area.removeFromTop(MixerPanel::splitterThickness));
 
     auto mutesArea = area.removeFromTop(mutesHeight);
-    muteBtn.setBounds(mutesArea.removeFromLeft(mutesArea.getWidth() / 2).reduced(2));
-    soloBtn.setBounds(mutesArea.reduced(2));
+    muteBtn.setBounds(mutesArea.removeFromLeft(mutesArea.getWidth() / 3).reduced(2));
+    soloBtn.setBounds(mutesArea.removeFromLeft(mutesArea.getWidth() / 2).reduced(2));
+    // The mode toggle fills the last third on audio tracks; group / FX /
+    // MIDI tracks hide it (their M/S buttons then take the whole row).
+    if (auto* track = getTrack())
+    {
+        modeBtn.setBounds(mutesArea.reduced(2));
+        modeBtn.setVisible(track->getType() == Track::Type::Audio);
+    }
 
     panSlider.setBounds(area.removeFromTop(panHeight).reduced(4, 2));
     panValueLabel.setBounds(area.removeFromTop(MixerPanel::readoutHeight).reduced(2, 0));
@@ -900,6 +947,10 @@ void MixerPanel::TrackStrip::updateFromTrack()
     // The solo button shows the effective solo (own flag + routing
     // propagation), so a soloed track's output chain lights up too.
     soloBtn.setToggleState(track->isEffectivelySoloed(), juce::dontSendNotification);
+    // Working mode: a projection of the engine state like M/S (the mode can
+    // change through the track list, RPC or undo/redo).
+    modeBtn.setToggleState(track->getWorkingMode() == Track::WorkingMode::Stereo,
+                           juce::dontSendNotification);
     // Value readouts are a projection of the engine too: pan/volume can
     // change through RPC, automation or a readout edit, so re-format the
     // text from the engine every tick (the overlay editor, a separate child,
@@ -1072,14 +1123,23 @@ void MixerPanel::MasterStrip::paint(juce::Graphics& g)
 
 void MixerPanel::MasterStrip::updateMeter()
 {
-    meterLevel = decayPeak(meterLevel, owner.engine.getMasterPeak());
+    meterLevelL = decayPeak(meterLevelL, owner.engine.getMasterPeakL());
+    meterLevelR = decayPeak(meterLevelR, owner.engine.getMasterPeakR());
 }
 
 void MixerPanel::MasterStrip::drawMeter(juce::Graphics& g)
 {
     // Level meter LEFT of the fader, same as the track strips: a fixed-width
     // column with the same height as the fader area (resized() carved it out).
-    drawPeakMeter(g, meterLevel, meterArea);
+    // The master bus is always stereo, so it always splits into two equal
+    // L/R halves, flush against each other - no horizontal inset, so the
+    // two channels' bars touch (UiDesign.md §6.6/§8.2).
+    const int halfW = meterArea.getWidth() / 2;
+    const auto leftBar = meterArea.withWidth(halfW);
+    const auto rightBar = meterArea.withLeft(meterArea.getX() + halfW)
+                                   .withRight(meterArea.getRight());
+    drawPeakMeter(g, meterLevelL, leftBar, 0);
+    drawPeakMeter(g, meterLevelR, rightBar, 0);
 }
 
 void MixerPanel::MasterStrip::resized()

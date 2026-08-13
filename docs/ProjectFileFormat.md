@@ -36,7 +36,7 @@
 ```xml
 <MixotypeProject version="1.1" name="Untitled" sampleRate="48000" bitDepth="24" copyAudioOnImport="1" duration="26460000" laneHeight="100" timelineZoom="2000">
     <Transport bpm="120" position="4410000"/>
-    <Track id="0" name="Vocal" type="audio" volume="0.85" pan="-0.2"
+    <Track id="0" name="Vocal" type="audio" mode="stereo" volume="0.85" pan="-0.2"
            muted="0" soloed="0" color="4278255360" sampleRate="48000" height="140">
         <Clip file="Audio/vocal.wav" start="0" length="441000" level="0.9"/>
         <Plugin id="VST3-xxx-..." bypassed="0" chain="pre">
@@ -92,6 +92,7 @@
 | id | int | 轨道 ID，加载时按此值重建（全局唯一） |
 | name | string | 轨道名 |
 | type | enum | `"audio"` / `"midi"` / `"group"` / `"fx"`（master 总线为 `"group"` + `id="-1"`） |
+| mode | enum | **工作模式** `"stereo"` / `"mono"`——仅 audio 轨可持久化为 `"mono"`；group/FX/midi 轨恒为 `"stereo"`。缺省 = `"stereo"`（旧工程文件无此属性按立体声加载，向后兼容）。模式决定片段输出进入效果链/发送前的格式转换（立体声轨复制单声道片段；单声道轨把立体声片段 `(L+R)/2` 下混），见 ControlApi.md §6.4 与 UiDesign.md §8.1/§8.2 |
 | volume | float | 音量 0.0–2.0（>1 为增益补偿，与混音台推子一致） |
 | pan | float | 声像 -1.0–1.0 |
 | muted / soloed | 0/1 | 静音 / 独奏 |

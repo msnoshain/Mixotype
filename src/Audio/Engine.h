@@ -186,7 +186,17 @@ public:
     float getMasterPan() const;
     // Windowed level (RMS over a ~300 ms detection window) of the master bus,
     // measured by the audio callback after the whole chain (UI meter / RPC).
-    float getMasterPeak() const { return masterPeak.load(std::memory_order_relaxed); }
+    // Master bus output levels (windowed per-channel RMS, the same
+    // measurement as the per-track fader nodes). getMasterPeak() is the max
+    // across channels (what the RPC reports); getMasterPeakL/R feed the
+    // master strip's split stereo meter bars.
+    float getMasterPeak() const
+    {
+        return juce::jmax(masterPeakL.load(std::memory_order_relaxed),
+                          masterPeakR.load(std::memory_order_relaxed));
+    }
+    float getMasterPeakL() const { return masterPeakL.load(std::memory_order_relaxed); }
+    float getMasterPeakR() const { return masterPeakR.load(std::memory_order_relaxed); }
 
     // Transport
     void play();
@@ -387,8 +397,9 @@ private:
 
     int nextTrackId = 0;
 
-    std::atomic<float> masterPeak{0.0f};
-    LevelDetector masterLevelDetector;
+    std::atomic<float> masterPeakL{0.0f};
+    std::atomic<float> masterPeakR{0.0f};
+    LevelDetector masterLevelDetectorL, masterLevelDetectorR;
     std::atomic<bool> playing{false};
     std::atomic<bool> rendering{false};
     std::atomic<juce::int64> position{0};

@@ -308,6 +308,47 @@ namespace UiHelpers
                                                 juce::PathStrokeType::rounded));
     }
 
+    // Track working-mode toggle (mono / stereo), shared by the track list
+    // rows and the mixer strips (UiDesign.md §6.4/§6.6) - the M/S row's third
+    // button, next to the mute and solo toggles. Custom-drawn hollow rings:
+    // ON (stereo) = two rings, OFF (mono) = one ring, textSecondary at rest
+    // and accent on hover/press. The toggle state is a 30 Hz projection of
+    // the track's working mode (like the M/S buttons), so RPC / undo /
+    // project load changes show up here too; clicking writes the engine
+    // through setWorkingMode (one undo step per click, wired by the caller).
+    class TrackModeButton : public juce::ToggleButton
+    {
+    public:
+        TrackModeButton()
+        {
+            setClickingTogglesState(true);
+            setTooltip("Track working mode: stereo (two rings) / mono (one ring)");
+        }
+
+        void paintButton(juce::Graphics& g, bool isOver, bool isDown) override
+        {
+            const bool stereo = getToggleState();
+            g.setColour((isOver || isDown) ? MixotypeLookAndFeel::accentColour
+                                           : MixotypeLookAndFeel::textSecondary);
+            // Hollow rings: a 9px-diameter stroke circle per channel state.
+            const float r = 4.5f;
+            const float stroke = 2.0f;
+            const float cy = getHeight() * 0.5f;
+            if (stereo)
+            {
+                const float cx = getWidth() * 0.5f;
+                g.drawEllipse(cx - 5.0f - r, cy - r, r * 2.0f, r * 2.0f, stroke);
+                g.drawEllipse(cx + 5.0f - r, cy - r, r * 2.0f, r * 2.0f, stroke);
+            }
+            else
+            {
+                g.drawEllipse(getWidth() * 0.5f - r, cy - r, r * 2.0f, r * 2.0f, stroke);
+            }
+        }
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrackModeButton)
+    };
+
     // Slanted thumbtack glyph (pin.svg, same delivery convention as the
     // track-type icons above): the plugin editor window's pin button
     // (PluginWindow::PinButton, UiDesign.md §5.13b) draws it to mark a window

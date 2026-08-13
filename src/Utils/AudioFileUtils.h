@@ -18,6 +18,11 @@ namespace AudioFileUtils
     // shown while the real import runs in the background.
     juce::int64 getLengthInSamplesOf(const juce::File& file, double targetSampleRate);
 
+    // Channel count of a file (reads only the header, no sample data); 0 on
+    // failure. Used to pick a drag-dropped track's working mode from the
+    // audio it receives (mono file -> mono track, anything else -> stereo).
+    int getChannelCountOf(const juce::File& file);
+
     // Loads audio resampled to targetSampleRate using an on-disk SRC cache:
     // after the first conversion the result is written to
     // <cacheDir>/<hash>@<rate>.wav (float32) and later loads read it directly,

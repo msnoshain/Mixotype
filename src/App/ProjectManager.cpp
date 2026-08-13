@@ -1168,6 +1168,7 @@ juce::ValueTree ProjectManager::buildProjectTree() const
         trackNode.setProperty("id", track->getId(), nullptr);
         trackNode.setProperty("name", track->getName(), nullptr);
         trackNode.setProperty("type", Track::typeToString(track->getType()), nullptr);
+        trackNode.setProperty("mode", Track::modeToString(track->getWorkingMode()), nullptr);
         trackNode.setProperty("volume", track->getVolume(), nullptr);
         trackNode.setProperty("pan", track->getPan(), nullptr);
         trackNode.setProperty("muted", track->isMuted() ? 1 : 0, nullptr);
@@ -1391,6 +1392,10 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree, Resto
             continue;
 
         track->setName(trackNode.getProperty("name", "Track").toString());
+        // Working mode: files saved before the mode existed default to stereo
+        // (modeFromString maps unknown / missing values to Stereo).
+        track->setWorkingMode(
+            Track::modeFromString(trackNode.getProperty("mode", "stereo").toString()));
         track->setVolume(static_cast<float>(trackNode.getProperty("volume", 1.0)));
         track->setPan(static_cast<float>(trackNode.getProperty("pan", 0.0)));
         track->setMute(static_cast<int>(trackNode.getProperty("muted", 0)) != 0);

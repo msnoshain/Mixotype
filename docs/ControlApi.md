@@ -75,14 +75,14 @@ Mixotype 面向 AI 自动混音：AI agent 通过实时控制接口像专业混�
 | `audio.*` | 主输出监听与电平 | ⑤ |
 | `system.*` | 环境：插件列表、音频设备、延迟 | ⑧ |
 
-**全方法速查**（✅ 已实现 **79 个**；△ 预留 2 个）：
+**全方法速查**（✅ 已实现 **80 个**；△ 预留 2 个）：
 
 | 域 | 方法 |
 |----|------|
 | `project.*` | ✅ new / save / load / export / getInfo / rename / getLoadStatus |
 | `history.*` | ✅ undo / redo / canUndo / canRedo |
 | `transport.*` | ✅ play / stop / pause / setPosition / getPosition / setBPM / getBPM / setLoopRegion / setLoopEnabled / getLoopInfo / setTimeSignature / getTimeSignature / getInfo |
-| `track.*` | ✅ create / delete / getInfo / rename / setVolume / setPan / setMute / setSolo / setColor / getColors / setOutput / getLevels / list / addSend / removeSend / setSendTarget / getSends（含 volume/muted）/ setSendVolume / setSendMute / addPlugin / removePlugin |
+| `track.*` | ✅ create / delete / getInfo / rename / setVolume / setPan / setMute / setSolo / setMode / setColor / getColors / setOutput / getLevels / list / addSend / removeSend / setSendTarget / getSends（含 volume/muted）/ setSendVolume / setSendMute / addPlugin / removePlugin |
 | `clip.*` | ✅ list / import / remove / move / resize / setLevel / setFades　△ split |
 | `plugin.*` | ✅ getParameters / setParameter / bypass / unbypass / list / setIndex |
 | `automation.*` | ✅ setPoint / getCurve / removePoint / clear / getParams / clearTrack |
@@ -219,6 +219,7 @@ def call(s, method, params=None, next_id=[0]):
 | `-32008` | InvalidOutputTarget | 输出目标非法（预留语义，当前非法目标被静默拒绝保持原路由） |
 | `-32009` | TrackCannotHoldClips | 向不承载片段的轨道类型（编组/FX）导入片段 |
 | `-32010` | TransportNotStopped | 重操作要求传输停止（预留语义，当前由 -32603 携带消息） |
+| `-32016` | InvalidMode | 工作模式不合法：非 audio 轨设置模式（group/FX/midi 恒立体声）或模式字符串非 `"mono"`/`"stereo"` |
 
 **外部资源失败**：
 
@@ -322,8 +323,9 @@ def call(s, method, params=None, next_id=[0]):
 |------|------|------|------|
 | `track.create` | `type?` string: `"audio"`（默认）/`"midi"`/`"group"`/`"fx"` | 新轨道 ID | ✅ |
 | `track.delete` | **`trackId`** | `true` | ✅ |
-| `track.getInfo` | **`trackId`** | `{id, type, volume, pan, muted, soloed, color, numPlugins, outputTarget, numSends}` | ✅ |
+| `track.getInfo` | **`trackId`** | `{id, type, mode, volume, pan, muted, soloed, color, numPlugins, outputTarget, numSends}` | ✅ |
 | `track.rename` | **`trackId`**, **`name`** string | `true` | ✅ |
+| `track.setMode` | **`trackId`**, **`mode`** string: `"mono"`/`"stereo"` | `true`（仅 audio 轨；非 audio 轨返回 `-32016`，见下注） | ✅ |
 | `track.setVolume` | **`trackId`**, `volume?` double 默认 1.0 | `true` | ✅ |
 | `track.setPan` | **`trackId`**, `pan?` double 默认 0.0 | `true` | ✅ |
 | `track.setMute` | **`trackId`**, `muted?` bool 默认 false | `true` | ✅ |
@@ -332,7 +334,7 @@ def call(s, method, params=None, next_id=[0]):
 | `track.getColors` | **`trackId`** | `{base, waveform, waveformLine, trackBackground, trackHeader, faderAccent, muted}`（各为 ARGB uint32） | ✅ |
 | `track.setOutput` | **`trackId`**, `outputTargetId?` int 默认 -1 | `true`（非法目标静默拒绝） | ✅ |
 | `track.getLevels` | **`trackId`** | `{outputPeak}` float（窗口 RMS 电平，见 UiDesign.md §8.2） | ✅ |
-| `track.list` | — | `[{id, name, type}]` | ✅ 枚举优先——AI 第一步总是先列出工程中的轨道（**不含 master 总线**；master 经 `trackId:-1` 显式寻址，见下注） |
+| `track.list` | — | `[{id, name, type, mode}]` | ✅ 枚举优先——AI 第一步总是先列出工程中的轨道（**不含 master 总线**；master 经 `trackId:-1` 显式寻址，见下注） |
 | `track.addSend` | **`trackId`**, **`targetId`** int | 新发送索引 | ✅ |
 | `track.removeSend` | **`trackId`**, **`sendIndex`** | `true` | ✅ |
 | `track.setSendTarget` | **`trackId`**, **`sendIndex`**, **`targetId`** | `true` | ✅ |
@@ -346,6 +348,8 @@ def call(s, method, params=None, next_id=[0]):
 > **master 总线注**：master 是引擎内固定轨道（`id = -1`，Group 型，名称 "Master"）。`track.list` 不返回它，但全部 `track.*`/`plugin.*` 方法可用 `trackId:-1` 直接寻址（读音量/峰值、设 M/S/Pan、挂载双链插件等）；`track.delete` 拒绝删除它。master 独奏标志不参与全局独奏逻辑（编组轨语义）。
 
 > **FX 轨道注**：FX 轨（`type="fx"`）是纯效果总线——不承载片段（`clip.import` 返回 `-32009`）、不可手动独奏（`track.setSolo` 对 FX 轨静默忽略、`soloed` 恒为 `false`）：其输入全部来自其他轨道的发送，独奏它会静音其来源而失去信号。发送语义与路由语义同样适用于 FX 轨（发送/输出目标可以是 FX 轨，FX 轨也可作为发送源）。A 独奏时，A 发送到的 FX 轨 B 跟随独奏（保持可听），见 Architecture.md §4.1。
+
+> **工作模式注**：`track.setMode` 把轨道的**工作模式**切为 `"mono"`/`"stereo"`——只对 audio 轨有效（group/FX/midi 是恒立体声的总线，`mode` 恒为 `"stereo"`，调用返回 `-32016`）；未知模式字符串同样返回 `-32016`。模式决定片段输出如何进入效果链与发送（立体声轨把单声道片段复制到双声道；单声道轨把立体声片段 `(L+R)/2` 下混后复制到双声道——原始音频永不修改），也决定电平表显示（立体声轨左右分条、单声道轨单条，见 UiDesign.md §8.2）；**片段波形显示与模式无关**——只看片段自身声道数（立体声片段恒上下分声道，见 UiDesign.md §8.1）。右键菜单/拖放创建的轨道默认立体声；拖入音频新建的轨道跟随文件的声道数（单声道文件 → mono 轨）。
 
 ```json
 → {"jsonrpc":"2.0","id":1,"method":"track.create","params":{}}
@@ -361,7 +365,7 @@ def call(s, method, params=None, next_id=[0]):
 ← {"jsonrpc":"2.0","id":4,"result":true}
 
 → {"jsonrpc":"2.0","id":5,"method":"track.getInfo","params":{"trackId":0}}
-← {"jsonrpc":"2.0","id":5,"result":{"id":0,"type":"audio","volume":0.85,"pan":0.0,"muted":false,"soloed":false,"color":4283417591,"numPlugins":0,"outputTarget":1,"numSends":0}}
+← {"jsonrpc":"2.0","id":5,"result":{"id":0,"type":"audio","mode":"stereo","volume":0.85,"pan":0.0,"muted":false,"soloed":false,"color":4283417591,"numPlugins":0,"outputTarget":1,"numSends":0}}
 ```
 
 ### 6.5 `clip.*` — 片段

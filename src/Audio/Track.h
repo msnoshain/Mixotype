@@ -80,11 +80,33 @@ public:
     static juce::String typeToString(Type type);
     static Type typeFromString(const juce::String& name);
 
+    // Working mode: how the track's signal is treated in the mix. A stereo
+    // track keeps its clips' channel pair (a mono clip is duplicated to both
+    // channels); a mono track downmixes its clips' stereo pairs (L+R)/2 before
+    // the effects chain and sends (the source audio is never modified). The
+    // mode is a per-track property (atomic - the audio thread reads it every
+    // block): menu-created tracks default to stereo, drag-drop tracks follow
+    // the dropped file's channel count, and the track header button toggles
+    // it. Group / FX / MIDI tracks are always stereo - they are buses fed by
+    // other tracks' stereo output (setWorkingMode enforces it).
+    enum class WorkingMode { Mono, Stereo };
+
+    // Project-file / RPC wire names ("mono" / "stereo"); the single source of
+    // truth for the mode <-> string mapping. Unknown strings map to Stereo
+    // (backward compatibility: files saved before the mode existed are
+    // stereo).
+    static juce::String modeToString(WorkingMode mode);
+    static WorkingMode modeFromString(const juce::String& name);
+
     explicit Track(int trackId, Type type = Type::Audio);
     ~Track();
 
     int getId() const { return id; }
     Type getType() const { return type; }
+
+    // ---- Working mode (safe from any thread, like the audio params) ----
+    void setWorkingMode(WorkingMode mode);
+    WorkingMode getWorkingMode() const { return workingMode.load(std::memory_order_relaxed); }
 
     // Audio parameters (safe to call from any thread)
     void setVolume(float newVolume);
@@ -187,10 +209,23 @@ public:
     // construction (before the graph starts). nullptr disables solo logic.
     void setSoloReference(const std::atomic<bool>* engineAnySolo) { soloFlagRef = engineAnySolo; }
 
-    // Per-block output peak (abs maximum), written by the audio thread (the
-    // track's fader node, see TrackBaseNode), read by the UI meter.
-    float getOutputPeak() const { return outputPeak.load(std::memory_order_relaxed); }
-    void reportOutputPeak(float peak) { outputPeak.store(peak, std::memory_order_relaxed); }
+    // Per-block output levels, written by the audio thread (the track's fader
+    // node, see TrackBaseNode) as windowed per-channel RMS, read by the UI
+    // meter. getOutputPeak() is the max across channels (the level a mono
+    // meter bar shows / what the RPC reports); getOutputPeakL/R feed the
+    // split stereo meter bars.
+    float getOutputPeakL() const { return outputPeakL.load(std::memory_order_relaxed); }
+    float getOutputPeakR() const { return outputPeakR.load(std::memory_order_relaxed); }
+    float getOutputPeak() const
+    {
+        return juce::jmax(outputPeakL.load(std::memory_order_relaxed),
+                          outputPeakR.load(std::memory_order_relaxed));
+    }
+    void reportOutputPeaks(float left, float right)
+    {
+        outputPeakL.store(left, std::memory_order_relaxed);
+        outputPeakR.store(right, std::memory_order_relaxed);
+    }
 
     // Name and colour (control threads, guarded by controlLock)
     void setName(const juce::String& newName);
@@ -410,8 +445,10 @@ private:
     std::atomic<bool> muted{false};
     std::atomic<bool> soloed{false};      // manual solo flag, set by UI/RPC/undo
     std::atomic<bool> effectiveSolo{false}; // solo + routing propagation, engine-published per block
-    std::atomic<float> outputPeak{0.0f};
+    std::atomic<float> outputPeakL{0.0f};
+    std::atomic<float> outputPeakR{0.0f};
     std::atomic<int> outputTargetId{-1}; // -2 = none, -1 = master bus, else a group track id
+    std::atomic<WorkingMode> workingMode{WorkingMode::Stereo};
     const std::atomic<bool>* soloFlagRef = nullptr;
 
     // Clips

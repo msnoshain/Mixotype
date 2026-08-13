@@ -21,6 +21,27 @@ Track::Type Track::typeFromString(const juce::String& name)
     return Type::Audio;
 }
 
+juce::String Track::modeToString(WorkingMode mode)
+{
+    return mode == WorkingMode::Mono ? "mono" : "stereo";
+}
+
+Track::WorkingMode Track::modeFromString(const juce::String& name)
+{
+    return name.toLowerCase() == "mono" ? WorkingMode::Mono : WorkingMode::Stereo;
+}
+
+void Track::setWorkingMode(WorkingMode mode)
+{
+    // Group / FX / MIDI tracks are always stereo: they are buses fed by other
+    // tracks' stereo output (summing or sends), so a mono mode would be a lie
+    // about their signal. The UI hides the toggle for them; RPC calls are
+    // rejected (track.setMode), and the setter itself enforces it defensively.
+    if (type != Type::Audio)
+        mode = WorkingMode::Stereo;
+    workingMode.store(mode, std::memory_order_relaxed);
+}
+
 Track::Track(int trackId, Type t)
     : id(trackId), type(t), name("Track " + juce::String(trackId))
 {
@@ -954,6 +975,19 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
         if (frames <= 0)
             continue;
 
+        // Working-mode conversion: the clip's output is adapted to the
+        // track's mode HERE, before the plugin chain and the sends see it
+        // (the graph processes the converted signal only). The original
+        // samples are never modified.
+        //   - Stereo track: a mono clip is duplicated to both channels.
+        //   - Mono track: a stereo clip is downmixed (L+R)/2 and written to
+        //     both channels (the mono signal the rest of the track works on).
+        // A clip with more than 2 channels keeps its first two (the graph is
+        // stereo; renderClips already dropped the surplus).
+        const bool downmixToMono = workingMode.load(std::memory_order_relaxed)
+                                       == WorkingMode::Mono
+                                   && clip.samples->getNumChannels() >= 2;
+
         // Linear fade-in / fade-out ramps at the clip edges.
         const int fadeIn = juce::jmin(clip.fadeInSamples, frames);
         const int fadeOut = juce::jmin(clip.fadeOutSamples, frames);
@@ -962,31 +996,45 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
 
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
         {
-            const int srcCh = juce::jmin(ch, clip.samples->getNumChannels() - 1);
+            // -1 = the mono downmix of the clip's first two channels.
+            const int srcCh = downmixToMono ? -1 : juce::jmin(ch, clip.samples->getNumChannels() - 1);
+            const auto* mix0 = clip.samples->getReadPointer(0) + srcStart;
+            const auto* mix1 = clip.samples->getReadPointer(1) + srcStart;
+
+            // Adds `n` samples starting at `srcPos` (into the clip's window),
+            // scaled by `gain`: either one source channel, or the mono
+            // downmix of both (the fades fall back to this for ramps).
+            const auto addRange = [&](int outPos, int srcPos, int n, float gain)
+            {
+                if (srcCh >= 0)
+                {
+                    buffer.addFrom(ch, outPos, *clip.samples, srcCh,
+                                   srcStart + srcPos, n, gain);
+                    return;
+                }
+                auto* dst = buffer.getWritePointer(ch) + outPos;
+                const auto* a = mix0 + srcPos;
+                const auto* b = mix1 + srcPos;
+                for (int i = 0; i < n; ++i)
+                    dst[i] += (a[i] + b[i]) * 0.5f * gain;
+            };
 
             // Constant-level middle section (the common case: no fades).
             if (midLen > 0)
-                buffer.addFrom(ch, 0, *clip.samples, srcCh, srcStart + midStart, midLen, clip.level);
+                addRange(0, midStart, midLen, clip.level);
 
             if (fadeIn > 0)
             {
                 for (int i = 0; i < fadeIn; ++i)
-                {
-                    const float gain = clip.level * (float) (i + 1) / (float) fadeIn;
-                    buffer.addSample(ch, i,
-                                     clip.samples->getSample(srcCh, srcStart + i) * gain);
-                }
+                    addRange(i, i, 1, clip.level * (float) (i + 1) / (float) fadeIn);
             }
 
             if (fadeOut > 0)
             {
                 const int fadeStart = frames - fadeOut;
                 for (int i = 0; i < fadeOut; ++i)
-                {
-                    const float gain = clip.level * (float) (fadeOut - i) / (float) fadeOut;
-                    buffer.addSample(ch, fadeStart + i,
-                                     clip.samples->getSample(srcCh, srcStart + fadeStart + i) * gain);
-                }
+                    addRange(fadeStart + i, fadeStart + i, 1,
+                             clip.level * (float) (fadeOut - i) / (float) fadeOut);
             }
         }
     }

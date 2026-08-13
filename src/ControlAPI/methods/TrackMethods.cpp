@@ -51,6 +51,7 @@ namespace
             juce::DynamicObject::Ptr info(new juce::DynamicObject());
             info->setProperty("id", track->getId());
             info->setProperty("type", Track::typeToString(track->getType()));
+            info->setProperty("mode", Track::modeToString(track->getWorkingMode()));
             info->setProperty("volume", track->getVolume());
             info->setProperty("pan", track->getPan());
             info->setProperty("muted", track->isMuted());
@@ -142,6 +143,35 @@ namespace
             static const std::vector<ParamSchema> s = {
                 {"trackId", ParamSchema::Type::Int,  true},
                 {"solo",    ParamSchema::Type::Bool, false}
+            };
+            return s;
+        }
+    };
+
+    class SetModeMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            auto* track = ctx.requireTrack(p.getInt("trackId", -1));
+            // Only audio tracks carry a working mode: group / FX / MIDI tracks
+            // are always-stereo buses fed by other tracks' stereo output.
+            if (track->getType() != Track::Type::Audio)
+                throw RpcError(RpcErrorCode::invalidMode,
+                               "Only audio tracks have a working mode");
+            const auto modeStr = p.getString("mode", {}).toLowerCase();
+            if (modeStr != "mono" && modeStr != "stereo")
+                throw RpcError(RpcErrorCode::invalidMode,
+                               "mode must be \"mono\" or \"stereo\"");
+            track->setWorkingMode(modeStr == "mono" ? Track::WorkingMode::Mono
+                                                    : Track::WorkingMode::Stereo);
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId", ParamSchema::Type::Int,    true},
+                {"mode",    ParamSchema::Type::String, true}
             };
             return s;
         }
@@ -347,6 +377,7 @@ namespace
                 info->setProperty("id", track->getId());
                 info->setProperty("name", track->getName());
                 info->setProperty("type", Track::typeToString(track->getType()));
+                info->setProperty("mode", Track::modeToString(track->getWorkingMode()));
                 trackList.add(info.get());
             }
             return trackList;
@@ -503,6 +534,7 @@ void registerTrackMethods(MethodRegistry& registry)
     registry.add<SetPanMethod>("track.setPan");
     registry.add<SetMuteMethod>("track.setMute");
     registry.add<SetSoloMethod>("track.setSolo");
+    registry.add<SetModeMethod>("track.setMode");
     registry.add<SetOutputMethod>("track.setOutput");
     registry.add<AddSendMethod>("track.addSend");
     registry.add<RemoveSendMethod>("track.removeSend");

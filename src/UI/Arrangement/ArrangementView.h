@@ -560,14 +560,20 @@ private:
                   const RulerTickPositions& ticks);
     void drawClip(juce::Graphics& g, Track& track, const Clip& clip, int clipIndex, int lane,
                   juce::Rectangle<int> content);
+    // `channel` selects the waveform source: >= 0 = that clip channel (the
+    // stereo split halves draw L / R separately), -1 = aggregate across
+    // channels (the mono view). ClipPeaks stores per-channel min/max
+    // (channel-major interleaving, ClipPeaks::channelOffset).
     void drawWaveformInto(juce::Graphics& g, const Clip& clip, juce::Rectangle<float> clipRect,
-                          juce::Colour colour);
+                          juce::Colour colour, int channel = -1);
     // The peak-pyramid path (Peak/ cache: 1-16 block reads per pixel column)
     // and the raw-sample scan it falls back to at high zoom / without peaks.
     bool drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& peaks, const Clip& clip,
-                               juce::Rectangle<float> clipRect, juce::Colour colour);
+                               juce::Rectangle<float> clipRect, juce::Colour colour,
+                               int channel = -1);
     void drawWaveformFromSamples(juce::Graphics& g, const Clip& clip,
-                                 juce::Rectangle<float> clipRect, juce::Colour colour);
+                                 juce::Rectangle<float> clipRect, juce::Colour colour,
+                                 int channel = -1);
     void drawAutomation(juce::Graphics& g, Track& track, int lane, juce::Rectangle<int> content);
     void drawLoopRegion(juce::Graphics& g, juce::Rectangle<int> content);
 

@@ -34,6 +34,9 @@ namespace RpcErrorCode
     // Clip import into a track type that never holds clips (group / FX).
     constexpr int trackCannotHoldClips = -32009;
     constexpr int transportNotStopped = -32010;
+    // Working-mode change rejected (only audio tracks have a mode; group / FX
+    // / MIDI tracks are always-stereo buses, or the value is not mono/stereo).
+    constexpr int invalidMode = -32016;
 
     // Domain: external resource failure
     constexpr int audioFileLoadFailed = -32011;

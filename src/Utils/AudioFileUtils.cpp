@@ -139,6 +139,12 @@ namespace AudioFileUtils
         return (juce::int64) std::round((double) reader->lengthInSamples * rateRatio);
     }
 
+    int getChannelCountOf(const juce::File& file)
+    {
+        std::unique_ptr<juce::AudioFormatReader> reader(getFormatManager().createReaderFor(file));
+        return reader != nullptr ? (int) reader->numChannels : 0;
+    }
+
     std::shared_ptr<juce::AudioBuffer<float>> loadAudioFile(const juce::File& file,
                                                             double targetSampleRate)
     {

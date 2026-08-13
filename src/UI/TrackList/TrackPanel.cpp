@@ -351,6 +351,21 @@ TrackPanel::TrackRow::TrackRow(int trackId_, TrackPanel& panelOwner)
     if (auto* track = getTrack())
         soloBtn.setEnabled(track->canBeSoloed());
 
+    // Working-mode toggle (mono/stereo): only audio tracks carry one (group /
+    // FX / MIDI tracks are always-stereo buses - see Track::setWorkingMode).
+    // One undo step per click, like the M/S buttons.
+    modeBtn.onClick = [this]
+    {
+        ProjectManager::UndoScope scope(owner.projectManager);
+        if (auto* track = getTrack())
+            track->setWorkingMode(modeBtn.getToggleState() ? Track::WorkingMode::Stereo
+                                                           : Track::WorkingMode::Mono);
+    };
+    // Right-clicks on the button would never reach the row's context menu
+    // (buttons swallow their own events); forward them like the M/S buttons.
+    modeBtn.addMouseListener(this, false);
+    addAndMakeVisible(modeBtn);
+
     addAutomationBtn.setTooltip("Add automation parameter");
     addAutomationBtn.onClick = [this] { showParamPicker(); };
     // Buttons swallow their own mouse events, so right-clicks on them would
@@ -367,6 +382,7 @@ TrackPanel::TrackRow::~TrackRow()
     nameLabel.removeMouseListener(this);
     muteBtn.removeMouseListener(this);
     soloBtn.removeMouseListener(this);
+    modeBtn.removeMouseListener(this);
     automationCombo.removeMouseListener(this);
     addAutomationBtn.removeMouseListener(this);
 }
@@ -478,8 +494,10 @@ void TrackPanel::TrackRow::resized()
     nameLabel.setBounds(nameArea);
 
     // M/S row: 32×24 toggles (UiDesign.md §5.2, same size as the mixer
-    // strips' buttons), left-aligned with an 8px gap between them. Hidden
-    // below 68px — the mixer strips still control mute/solo there.
+    // strips' buttons), left-aligned with an 8px gap between them; audio
+    // tracks add the working-mode toggle (TrackModeButton, same size) after
+    // the solo button. Hidden below 68px — the mixer strips still control
+    // mute/solo there.
     if (showMs)
     {
         area.removeFromTop(MixotypeLookAndFeel::space2);
@@ -494,11 +512,27 @@ void TrackPanel::TrackRow::resized()
         soloBtn.setBounds(msArea.removeFromLeft(msBtnWidth));
         muteBtn.setVisible(true);
         soloBtn.setVisible(true);
+
+        bool showMode = false;
+        if (auto* track = getTrack())
+            showMode = msArea.getWidth() >= msBtnWidth + MixotypeLookAndFeel::space2
+                       && track->getType() == Track::Type::Audio;
+        if (showMode)
+        {
+            msArea.removeFromLeft(MixotypeLookAndFeel::space2);
+            modeBtn.setBounds(msArea.removeFromLeft(msBtnWidth));
+            modeBtn.setVisible(true);
+        }
+        else
+        {
+            modeBtn.setVisible(false);
+        }
     }
     else
     {
         muteBtn.setVisible(false);
         soloBtn.setVisible(false);
+        modeBtn.setVisible(false);
     }
 
     // Combo row: the automation combo spans the row width except the
@@ -537,7 +571,8 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
     // click); right-clicks fall through to the row context menu.
     if ((e.eventComponent == &addAutomationBtn
          || e.eventComponent == &muteBtn
-         || e.eventComponent == &soloBtn) && !e.mods.isRightButtonDown())
+         || e.eventComponent == &soloBtn
+         || e.eventComponent == &modeBtn) && !e.mods.isRightButtonDown())
         return;
 
     // Events forwarded from the automation combo (which swallows its own
@@ -835,6 +870,11 @@ void TrackPanel::TrackRow::syncFromTrack()
     // output chain lights up too.
     muteBtn.setToggleState(track->isMuted(), juce::dontSendNotification);
     soloBtn.setToggleState(track->isEffectivelySoloed(), juce::dontSendNotification);
+
+    // Working mode: a projection of the engine state like M/S (the mode can
+    // change through the mixer, RPC or undo/redo).
+    modeBtn.setToggleState(track->getWorkingMode() == Track::WorkingMode::Stereo,
+                           juce::dontSendNotification);
 
     const auto params = track->getEnabledAutomationParams();
 

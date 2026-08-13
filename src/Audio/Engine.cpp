@@ -526,11 +526,15 @@ void Engine::audioDeviceIOCallbackWithContext(
             anySoloActive.store(anySolo, std::memory_order_relaxed);
         }
 
-        // Master meter level: windowed RMS over the master bus (LevelDetector),
-        // the same measurement as the per-track fader nodes - the bar moves
-        // smoothly instead of jumping with every transient.
-        masterLevelDetector.processBlock(buffer);
-        masterPeak.store(masterLevelDetector.getLevel(), std::memory_order_relaxed);
+        // Master meter levels: windowed per-channel RMS over the master bus
+        // (LevelDetector), the same measurement as the per-track fader nodes -
+        // the bars move smoothly instead of jumping with every transient. The
+        // master bus is always stereo (a Group track), so the strip shows two
+        // L/R bars.
+        masterLevelDetectorL.processChannel(buffer, 0);
+        masterLevelDetectorR.processChannel(buffer, 1);
+        masterPeakL.store(masterLevelDetectorL.getLevel(), std::memory_order_relaxed);
+        masterPeakR.store(masterLevelDetectorR.getLevel(), std::memory_order_relaxed);
 
         if (transportRunning)
         {
@@ -563,7 +567,8 @@ void Engine::audioDeviceAboutToStart(juce::AudioIODevice* device)
     graph.prepareToPlay(sampleRate, blockSize);
 
     tempBuffer.setSize(juce::jmax(1, juce::jmax(numIns, numOuts)), blockSize);
-    masterLevelDetector.prepare(sampleRate, blockSize);
+    masterLevelDetectorL.prepare(sampleRate, blockSize);
+    masterLevelDetectorR.prepare(sampleRate, blockSize);
 
     for (auto& track : tracks)
         track->prepareToPlay(sampleRate, blockSize);

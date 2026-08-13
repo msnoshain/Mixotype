@@ -5,6 +5,7 @@
 #include "../../App/ProjectManager.h"
 #include "../MixotypeLookAndFeel.h"
 #include "../RenameOverlay.h"
+#include "../UiHelpers.h"
 #include <functional>
 
 class PluginWindow;
@@ -501,6 +502,10 @@ private:
 
         juce::ToggleButton muteBtn;
         juce::ToggleButton soloBtn;
+        // Working-mode toggle (mono/stereo) in the M/S row, third button;
+        // only audio tracks carry one (UiHelpers::TrackModeButton, UiDesign.md
+        // §6.6).
+        UiHelpers::TrackModeButton modeBtn;
         // Declared before the slider it styles so the look-and-feel dies after
         // the slider's own destruction (JUCE components do not touch their L&F
         // in the destructor, but the ordering costs nothing).
@@ -512,7 +517,10 @@ private:
         // from the 30 Hz sync loop; double-click edits the value.
         ValueReadout panValueLabel;
         ValueReadout faderValueLabel;
-        float meterLevel = 0.0f;
+        // Per-channel meter levels (decaying windowed RMS): a stereo track
+        // draws two L/R bars, a mono track one bar at max(L, R).
+        float meterLevelL = 0.0f;
+        float meterLevelR = 0.0f;
         std::unique_ptr<ProjectManager::UndoScope> undoScope;
         juce::Rectangle<int> insertLabelArea;
         juce::Rectangle<int> sendsLabelArea;
@@ -574,7 +582,10 @@ private:
         // from the 30 Hz sync loop; double-click edits the value.
         ValueReadout panValueLabel;
         ValueReadout faderValueLabel;
-        float meterLevel = 0.0f;
+        // Per-channel master meter levels: the master bus is always stereo,
+        // so the strip always draws two L/R bars.
+        float meterLevelL = 0.0f;
+        float meterLevelR = 0.0f;
         std::unique_ptr<ProjectManager::UndoScope> undoScope;
         juce::Rectangle<int> preLabelArea;
         juce::Rectangle<int> postLabelArea;

@@ -321,9 +321,30 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
                            (automationGhost || !isSelected) ? 1.0f : 2.0f);
 
     if (clip.samples != nullptr && clipRect.getWidth() > 2.0f)
-        drawWaveformInto(g, clip, clipRect,
-                         automationGhost ? MixotypeLookAndFeel::textSecondary
-                                         : colors.waveformLine);
+    {
+        const auto waveformColour = automationGhost ? MixotypeLookAndFeel::textSecondary
+                                                    : colors.waveformLine;
+        // The clip always shows its ORIGINAL audio (UiDesign.md §8.1): a
+        // stereo clip splits the clip area into an upper L and a lower R
+        // half, each drawing its channel's waveform from the per-channel peak
+        // pyramid; a mono clip draws one aggregated waveform. The display
+        // follows the clip's own channel count, NOT the track's working mode
+        // - switching the mode only changes the playback conversion, never
+        // what the clip shows.
+        if (clip.samples->getNumChannels() >= 2)
+        {
+            const float halfH = clipRect.getHeight() * 0.5f;
+            const auto topHalf = clipRect.withHeight(halfH);
+            const auto bottomHalf = clipRect.withTop(clipRect.getY() + halfH)
+                                           .withHeight(clipRect.getHeight() - halfH);
+            drawWaveformInto(g, clip, topHalf, waveformColour, 0);
+            drawWaveformInto(g, clip, bottomHalf, waveformColour, 1);
+        }
+        else
+        {
+            drawWaveformInto(g, clip, clipRect, waveformColour);
+        }
+    }
 
     // Skeleton clip awaiting its background import: a rotating arc spinner
     // at the clip's centre (the view repaints at 30 Hz, so it animates).
@@ -360,7 +381,8 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
 }
 
 void ArrangementView::drawWaveformInto(juce::Graphics& g, const Clip& clip,
-                                       juce::Rectangle<float> clipRect, juce::Colour colour)
+                                       juce::Rectangle<float> clipRect, juce::Colour colour,
+                                       int channel)
 {
     // Prefer the cached peak pyramid (each pixel column reads 1-16 min/max
     // blocks instead of rescanning the raw samples); it reports false when
@@ -368,15 +390,15 @@ void ArrangementView::drawWaveformInto(juce::Graphics& g, const Clip& clip,
     // below is used (at that zoom it is bounded by a few dozen reads per
     // column, and it is the only option when no cache exists).
     if (clip.peaks != nullptr
-        && drawWaveformFromPeaks(g, *clip.peaks, clip, clipRect, colour))
+        && drawWaveformFromPeaks(g, *clip.peaks, clip, clipRect, colour, channel))
         return;
 
-    drawWaveformFromSamples(g, clip, clipRect, colour);
+    drawWaveformFromSamples(g, clip, clipRect, colour, channel);
 }
 
 bool ArrangementView::drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& peaks,
                                             const Clip& clip, juce::Rectangle<float> clipRect,
-                                            juce::Colour colour)
+                                            juce::Colour colour, int channel)
 {
     const int level = peaks.levelForZoom(samplesPerPixel);
     if (level < 0)
@@ -393,12 +415,23 @@ bool ArrangementView::drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& 
         return true;
 
     const juce::int64 blockSize = peaks.blockSize(level);
+    const juce::int64 numBlocks = peaks.blockCount(level);
+    // Per-channel data: the channel-major offset (channelOffset clamps a
+    // missing channel — e.g. a mono clip on a stereo track draws the same
+    // waveform in both halves). Aggregate mode (-1) merges every channel,
+    // matching the raw scan's aggregation.
+    const bool aggregate = channel < 0;
+    const juce::int64 chOffset = aggregate ? 0 : peaks.channelOffset(level, channel);
+    const int numChannels = peaks.channelCount;
 
     const float centreY = clipRect.getY() + clipRect.getHeight() * 0.5f;
     // The right strip "Height" slider scales the waveform on the vertical
     // axis (1.0 = original size, UiDesign.md §6.5); the line is clamped to
     // the clip bounds so the zoom cannot spill out of the clip rectangle.
-    const float halfH = (clipRect.getHeight() * 0.5f - 6.0f) * (float) waveformZoom;
+    // Stereo halves draw in a tighter inset (4px) so each channel fills its
+    // half; the full-height mono waveform keeps the 6px inset.
+    const float inset = aggregate ? 6.0f : 4.0f;
+    const float halfH = (clipRect.getHeight() * 0.5f - inset) * (float) waveformZoom;
 
     // Waveform line: the track's saturated base colour (UiDesign.md §8.1)
     g.setColour(colour);
@@ -410,21 +443,34 @@ bool ArrangementView::drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& 
         if (sampleEnd <= 0 || sampleStart >= clip.length)
             continue;
 
-        // Aggregate the min/max of every block the column touches (the block
-        // min/max already spans all channels, so this matches the raw scan's
-        // aggregation). Blocks past the source's end hold silence and simply
-        // leave the accumulator untouched.
+        // Aggregate the min/max of every block the column touches. Blocks
+        // past the source's end hold silence and simply leave the
+        // accumulator untouched.
         const juce::int64 b0 = juce::jmax<juce::int64>(0, sampleStart / blockSize);
-        const juce::int64 b1 = juce::jmin((juce::int64) mins.size(),
-                                          (sampleEnd - 1) / blockSize + 1);
+        const juce::int64 b1 = juce::jmin(numBlocks, (sampleEnd - 1) / blockSize + 1);
         if (b1 <= b0)
             continue;
 
         float minVal = 1.0f, maxVal = -1.0f;
-        for (juce::int64 b = b0; b < b1; ++b)
+        if (aggregate)
         {
-            minVal = juce::jmin(minVal, mins[(size_t) b]);
-            maxVal = juce::jmax(maxVal, maxs[(size_t) b]);
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                const juce::int64 base = ch * numBlocks;
+                for (juce::int64 b = b0; b < b1; ++b)
+                {
+                    minVal = juce::jmin(minVal, mins[(size_t) (base + b)]);
+                    maxVal = juce::jmax(maxVal, maxs[(size_t) (base + b)]);
+                }
+            }
+        }
+        else
+        {
+            for (juce::int64 b = b0; b < b1; ++b)
+            {
+                minVal = juce::jmin(minVal, mins[(size_t) (chOffset + b)]);
+                maxVal = juce::jmax(maxVal, maxs[(size_t) (chOffset + b)]);
+            }
         }
         if (maxVal < minVal)
             continue;
@@ -437,12 +483,18 @@ bool ArrangementView::drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& 
 }
 
 void ArrangementView::drawWaveformFromSamples(juce::Graphics& g, const Clip& clip,
-                                              juce::Rectangle<float> clipRect, juce::Colour colour)
+                                              juce::Rectangle<float> clipRect, juce::Colour colour,
+                                              int channel)
 {
     const auto& samples = *clip.samples;
     const int numChannels = samples.getNumChannels();
     if (numChannels == 0)
         return;
+
+    // The source channel to draw: -1 aggregates every channel (mono view),
+    // otherwise a specific channel (a missing one clamps - a mono clip on a
+    // stereo track draws its only channel in both halves).
+    const int srcCh = channel < 0 ? -1 : juce::jmin(channel, numChannels - 1);
 
     // Map the visible pixel columns to sample ranges within the clip
     const int startCol = juce::jmax(0, (int) std::floor(clipRect.getX()));
@@ -457,7 +509,9 @@ void ArrangementView::drawWaveformFromSamples(juce::Graphics& g, const Clip& cli
     // The right strip "Height" slider scales the waveform on the vertical
     // axis (1.0 = original size, UiDesign.md §6.5); the line is clamped to
     // the clip bounds so the zoom cannot spill out of the clip rectangle.
-    const float halfH = (clipRect.getHeight() * 0.5f - 6.0f) * (float) waveformZoom;
+    // Same per-view inset as the peak path (6px mono, 4px per split half).
+    const float inset = srcCh < 0 ? 6.0f : 4.0f;
+    const float halfH = (clipRect.getHeight() * 0.5f - inset) * (float) waveformZoom;
 
     // Waveform line: the track's saturated base colour (UiDesign.md §8.1)
     g.setColour(colour);
@@ -475,9 +529,18 @@ void ArrangementView::drawWaveformFromSamples(juce::Graphics& g, const Clip& cli
         float minVal = 1.0f, maxVal = -1.0f;
         for (int s = s0; s < s1; s += subsampleStep)
         {
-            for (int ch = 0; ch < numChannels; ++ch)
+            if (srcCh < 0)
             {
-                const float v = samples.getSample(ch, s);
+                for (int ch = 0; ch < numChannels; ++ch)
+                {
+                    const float v = samples.getSample(ch, s);
+                    minVal = juce::jmin(minVal, v);
+                    maxVal = juce::jmax(maxVal, v);
+                }
+            }
+            else
+            {
+                const float v = samples.getSample(srcCh, s);
                 minVal = juce::jmin(minVal, v);
                 maxVal = juce::jmax(maxVal, v);
             }

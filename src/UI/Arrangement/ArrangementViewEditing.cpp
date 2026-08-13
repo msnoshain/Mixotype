@@ -836,7 +836,11 @@ void ArrangementView::filesDropped(const juce::StringArray& files, int x, int y)
     // Create the tracks the preview promised with ONE topology update
     // (per-track rebuilds would stall the UI when dropping many files onto
     // an empty area). New tracks are appended, so they land exactly on the
-    // lanes computed above; each takes the name of the first file on it.
+    // lanes computed above; each takes the name of the first file on it and
+    // its working mode from that file's channel count (a mono file makes a
+    // mono track, anything else a stereo one - a drag-created track follows
+    // the audio that created it, UiDesign.md §6.4). The header channel count
+    // is authoritative for the mode; the loader later fills the samples.
     const int newTrackCount = juce::jmax(0, lanes.back() - (int) tracks.size() + 1);
     if (newTrackCount > 0)
     {
@@ -847,7 +851,15 @@ void ArrangementView::filesDropped(const juce::StringArray& files, int x, int y)
             for (int i = 0; i < (int) files.size(); ++i)
                 if (lanes[i] == lane)
                 {
-                    created[k]->setName(juce::File(files[i]).getFileNameWithoutExtension());
+                    const juce::File file(files[i]);
+                    created[k]->setName(file.getFileNameWithoutExtension());
+                    // Header channel count: exactly one channel -> mono, anything
+                    // else (stereo/multichannel, or an unreadable header -> 0)
+                    // defaults to stereo.
+                    created[k]->setWorkingMode(
+                        AudioFileUtils::getChannelCountOf(file) == 1
+                            ? Track::WorkingMode::Mono
+                            : Track::WorkingMode::Stereo);
                     break;
                 }
         }

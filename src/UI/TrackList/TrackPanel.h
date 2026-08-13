@@ -4,6 +4,7 @@
 #include "../../App/ProjectManager.h"
 #include "../MixotypeLookAndFeel.h"
 #include "../RenameOverlay.h"
+#include "../UiHelpers.h"
 #include <functional>
 
 class AutomationDeleteWindow;
@@ -148,6 +149,10 @@ private:
         juce::Rectangle<int> typeIconArea;
         juce::ToggleButton muteBtn{"M"};
         juce::ToggleButton soloBtn{"S"};
+        // Working-mode toggle (mono/stereo) next to M/S, same size; only
+        // audio tracks carry one (UiHelpers::TrackModeButton, UiDesign.md
+        // §6.4).
+        UiHelpers::TrackModeButton modeBtn;
         juce::ComboBox automationCombo;
         juce::TextButton addAutomationBtn{"+"};
         RenameOverlay renameOverlay;
@@ -158,7 +163,7 @@ private:
         static constexpr int addBtnWidth = 24;
 
         // M/S toggle width (height fills the 24px row): matches the mixer
-        // strip buttons (UiDesign.md §5.2, 32×24).
+        // strip buttons (UiDesign.md §5.2, 32×24). The mode toggle shares it.
         static constexpr int msBtnWidth = 32;
 
         // Progressive-disclosure layout (UiDesign.md §6.4): the controls
