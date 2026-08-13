@@ -81,6 +81,25 @@ namespace
         return juce::jmax(juce::jmin(1.0f, newPeak), current * decayFactor);
     }
 
+    // Uniform slot layout for every plugin list (UiDesign.md §5.10):
+    // slotHeight-tall slots on the rowPitch, each filling the list's width.
+    template <typename SlotT>
+    void layoutSlotList(const juce::OwnedArray<SlotT>& slots, int listW,
+                        int rowPitch, int slotHeight)
+    {
+        for (int i = 0; i < slots.size(); ++i)
+            slots[i]->setBounds(0, i * rowPitch, listW, slotHeight);
+    }
+
+    // Re-syncs one slot LED/button from the engine state (the button is a
+    // projection of the engine, not an independent copy: bypass/mute can
+    // change through menus, RPC or automation).
+    void resyncToggle(juce::Button& btn, bool engineValue)
+    {
+        if (btn.getToggleState() != engineValue)
+            btn.setToggleState(engineValue, juce::dontSendNotification);
+    }
+
     class PanSliderLookAndFeel : public MixotypeLookAndFeel
     {
     public:
@@ -922,8 +941,7 @@ void MixerPanel::TrackStrip::resized()
     // The bar is always shown, so the content must stay clear of its track.
     const int insertListW = juce::jmax(0, insertViewport.getWidth() - MixerPanel::scrollBarThickness);
     insertContainer.setBounds(0, 0, insertListW, insertContentH);
-    for (int i = 0; i < insertSlots.size(); ++i)
-        insertSlots[i]->setBounds(0, i * rowPitch, insertListW, 26);
+    layoutSlotList(insertSlots, insertListW, rowPitch, slotHeight);
 
     // --- sends list content (one slot per configured send) ---
     rebuildSendSlots();
@@ -934,8 +952,7 @@ void MixerPanel::TrackStrip::resized()
     const int sendListH = juce::jmax(sendContentH, sendViewport.getHeight());
     const int sendListW = juce::jmax(0, sendViewport.getWidth() - MixerPanel::scrollBarThickness);
     sendContainer.setBounds(0, 0, sendListW, sendListH);
-    for (int i = 0; i < sendSlots.size(); ++i)
-        sendSlots[i]->setBounds(0, i * rowPitch, sendListW, 26);
+    layoutSlotList(sendSlots, sendListW, rowPitch, slotHeight);
 
     // Force the bars to redraw after a layout pass: their visibility/range
     // updates alone do not always schedule a repaint, leaving them invisible.
@@ -971,11 +988,7 @@ void MixerPanel::TrackStrip::updateFromTrack()
     // slot's button must be re-synced from the engine every tick - the button
     // is a projection of the engine state, not an independent copy.
     for (int i = 0; i < insertSlots.size(); ++i)
-    {
-        const bool bypassed = track->isPluginBypassed(i);
-        if (insertSlots[i]->bypassBtn.getToggleState() != bypassed)
-            insertSlots[i]->bypassBtn.setToggleState(bypassed, juce::dontSendNotification);
-    }
+        resyncToggle(insertSlots[i]->bypassBtn, track->isPluginBypassed(i));
 
     // Same projection rule for the send LEDs: mute can change through RPC,
     // automation or the send-control popup, so each LED is re-synced from the
@@ -984,9 +997,7 @@ void MixerPanel::TrackStrip::updateFromTrack()
     const auto sendTargets = track->getSendTargets();
     for (int i = 0; i < sendSlots.size(); ++i)
     {
-        const bool muted = track->isSendMuted(i);
-        if (sendSlots[i]->sendLed.getToggleState() != muted)
-            sendSlots[i]->sendLed.setToggleState(muted, juce::dontSendNotification);
+        resyncToggle(sendSlots[i]->sendLed, track->isSendMuted(i));
 
         const juce::String targetName = i < (int) sendTargets.size()
                                             ? targetNameFor(sendTargets[i]) : "?";
@@ -1217,16 +1228,14 @@ void MixerPanel::MasterStrip::resized()
     const int preContentH = preSlots.size() * rowPitch;
     const int preListW = juce::jmax(0, preViewport.getWidth() - MixerPanel::scrollBarThickness);
     preContainer.setBounds(0, 0, preListW, preContentH);
-    for (int i = 0; i < preSlots.size(); ++i)
-        preSlots[i]->setBounds(0, i * rowPitch, preListW, 26);
+    layoutSlotList(preSlots, preListW, rowPitch, slotHeight);
 
     // --- post-fader slot list ---
     rebuildPostSlots();
     const int postContentH = postSlots.size() * rowPitch;
     const int postListW = juce::jmax(0, postViewport.getWidth() - MixerPanel::scrollBarThickness);
     postContainer.setBounds(0, 0, postListW, postContentH);
-    for (int i = 0; i < postSlots.size(); ++i)
-        postSlots[i]->setBounds(0, i * rowPitch, postListW, 26);
+    layoutSlotList(postSlots, postListW, rowPitch, slotHeight);
 
     // Force the bars to redraw after a layout pass (their visibility/range
     // updates alone do not always schedule a repaint).
@@ -1253,17 +1262,9 @@ void MixerPanel::MasterStrip::refreshFromEngine()
     // button must be re-synced from the engine every tick - the button is a
     // projection of the engine state, not an independent copy.
     for (int i = 0; i < preSlots.size(); ++i)
-    {
-        const bool bypassed = master->isPluginBypassed(i);
-        if (preSlots[i]->bypassBtn.getToggleState() != bypassed)
-            preSlots[i]->bypassBtn.setToggleState(bypassed, juce::dontSendNotification);
-    }
+        resyncToggle(preSlots[i]->bypassBtn, master->isPluginBypassed(i));
     for (int i = 0; i < postSlots.size(); ++i)
-    {
-        const bool bypassed = master->isPostFaderPluginBypassed(i);
-        if (postSlots[i]->bypassBtn.getToggleState() != bypassed)
-            postSlots[i]->bypassBtn.setToggleState(bypassed, juce::dontSendNotification);
-    }
+        resyncToggle(postSlots[i]->bypassBtn, master->isPostFaderPluginBypassed(i));
 
     // The chains changed (plugin added/removed/moved while the strip was
     // visible): flag the panel to rebuild this strip AFTER its timer loop has
@@ -1284,41 +1285,34 @@ void MixerPanel::MasterStrip::refreshFromEngine()
 
 void MixerPanel::MasterStrip::rebuildPreSlots()
 {
-    preSlots.clear();
-    auto* master = owner.engine.getTrack(Engine::masterTrackId);
-    if (master == nullptr)
-        return;
-
-    const int numPlugins = master->getNumPlugins();
-    for (int i = 0; i < numPlugins; ++i)
-    {
-        auto slot = std::make_unique<InsertSlot>(i, Engine::masterTrackId, owner, &preContainer, false);
-        if (auto* plugin = master->getPlugin(i))
-            slot->pluginNameLabel.setText(plugin->getName(), juce::dontSendNotification);
-        slot->pluginInstance = master->getPlugin(i);
-        slot->bypassBtn.setToggleState(master->isPluginBypassed(i), juce::dontSendNotification);
-        preContainer.addAndMakeVisible(slot.get());
-        preSlots.add(std::move(slot));
-    }
+    rebuildPluginList(preSlots, preContainer, false);
 }
 
 void MixerPanel::MasterStrip::rebuildPostSlots()
 {
-    postSlots.clear();
+    rebuildPluginList(postSlots, postContainer, true);
+}
+
+void MixerPanel::MasterStrip::rebuildPluginList(juce::OwnedArray<InsertSlot>& slots,
+                                                InsertSlotList& container, bool postFader)
+{
+    slots.clear();
     auto* master = owner.engine.getTrack(Engine::masterTrackId);
     if (master == nullptr)
         return;
 
-    const int numPlugins = master->getNumPostFaderPlugins();
-    for (int i = 0; i < numPlugins; ++i)
+    const int count = postFader ? master->getNumPostFaderPlugins() : master->getNumPlugins();
+    for (int i = 0; i < count; ++i)
     {
-        auto slot = std::make_unique<InsertSlot>(i, Engine::masterTrackId, owner, &postContainer, true);
-        if (auto* plugin = master->getPostFaderPlugin(i))
+        auto slot = std::make_unique<InsertSlot>(i, Engine::masterTrackId, owner, &container,
+                                                 postFader);
+        if (auto* plugin = postFader ? master->getPostFaderPlugin(i) : master->getPlugin(i))
             slot->pluginNameLabel.setText(plugin->getName(), juce::dontSendNotification);
-        slot->pluginInstance = master->getPostFaderPlugin(i);
-        slot->bypassBtn.setToggleState(master->isPostFaderPluginBypassed(i), juce::dontSendNotification);
-        postContainer.addAndMakeVisible(slot.get());
-        postSlots.add(std::move(slot));
+        slot->pluginInstance = postFader ? master->getPostFaderPlugin(i) : master->getPlugin(i);
+        resyncToggle(slot->bypassBtn, postFader ? master->isPostFaderPluginBypassed(i)
+                                                : master->isPluginBypassed(i));
+        container.addAndMakeVisible(slot.get());
+        slots.add(std::move(slot));
     }
 }
 

@@ -4,6 +4,8 @@
 // TrackStrip. Split out of MixerPanel.cpp so the strips file stays focused on
 // strip-level layout and engine-state sync.
 #include "MixerPanel.h"
+// Full type required by the pluginWindows.erase() calls in the slot context
+// menus (map::erase destroys the unique_ptr).
 #include "../Windows/PluginWindow.h"
 #include "../MixotypeLookAndFeel.h"
 #include "../UiHelpers.h"
@@ -445,7 +447,7 @@ bool MixerPanel::TrackStrip::SendSlotList::isInterestedInDragSource(
     // Same drag payload as the mixer panel: plugins dragged from the side
     // panel's browser ("PLUGIN:<id>"). Only this section's blank space acts
     // on them - the panel handles drops elsewhere on the strip.
-    return details.description.toString().startsWith("PLUGIN:");
+    return UiHelpers::isPluginDrag(details);
 }
 
 void MixerPanel::TrackStrip::SendSlotList::itemDropped(
@@ -460,8 +462,7 @@ void MixerPanel::TrackStrip::SendSlotList::itemDropped(
         if (slot->getBounds().contains(details.localPosition.x, details.localPosition.y))
             return;
 
-    const auto pluginId = details.description.toString()
-                              .fromFirstOccurrenceOf("PLUGIN:", false, false).trim();
+    const auto pluginId = UiHelpers::pluginIdFromDrag(details);
     if (pluginId.isEmpty())
         return;
 

@@ -171,7 +171,8 @@ private:
     static constexpr int labelHeight = 20;
     static constexpr int panHeight = 22;
     static constexpr int mutesHeight = 28;
-    static constexpr int rowPitch = 28; // 26px slot + 2px gap (§5.10: slots 26px tall)
+    static constexpr int slotHeight = 26; // §5.10: slots 26px tall
+    static constexpr int rowPitch = 28;   // slotHeight + 2px gap
 
     // Vertical height budget of a strip's two lists + fader (UiDesign.md
     // §6.6): the fader keeps its minimum at any panel height, the send/post
@@ -592,6 +593,11 @@ private:
         void drawMeter(juce::Graphics& g);
         void rebuildPreSlots();
         void rebuildPostSlots();
+        // Shared rebuild body of the two slot lists above (PRE = pre-fader
+        // chain, POST = post-fader chain); the per-list methods only differ
+        // in which chain they mirror.
+        void rebuildPluginList(juce::OwnedArray<InsertSlot>& slots,
+                               InsertSlotList& container, bool postFader);
         void showFxMenu(bool postFader);
 
         MixerPanel& owner;

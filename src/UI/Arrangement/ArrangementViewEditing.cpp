@@ -165,15 +165,7 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
         if (e.mods.isRightButtonDown())
         {
             const auto paramId = track->getSelectedAutomationParam();
-            const int tid = track->getId();
-            juce::PopupMenu menu;
-            menu.addItem(juce::PopupMenu::Item("Delete Curve")
-                             .setAction([this, tid, paramId]
-                             {
-                                 ProjectManager::UndoScope scope(projectManager);
-                                 UiHelpers::clearAutomationCurve(engine, tid, paramId);
-                             }));
-            UiHelpers::showMenuAtMouse(menu, e);
+            UiHelpers::showDeleteCurveMenu(engine, projectManager, track->getId(), paramId, e);
             return;
         }
         // Clicking the lane itself does NOT seek the transport - only the

@@ -187,6 +187,40 @@ namespace UiHelpers
             track->removeEnabledAutomationParam(paramId);
     }
 
+    // The single-item "Delete Curve" context menu, shared by the track list
+    // rows and the arrangement lane (business-loop closure: a curve needs a
+    // delete path, not just point-wise removal). One undo step per deletion.
+    inline void showDeleteCurveMenu(Engine& engine, ProjectManager& projectManager,
+                                    int trackId, const juce::String& paramId,
+                                    const juce::MouseEvent& e)
+    {
+        juce::PopupMenu menu;
+        menu.addItem(juce::PopupMenu::Item("Delete Curve")
+                         .setAction([&engine, &projectManager, trackId, paramId]
+                         {
+                             ProjectManager::UndoScope scope(projectManager);
+                             clearAutomationCurve(engine, trackId, paramId);
+                         }));
+        showMenuAtMouse(menu, e);
+    }
+
+    // ---- Plugin drag payload (UiDesign.md §7.6) ----
+    // Every plugin drop zone (the mixer strips and the send section) takes
+    // the browser's "PLUGIN:<id>" drag: the interest check and the payload
+    // parsing are shared so no zone can drift.
+    inline bool isPluginDrag(const juce::DragAndDropTarget::SourceDetails& details)
+    {
+        return details.description.toString().startsWith("PLUGIN:");
+    }
+
+    // The plugin id from a "PLUGIN:<id>" drag, empty when the payload is not
+    // a plugin drag.
+    inline juce::String pluginIdFromDrag(const juce::DragAndDropTarget::SourceDetails& details)
+    {
+        return details.description.toString().fromFirstOccurrenceOf("PLUGIN:", false, false)
+            .trim();
+    }
+
     // ---- Track-type icon (UiDesign.md §7.5) ----
     // One stroked Path glyph per track type, translated from the SVGs in
     // src/Assets/svg_icon/ (§7 delivery convention: flat geometry, colour

@@ -603,14 +603,7 @@ void TrackPanel::TrackRow::mouseDown(const juce::MouseEvent& e)
                 return;
 
             const int tid = trackId;
-            juce::PopupMenu menu;
-            menu.addItem(juce::PopupMenu::Item("Delete Curve")
-                             .setAction([this, tid, paramId]
-                             {
-                                 ProjectManager::UndoScope scope(owner.projectManager);
-                                 UiHelpers::clearAutomationCurve(owner.engine, tid, paramId);
-                             }));
-            UiHelpers::showMenuAtMouse(menu, e);
+            UiHelpers::showDeleteCurveMenu(owner.engine, owner.projectManager, tid, paramId, e);
             return;
         }
 

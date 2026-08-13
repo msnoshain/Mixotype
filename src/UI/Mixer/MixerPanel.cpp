@@ -682,7 +682,7 @@ void MixerPanel::showSendMenu(int trackId, int sendIndex)
 
 bool MixerPanel::isInterestedInDragSource(const juce::DragAndDropTarget::SourceDetails& dragSourceDetails)
 {
-    return dragSourceDetails.description.toString().startsWith("PLUGIN:");
+    return UiHelpers::isPluginDrag(dragSourceDetails);
 }
 
 void MixerPanel::itemDragEnter(const juce::DragAndDropTarget::SourceDetails&) {}
@@ -710,8 +710,7 @@ void MixerPanel::itemDropped(const juce::DragAndDropTarget::SourceDetails& dragS
     if (targetTrackId < 0)
         return;
 
-    const auto pluginId = dragSourceDetails.description.toString()
-                              .fromFirstOccurrenceOf("PLUGIN:", false, false).trim();
+    const auto pluginId = UiHelpers::pluginIdFromDrag(dragSourceDetails);
     if (pluginId.isEmpty())
         return;
 
