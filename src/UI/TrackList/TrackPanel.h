@@ -47,7 +47,7 @@ public:
 
     // The arrangement view supplies the lane height / vertical scroll the
     // rows align to. Called once by MainContent after construction.
-    void setArrangementView(ArrangementView* view) { arrangementView = view; }
+    void setArrangementView(ArrangementView* view);
 
     // Highlights the rows of the selected tracks (selection synced from
     // outside; the arrangement view owns the selection, MainContent pushes it

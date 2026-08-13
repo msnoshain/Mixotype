@@ -33,6 +33,19 @@ TrackPanel::TrackPanel(Engine& e, ProjectManager& pm) : engine(e), projectManage
 
 TrackPanel::~TrackPanel() { stopTimer(); }
 
+void TrackPanel::setArrangementView(ArrangementView* view)
+{
+    arrangementView = view;
+    if (view != nullptr)
+        // Scroll changes (wheel / thumb drag / scroll-into-view / zoom-to-fit)
+        // re-layout the rows immediately, so the frozen column never lags a
+        // 30 Hz tick behind the lanes. MainContent destroys the arrangement
+        // view before this panel, so the callback (a member of the view,
+        // capturing this panel) is destroyed while the panel is still alive
+        // and never invoked afterwards — no dangling capture.
+        view->onVerticalScrollChanged = [this] { layoutRows(); repaintRows(); };
+}
+
 // The multi-select automation-curve deletion dialog used by the row menu is
 // shared with the mixer strips (UiHelpers::showTrackContextMenu /
 // AutomationDeleteWindow, UiDesign.md §8.5).

@@ -52,7 +52,7 @@ void ArrangementView::handleWheel(const juce::MouseWheelDetails& wheel, bool ctr
     {
         // Vertical scroll (the scrollbar clamps to its range); resized()
         // re-syncs the scrollbar state (and the lane positions follow).
-        setVScroll(verticalScroll - wheel.deltaY * 60.0);
+        setVScroll(verticalScroll - wheel.deltaY * wheelScrollPixels);
         resized();
         repaint();
     }
@@ -77,6 +77,10 @@ void ArrangementView::setVScroll(double start)
 {
     vScrollBar.setCurrentRangeStart(start, juce::dontSendNotification);
     verticalScroll = vScrollBar.getCurrentRangeStart();
+    // The track panel re-lays out immediately instead of on its next 30 Hz
+    // tick, so the frozen rows stay glued to the lanes while scrolling.
+    if (onVerticalScrollChanged)
+        onVerticalScrollChanged();
 }
 
 void ArrangementView::mouseDown(const juce::MouseEvent& e)

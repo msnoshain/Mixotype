@@ -146,6 +146,11 @@ public:
     // Scroll/zoom state consumed by the track panel so its rows stay glued
     // to the lanes (frozen-column look).
     double getVerticalScroll() const { return verticalScroll; }
+    // Notified whenever the vertical scroll changes (wheel, scrollbar thumb
+    // drag, scroll-into-view): the track panel re-lays out its rows right
+    // away, so the frozen column never lags a 30 Hz tick behind the lanes.
+    // Wired once by TrackPanel::setArrangementView.
+    std::function<void()> onVerticalScrollChanged;
 
     // Wheel-event handling shared by the arrangement itself and the track
     // panel (which forwards its wheel events here, so the track header
@@ -217,8 +222,9 @@ private:
     // minimum corresponds to the original size.
     static constexpr double minWaveformZoom = 1.0;
     static constexpr double maxWaveformZoom = 4.0;
-    static constexpr double wheelZoomFactor = 1.1;   // Ctrl+wheel / Ctrl+Shift+wheel
-    static constexpr double minClipLength = 64;      // clips never trim below this
+    static constexpr double wheelZoomFactor = 1.1;    // Ctrl+wheel / Ctrl+Shift+wheel
+    static constexpr double wheelScrollPixels = 120.0; // plain wheel: vertical scroll per notch
+    static constexpr double minClipLength = 64;       // clips never trim below this
     static constexpr float pointHitTolerance = 7.0f; // automation point / clip-edge grab radius
     static constexpr float clipEdgeHitTolerance = 3.0f; // clip body hit zone beyond the edges
     static constexpr float automationMargin = 8.0f;  // envelope inset inside a lane

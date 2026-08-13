@@ -562,7 +562,7 @@ void ArrangementView::scrollBarMoved(juce::ScrollBar* bar, double newRangeStart)
         viewStart = juce::jmax<juce::int64>(0, (juce::int64) newRangeStart);
     }
     else if (bar == &vScrollBar)
-        verticalScroll = juce::jmax(0.0, newRangeStart);
+        setVScroll(newRangeStart); // clamps, stores, notifies the track panel
     // resized() re-syncs the scrollbar ranges (no-op here: the bar just
     // reported the same values) and repaint redraws the lanes.
     resized();
@@ -716,6 +716,10 @@ void ArrangementView::zoomToFit()
     }
     resized(); // re-syncs the scrollbars
     repaint();
+    // The rows realign to the new lane heights / scroll right away (the
+    // heights were rebuilt by updateScrollbars inside resized() above).
+    if (onVerticalScrollChanged)
+        onVerticalScrollChanged();
 }
 
 void ArrangementView::zoomHorizontal(double factor)
