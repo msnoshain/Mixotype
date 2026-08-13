@@ -104,6 +104,30 @@ private:
 
     std::map<juce::AudioProcessor*, std::unique_ptr<PluginWindow>> pluginWindows;
 
+    // Plugin-parameter clipboard for the insert slots' Copy Parameters /
+    // Paste Parameters context-menu actions: copies one plugin instance's
+    // parameter values so they can be pasted onto any other instance of the
+    // same effect (same plugin id; pre/post chain agnostic, any track).
+    // Host-side state only — not persisted; copy changes no project state,
+    // paste is one undo gesture via the menu's UndoScope.
+    struct PluginParamClipboard
+    {
+        juce::String pluginId;
+        std::vector<float> values; // normalized 0..1, one per plugin parameter
+    };
+    std::unique_ptr<PluginParamClipboard> pluginParamClipboard;
+
+    // Copies the plugin's parameter values into the clipboard (Copy
+    // Parameters menu action). No-ops while the plugin is still loading
+    // (deferred instantiation: no instance to read from).
+    void copyPluginParameters(int trackId, int pluginIndex, bool postFader);
+    // Pastes the clipboard onto the plugin (Paste Parameters menu action).
+    // No-ops when the target is a different effect than the clipboard source.
+    void pastePluginParameters(int trackId, int pluginIndex, bool postFader);
+    // Whether Paste Parameters is offered for this plugin: a clipboard whose
+    // plugin id matches the target's, and a live target instance to apply to.
+    bool canPastePluginParameters(int trackId, int pluginIndex, bool postFader);
+
     bool isDraggingTopEdge = false;
     int dragStartY = 0;
     int dragStartHeight = 0;
@@ -220,8 +244,9 @@ private:
 
     // One plugin slot in a chain, rendered by both strip types (pre-fader
     // inserts on track strips, pre/post-fader inserts on the master strip).
-    // `postFader` routes the slot's actions (bypass / move / remove / editor)
-    // to the engine's post-fader chain API. Dragging a slot body vertically
+    // `postFader` routes the slot's actions (bypass / copy-paste params /
+    // move / remove / editor) to the engine's post-fader chain API. Dragging
+    // a slot body vertically
     // reorders the plugin in the chain (UiDesign.md §5.9): the slot arms the
     // drag in mouseDown, the list's InsertSlotList owns the state and draws
     // the insertion line, mouseUp commits the reorder (one undo gesture).

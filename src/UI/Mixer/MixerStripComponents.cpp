@@ -129,9 +129,9 @@ void MixerPanel::InsertSlot::mouseDown(const juce::MouseEvent& event)
     if (event.eventComponent == &bypassBtn && !event.mods.isRightButtonDown())
         return;
 
-    // Right-click: plugin context menu (bypass / reorder / remove) so every
-    // plugin added via "+" has a discoverable remove path here too, not just
-    // inside the "+" FX menu.
+    // Right-click: plugin context menu (bypass / copy-paste params /
+    // reorder / remove) so every plugin added via "+" has a discoverable
+    // remove path here too, not just inside the "+" FX menu.
     if (event.mods.isRightButtonDown())
     {
         // Drop any armed left-click drag state (a plain click whose mouseUp
@@ -157,14 +157,21 @@ void MixerPanel::InsertSlot::mouseDown(const juce::MouseEvent& event)
         juce::PopupMenu menu;
         const auto addAction = [&panel = owner, tid, idx, isPost](juce::PopupMenu& m, const juce::String& name,
                                                                   bool ticked, bool enabled,
-                                                                  std::function<void(MixerPanel&, int, int)> action)
+                                                                  std::function<void(MixerPanel&, int, int)> action,
+                                                                  bool undoable = true)
         {
             m.addItem(juce::PopupMenu::Item(name)
                           .setTicked(ticked)
                           .setEnabled(enabled)
-                          .setAction([&panel, tid, idx, isPost, action]
+                          .setAction([&panel, tid, idx, isPost, action, undoable]
                           {
-                              ProjectManager::UndoScope scope(panel.projectManager);
+                              // Copy Parameters is not undoable: it changes no
+                              // project state, and an UndoScope would push a
+                              // no-op undo entry (it snapshots the whole
+                              // project on every begin/end pair).
+                              std::unique_ptr<ProjectManager::UndoScope> scope;
+                              if (undoable)
+                                  scope = std::make_unique<ProjectManager::UndoScope>(panel.projectManager);
                               action(panel, tid, idx);
                           }));
         };
@@ -186,6 +193,20 @@ void MixerPanel::InsertSlot::mouseDown(const juce::MouseEvent& event)
                 if (p != nullptr)
                     panel.showPluginWindow(p);
             }
+        });
+        // Copy / Paste Parameters: migrate one effect's settings onto another
+        // instance of the same effect (same plugin id, any track, either
+        // chain). Paste is offered only when the clipboard holds a matching
+        // effect; it applies all parameters in one undo gesture.
+        addAction(menu, "Copy Parameters", false, true, [isPost](MixerPanel& panel, int tid, int idx)
+        {
+            panel.copyPluginParameters(tid, idx, isPost);
+        }, false /* no undo: read-only action */);
+        addAction(menu, "Paste Parameters", false,
+                  owner.canPastePluginParameters(trackId, idx, isPost),
+                  [isPost](MixerPanel& panel, int tid, int idx)
+        {
+            panel.pastePluginParameters(tid, idx, isPost);
         });
         menu.addSeparator();
         addAction(menu, "Move Up", false, idx > 0, [isPost](MixerPanel& panel, int tid, int idx)

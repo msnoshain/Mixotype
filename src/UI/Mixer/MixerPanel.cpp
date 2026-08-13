@@ -518,6 +518,61 @@ void MixerPanel::showPluginWindow(juce::AudioProcessor* plugin)
     pluginWindows[plugin] = std::move(window);
 }
 
+void MixerPanel::copyPluginParameters(int trackId, int pluginIndex, bool postFader)
+{
+    auto* track = engine.getTrack(trackId);
+    if (track == nullptr)
+        return;
+    auto* plugin = postFader ? track->getPostFaderPlugin(pluginIndex)
+                             : track->getPlugin(pluginIndex);
+    if (plugin == nullptr)
+        return; // still loading (deferred instantiation): no params to read
+
+    auto clip = std::make_unique<PluginParamClipboard>();
+    clip->pluginId = postFader ? track->getPostFaderPluginId(pluginIndex)
+                               : track->getPluginId(pluginIndex);
+    const auto& parameters = plugin->getParameters();
+    clip->values.reserve(parameters.size());
+    for (auto* parameter : parameters)
+        clip->values.push_back(parameter->getValue());
+    pluginParamClipboard = std::move(clip);
+}
+
+void MixerPanel::pastePluginParameters(int trackId, int pluginIndex, bool postFader)
+{
+    // Also re-checked here, not just in the menu's enabled state: the
+    // clipboard or the target can change while the menu is open.
+    if (!canPastePluginParameters(trackId, pluginIndex, postFader))
+        return;
+
+    auto* track = engine.getTrack(trackId);
+    auto* plugin = postFader ? track->getPostFaderPlugin(pluginIndex)
+                             : track->getPlugin(pluginIndex);
+    const auto& parameters = plugin->getParameters();
+    const int count = juce::jmin(parameters.size(),
+                                 static_cast<int>(pluginParamClipboard->values.size()));
+    for (int i = 0; i < count; ++i)
+        // setValueNotifyingHost (not plain setValue): also sends the change
+        // to the parameter listeners, so an open editor reflects the paste.
+        parameters[i]->setValueNotifyingHost(pluginParamClipboard->values[i]);
+}
+
+bool MixerPanel::canPastePluginParameters(int trackId, int pluginIndex, bool postFader)
+{
+    if (pluginParamClipboard == nullptr)
+        return false;
+    auto* track = engine.getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    const auto targetId = postFader ? track->getPostFaderPluginId(pluginIndex)
+                                    : track->getPluginId(pluginIndex);
+    if (targetId != pluginParamClipboard->pluginId)
+        return false;
+    auto* plugin = postFader ? track->getPostFaderPlugin(pluginIndex)
+                             : track->getPlugin(pluginIndex);
+    return plugin != nullptr; // a still-loading skeleton cannot receive values
+}
+
 void MixerPanel::showPluginBrowserFor(int trackId, const juce::Rectangle<int>& anchorBounds,
                                       bool postFader)
 {
