@@ -53,12 +53,13 @@ ExportDialog::Form::Form(ExportDialog& ownerRef)
     UiHelpers::styleFormLabel(sampleRateLabel);
     addAndMakeVisible(sampleRateLabel);
 
-    // First item = follow the project sample rate (id 0), then fixed rates.
+    // First item = follow the project sample rate (the default selection),
+    // then fixed rates.
     sampleRateBox.addItem("Project (" + juce::String((int) juce::roundToInt(owner.projectSampleRate))
-                              + " Hz)", 0);
+                              + " Hz)", owner.followProjectRateId);
     for (double r : { 44100.0, 48000.0, 88200.0, 96000.0 })
         sampleRateBox.addItem(juce::String((int) r) + " Hz", (int) r);
-    sampleRateBox.setSelectedId(0);
+    sampleRateBox.setSelectedId(owner.followProjectRateId);
     addAndMakeVisible(sampleRateBox);
 
     // --- Buttons ---
@@ -164,7 +165,10 @@ void ExportDialog::confirmOrCancel(bool confirm)
     ProjectManager::ExportOptions options;
     options.useLoopRange = form.rangeBox.getSelectedId() == 2;
     options.bitDepth = form.bitDepthBox.getSelectedId();
-    options.sampleRate = form.sampleRateBox.getSelectedId(); // 0 = follow project
+    // The "Project" item (-1) and any no-selection state both mean 0 = follow
+    // the project rate (ProjectManager::exportAudio resolves it).
+    const int rateId = form.sampleRateBox.getSelectedId();
+    options.sampleRate = rateId > 0 ? (double) rateId : 0.0;
 
     if (onExportCallback != nullptr)
         onExportCallback(juce::File(path), options);

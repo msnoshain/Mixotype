@@ -39,6 +39,12 @@ private:
     int projectBitDepth = 32;
     double projectSampleRate = 48000.0;
     bool loopAvailable = false;
+    // Sample-rate combo: the "Project (follow the project rate)" item id;
+    // fixed rates use their Hz value as the id. Negative on purpose — JUCE
+    // ComboBox treats id 0 as "no selection" and silently drops such items
+    // (asserted in debug builds), which left the combo blank instead of
+    // defaulting to the project rate.
+    static constexpr int followProjectRateId = -1;
     juce::File defaultPath; // pre-filled output path
     std::function<void(const juce::File&, const ProjectManager::ExportOptions&)> onExportCallback;
     std::unique_ptr<juce::FileChooser> fileChooser; // must outlive the async dialog
