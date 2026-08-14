@@ -1245,8 +1245,11 @@ void ArrangementView::duplicateClip(int trackId, int clipIndex)
     copy.startTime = snapTime(copy.startTime + copy.length);
     const juce::int64 srcLen = copy.samples != nullptr
                                ? (juce::int64) copy.samples->getNumSamples() : copy.length;
-    if (copy.startTime + copy.length > srcLen)
-        copy.length = juce::jmax<juce::int64>(1, srcLen - copy.startTime);
+    // The content window must fit the source (a split half / left-trimmed
+    // clip keeps its own sourceOffset; the timeline position is irrelevant —
+    // clips may sit anywhere and play silence past the source end).
+    if (copy.sourceOffset + copy.length > srcLen)
+        copy.length = juce::jmax<juce::int64>(1, srcLen - copy.sourceOffset);
     if (copy.length <= 0)
         return;
 

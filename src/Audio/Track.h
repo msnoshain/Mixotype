@@ -14,6 +14,12 @@ struct Clip
     juce::String filePath;
     juce::int64 startTime = 0;      // position on the timeline, in samples
     juce::int64 length = 0;         // in samples
+    // First source sample the clip's content window starts at. Clips play
+    // source [sourceOffset, sourceOffset + length) from their timeline
+    // start (past the source end is silence). Zero for whole-file clips;
+    // split halves and left-trimmed clips advance it so their audio stays
+    // glued to the timeline.
+    juce::int64 sourceOffset = 0;
     float level = 1.0f;
     int fadeInSamples = 0;          // linear fade-in at the clip head
     int fadeOutSamples = 0;         // linear fade-out at the clip tail

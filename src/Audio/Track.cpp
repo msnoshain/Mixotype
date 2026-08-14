@@ -33,6 +33,30 @@ Track::WorkingMode Track::modeFromString(const juce::String& name)
     return name.toLowerCase() == "mono" ? WorkingMode::Mono : WorkingMode::Stereo;
 }
 
+// The clip gain envelope's value at a clip-relative position: linear
+// interpolation between points, flat outside the first/last point. Shared by
+// the audio-thread renderer and the control-thread split (which needs the
+// value AT the cut for the boundary point). Pure read, no allocation.
+float clipEnvelopeGainAt(const std::vector<Clip::EnvelopePoint>& env, juce::int64 t)
+{
+    if (env.empty())
+        return 1.0f;
+    if (t <= env.front().time)
+        return env.front().gain;
+    if (t >= env.back().time)
+        return env.back().gain;
+    for (size_t i = 0; i + 1 < env.size(); ++i)
+    {
+        if (t >= env[i].time && t < env[i + 1].time)
+        {
+            const juce::int64 span = env[i + 1].time - env[i].time;
+            const float f = span > 0 ? (float) (t - env[i].time) / (float) span : 0.0f;
+            return env[i].gain + (env[i + 1].gain - env[i].gain) * f;
+        }
+    }
+    return env.back().gain;
+}
+
 void Track::setWorkingMode(WorkingMode mode)
 {
     // Group / FX / MIDI tracks are always stereo: they are buses fed by other
@@ -287,6 +311,14 @@ bool Track::updateClip(int index, juce::int64 newStart, juce::int64 newLength,
 {
     return applyToClip(index, [newStart, newLength](Clip& clip) -> bool
     {
+        // A left-trim keeps the clip's END anchored while the start moves
+        // right; the audio stays glued to the timeline, so the content
+        // window advances with the left edge (sourceOffset += delta). Any
+        // other resize (a move or a right-trim) leaves the window start in
+        // place — the clip's content does not follow its position.
+        if (newStart > clip.startTime
+            && newStart + newLength == clip.startTime + clip.length)
+            clip.sourceOffset += newStart - clip.startTime;
         // Clips may sit anywhere on the timeline; extending past the source
         // file is fine (renderClips plays the source once, then silence).
         clip.startTime = juce::jmax<juce::int64>(0, newStart);
@@ -514,10 +546,40 @@ int Track::splitClip(int index, juce::int64 splitTime, juce::int64 currentBlockC
     first.length = firstLen;
     first.fadeInSamples = juce::jmin(first.fadeInSamples, static_cast<int>(firstLen / 2));
     first.fadeOutSamples = juce::jmin(first.fadeOutSamples, static_cast<int>(firstLen / 2));
+    // The second half's content window starts at the cut (sourceOffset
+    // advances by firstLen): without it the half would replay the source's
+    // beginning from its own startTime.
+    second.sourceOffset = src.sourceOffset + firstLen;
     second.startTime = splitTime;
     second.length = src.length - firstLen;
     second.fadeInSamples = juce::jmin(second.fadeInSamples, static_cast<int>(second.length / 2));
     second.fadeOutSamples = juce::jmin(second.fadeOutSamples, static_cast<int>(second.length / 2));
+
+    // Gain envelope: each half keeps the points on its side of the cut (the
+    // second half's times shift by -firstLen, they are clip-relative), plus
+    // a boundary point AT the cut carrying the envelope's value there — so
+    // the ramp continues seamlessly across the split instead of restarting
+    // or flattening on the other side. A clip without an envelope stays
+    // without one (no phantom points).
+    first.gainEnvelope.clear();
+    second.gainEnvelope.clear();
+    if (!src.gainEnvelope.empty())
+    {
+        for (const auto& pt : src.gainEnvelope)
+        {
+            if (pt.time < firstLen)
+                first.gainEnvelope.push_back(pt);
+            else if (pt.time > firstLen)
+                second.gainEnvelope.push_back({ pt.time - firstLen, pt.gain });
+            else
+                second.gainEnvelope.push_back({ 0, pt.gain }); // the cut point: the second half's head
+        }
+        const float cutGain = clipEnvelopeGainAt(src.gainEnvelope, firstLen);
+        if (first.gainEnvelope.empty() || first.gainEnvelope.back().time != firstLen)
+            first.gainEnvelope.push_back({ firstLen, cutGain });
+        if (second.gainEnvelope.empty() || second.gainEnvelope.front().time != 0)
+            second.gainEnvelope.insert(second.gainEnvelope.begin(), { 0, cutGain });
+    }
 
     auto* newList = new ClipList(*controlClips);
     newList->clips.erase(newList->clips.begin() + index);
@@ -1178,7 +1240,7 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
             || transportPosition >= clip.startTime + clip.length)
             continue;
 
-        const auto srcOffset = transportPosition - clip.startTime;
+        const auto srcOffset = transportPosition - clip.startTime + clip.sourceOffset;
         // Reversed clips play the source backwards: clip offset 0 reads the
         // source's last sample, the clip tail reads its first.
         const int srcLen = clip.samples->getNumSamples();
@@ -1214,28 +1276,8 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
         const int midLen = frames - fadeIn - fadeOut;
 
         // Envelope gain at clip-relative position p (linear interpolation
-        // between points, flat outside). Audio thread: read-only over the
-        // immutable snapshot, no allocation.
-        const auto envGainAt = [&](juce::int64 p) -> float
-        {
-            const auto& env = clip.gainEnvelope;
-            if (env.empty())
-                return 1.0f;
-            if (p <= env.front().time)
-                return env.front().gain;
-            if (p >= env.back().time)
-                return env.back().gain;
-            for (size_t i = 0; i + 1 < env.size(); ++i)
-            {
-                if (p >= env[i].time && p < env[i + 1].time)
-                {
-                    const juce::int64 span = env[i + 1].time - env[i].time;
-                    const float t = span > 0 ? (float) (p - env[i].time) / (float) span : 0.0f;
-                    return env[i].gain + (env[i + 1].gain - env[i].gain) * t;
-                }
-            }
-            return env.back().gain;
-        };
+        // between points, flat outside; clipEnvelopeGainAt). Audio thread:
+        // read-only over the immutable snapshot, no allocation.
 
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
         {
@@ -1340,7 +1382,7 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
                     const juce::int64 winStart = srcOffset + midStart;
                     const juce::int64 winEnd = srcOffset + midStart + midLen;
                     juce::int64 segStart = winStart;
-                    float segGain = clip.level * envGainAt(winStart);
+                    float segGain = clip.level * clipEnvelopeGainAt(clip.gainEnvelope, winStart);
                     for (const auto& pt : clip.gainEnvelope)
                     {
                         if (pt.time <= winStart || pt.time >= winEnd)
@@ -1357,7 +1399,7 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
                         addRangeRamp((int) (segStart - srcOffset),
                                      (int) (segStart - srcOffset),
                                      (int) (winEnd - segStart), segGain,
-                                     clip.level * envGainAt(winEnd - 1));
+                                     clip.level * clipEnvelopeGainAt(clip.gainEnvelope, winEnd - 1));
                 }
             }
 
@@ -1382,7 +1424,7 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
             {
                 for (int i = 0; i < fadeIn; ++i)
                     addRange(i, i, 1, clip.level * fadeGain((float) (i + 1) / (float) fadeIn)
-                                       * envGainAt(srcOffset + i));
+                                       * clipEnvelopeGainAt(clip.gainEnvelope, srcOffset + i));
             }
 
             if (fadeOut > 0)
@@ -1391,7 +1433,7 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
                 for (int i = 0; i < fadeOut; ++i)
                     addRange(fadeStart + i, fadeStart + i, 1,
                              clip.level * fadeGain((float) (fadeOut - i) / (float) fadeOut)
-                                 * envGainAt(srcOffset + fadeStart + i));
+                                 * clipEnvelopeGainAt(clip.gainEnvelope, srcOffset + fadeStart + i));
             }
         }
     }

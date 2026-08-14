@@ -1162,7 +1162,7 @@ juce::int64 ProjectManager::calculateProjectLength() const
 juce::ValueTree ProjectManager::buildProjectTree() const
 {
     juce::ValueTree root(projectTag);
-    root.setProperty("version", "1.1", nullptr);
+    root.setProperty("version", "1.2", nullptr);
     root.setProperty("name", projectName, nullptr);
     root.setProperty("sampleRate", projectSampleRate > 0 ? projectSampleRate : engine.getEffectiveSampleRate(), nullptr);
     root.setProperty("bitDepth", bitDepth, nullptr);
@@ -1204,6 +1204,7 @@ juce::ValueTree ProjectManager::buildProjectTree() const
             clipNode.setProperty("file", clip.filePath, nullptr);
             clipNode.setProperty("start", clip.startTime, nullptr);
             clipNode.setProperty("length", clip.length, nullptr);
+            clipNode.setProperty("sourceOffset", clip.sourceOffset, nullptr);
             clipNode.setProperty("level", clip.level, nullptr);
             clipNode.setProperty("fadeIn", clip.fadeInSamples, nullptr);
             clipNode.setProperty("fadeOut", clip.fadeOutSamples, nullptr);
@@ -1464,6 +1465,9 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree, Resto
             clip.filePath = clipNode.getProperty("file", "").toString();
             clip.startTime = static_cast<juce::int64>(clipNode.getProperty("start", 0));
             clip.length = static_cast<juce::int64>(clipNode.getProperty("length", 0));
+            // Content-window offset (split halves / left-trims); v1.1 and
+            // earlier files lack it -> 0 (whole-file clips).
+            clip.sourceOffset = static_cast<juce::int64>(clipNode.getProperty("sourceOffset", 0));
             clip.level = static_cast<float>(clipNode.getProperty("level", 1.0));
             clip.fadeInSamples = static_cast<int>(clipNode.getProperty("fadeIn", 0));
             clip.fadeOutSamples = static_cast<int>(clipNode.getProperty("fadeOut", 0));

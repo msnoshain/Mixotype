@@ -519,7 +519,10 @@ bool ArrangementView::drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& 
 
     for (int col = startCol; col < endCol; ++col)
     {
-        const juce::int64 clipPos = xToSample((float) col) - clip.startTime;
+        // Clip-relative position + the content-window offset (sourceOffset):
+        // split halves and left-trimmed clips draw the source from their
+        // window start, the same mapping the audio thread plays.
+        const juce::int64 clipPos = xToSample((float) col) - clip.startTime + clip.sourceOffset;
         const juce::int64 clipPosEnd = clipPos + (juce::int64) samplesPerPixel;
         if (clipPosEnd <= 0 || clipPos >= clip.length)
             continue;
@@ -613,7 +616,10 @@ void ArrangementView::drawWaveformFromSamples(juce::Graphics& g, const Clip& cli
 
     for (int col = startCol; col < endCol; ++col)
     {
-        const juce::int64 clipPos = xToSample((float) col) - clip.startTime;
+        // Clip-relative position + the content-window offset (sourceOffset):
+        // split halves and left-trimmed clips draw the source from their
+        // window start, the same mapping the audio thread plays.
+        const juce::int64 clipPos = xToSample((float) col) - clip.startTime + clip.sourceOffset;
         const juce::int64 clipPosEnd = clipPos + (juce::int64) samplesPerPixel;
         if (clipPosEnd <= 0 || clipPos >= clip.length)
             continue;

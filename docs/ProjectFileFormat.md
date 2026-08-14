@@ -1,4 +1,4 @@
-# Mixotype 工程文件格式规范 v1.1（.mxp）
+# Mixotype 工程文件格式规范 v1.2（.mxp）
 
 > 本规范定义 Mixotype DAW 的工程文件（`.mxp`）格式。工程文件为 UTF-8 XML，由 JUCE `ValueTree` 序列化生成；导出音频为 WAV。
 > 实现位置：`src/App/ProjectManager.cpp`；相关接口见 [ControlApi.md](ControlApi.md) 的 `project.*` 方法。
@@ -34,11 +34,11 @@
 新建工程（UI 对话框：名称/位置/采样率/位深/拷贝策略）即创建目录并保存空工程；未保存工程无目录，素材就地引用绝对路径。
 
 ```xml
-<MixotypeProject version="1.1" name="Untitled" sampleRate="48000" bitDepth="24" copyAudioOnImport="1" duration="26460000" laneHeight="100" timelineZoom="2000">
+<MixotypeProject version="1.2" name="Untitled" sampleRate="48000" bitDepth="24" copyAudioOnImport="1" duration="26460000" laneHeight="100" timelineZoom="2000">
     <Transport bpm="120" position="4410000"/>
     <Track id="0" name="Vocal" type="audio" mode="stereo" volume="0.85" pan="-0.2"
            muted="0" soloed="0" color="4278255360" sampleRate="48000" height="140">
-        <Clip file="Audio/vocal.wav" start="0" length="441000" level="0.9"/>
+        <Clip file="Audio/vocal.wav" start="0" length="441000" sourceOffset="0" level="0.9"/>
         <Plugin id="VST3-xxx-..." bypassed="0" chain="pre">
             <Parameter index="0" value="0.5"/>
             <Parameter index="1" value="0.0"/>
@@ -64,7 +64,7 @@
 
 | 属性 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| version | string | 是 | 格式版本，当前 `"1.1"` |
+| version | string | 是 | 格式版本，当前 `"1.2"` |
 | name | string | 否 | 工程显示名，默认 `"Mixotype Project"`；可经 RPC `project.rename` 修改、`project.getInfo` 读取，保存/加载闭环 |
 | sampleRate | double | 否 | 工程采样率（元数据；新建时设置、加载时自动切换设备，缺省 = 当前设备采样率） |
 | bitDepth | int | 否 | 工程位深 16/24/32（导出默认值；缺省 32） |
@@ -110,6 +110,7 @@
 | file | string | **存储路径**：工程目录内 → 相对路径（如 `Audio/vocal.wav`，相对 `.mxp` 所在目录）；工程目录外（未拷贝的外部引用）→ 绝对路径 |
 | start | int64 | 时间轴起始位置（采样点） |
 | length | int64 | 片段长度（采样点） |
+| sourceOffset | int64 | **内容窗口起点**（源音频内第一个播放的采样点）：整文件片段为 0（缺省）；分割后半段与左边缘修剪的片段非 0——播放与波形绘制都从该偏移取源音频，时间轴位置无关（v1.1 及更早文件无此属性 → 0） |
 | level | float | 片段增益 0.0–2.0（>1 为增益补偿） |
 | fadeIn / fadeOut | int | 线性淡入/淡出长度（采样点），默认 0 |
 | muted | 0/1 | 片段静音（独立于轨道静音），默认 0 |
@@ -120,7 +121,7 @@
 
 - `EnvelopePoint`：`time`（**片段内相对**采样位置 0..length）、`gain`（0–2，默认 1.0）——增益包络点，按 `time` 升序存储；无包络时无子元素
 
-约定：片段可放在时间轴任意位置；`start + length` 允许超过源文件长度（超出部分播放为静音）；片段音频由**后台导入线程**读入内存（打开工程时先放骨架 clip，音频逐条就绪，见 §6）——**采样率与工程不一致时先 SRC 到播放采样率**（4 点 Lagrange，缓存于 `Cache/`，见 §6）。**编组/FX 轨道（type="group"/"fx"）不含 Clip 元素**——其音频仅由路由/发送到它的其他轨道提供。
+约定：片段可放在时间轴任意位置；`start + length` 允许超过源文件长度（超出部分播放为静音）；片段内容窗口为源音频 `[sourceOffset, sourceOffset + length)`——分割后半段与左边缘修剪用非 0 的 `sourceOffset` 保持音频与时间轴粘合（见 Architecture.md §4.3）；片段音频由**后台导入线程**读入内存（打开工程时先放骨架 clip，音频逐条就绪，见 §6）——**采样率与工程不一致时先 SRC 到播放采样率**（4 点 Lagrange，缓存于 `Cache/`，见 §6）。**编组/FX 轨道（type="group"/"fx"）不含 Clip 元素**——其音频仅由路由/发送到它的其他轨道提供。
 
 ### 4.2 Plugin（效果器）
 
@@ -202,4 +203,5 @@
 
 - `version` 属性用于未来格式演进；未知属性/元素被忽略（ValueTree 天然容忍）。
 - **旧版（v1.0）文件兼容**：无 `sampleRate`/`bitDepth`/`copyAudioOnImport` 属性的文件 → 缺省为当前设备采样率 / 32 / 拷贝开启；clip `file` 为绝对路径 → 原样加载（相对路径解析仅对相对值生效）。
+- **v1.1 文件兼容**：clip 无 `sourceOffset` 属性 → 缺省 0（整文件内容窗口）。
 - 采样率不写入轨道级处理数据；clip 音频始终以播放采样率为准（SRC 目标）。

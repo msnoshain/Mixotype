@@ -281,10 +281,10 @@ TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │
 
 ### 4.3 Clip 模型（不可变快照 + 原子交换）
 
-- `Clip`（路径/起始/长度/电平/静音/反向/`shared_ptr<AudioBuffer>`）在控制线程创建并载入音频数据（磁盘 I/O 绝不在音频线程）。
+- `Clip`（路径/起始/长度/内容窗口起点 `sourceOffset`/电平/静音/反向/`shared_ptr<AudioBuffer>`）在控制线程创建并载入音频数据（磁盘 I/O 绝不在音频线程）。片段播放源音频的 `[sourceOffset, sourceOffset + length)` 窗口：`sourceOffset = 0` 为整文件片段；分割后半段与左边缘修剪推进该值，使内容与时间轴粘合（分割/修剪见下）。
 - `ClipList` 是不可变快照：控制线程构建新列表 → `audioClips.exchange(newList)` 原子发布 → 旧列表进回收站。
 - 音频线程每 block `load` 指针，只读遍历。
-- **分割**（`Track::splitClip`）：一次快照交换把片段切成两段——两段拷贝自源 Clip（共享 samples/peaks `shared_ptr`，**音频数据零拷贝**），继承全部属性（增益/静音/反向/淡化形状/路径），仅淡化各自钳制到半段长度；分割点须严格位于片段内部（起点/终点上分割返回 -1）。RPC 契约 `clip.split` 返回后半段的新索引（= 原索引 + 1）。
+- **分割**（`Track::splitClip`）：一次快照交换把片段切成两段——两段拷贝自源 Clip（共享 samples/peaks `shared_ptr`，**音频数据零拷贝**），继承全部属性（增益/静音/反向/淡化形状/路径），仅淡化各自钳制到半段长度；**后半段的 `sourceOffset` 推进 `firstLen`**——内容窗口从切点延续，绝不重放源开头（音频线程 `renderClips` 与编排视图波形绘制共用同一窗口映射）；**增益包络在切点分割**：两半各保留切点同侧的点（后半段时间平移 `-firstLen`），切点处补一个携带包络插值值的边界点，斜坡跨分割无缝延续；分割点须严格位于片段内部（起点/终点上分割返回 -1）。RPC 契约 `clip.split` 返回后半段的新索引（= 原索引 + 1）。**左边缘修剪**（`Track::updateClip`）：右缘锚定、左缘右移时 `sourceOffset` 同步推进，音频保持粘合时间轴（移动/右修剪不改变内容窗口）。
 - **交叉淡化**（`Track::createCrossfade`）：同一轨道两个**重叠**片段——较早者把 `fadeOut` 设为重叠长度、较晚者把 `fadeIn` 设为重叠长度（各钳制到半长）。渲染天然支持重叠（每个 clip 独立混合进轨道缓冲，重叠区两段各自的淡化曲线叠加即交叉淡化）；UI 右键菜单在存在重叠片段时显示 "Create Crossfade"。
 - **归一化**（`Track::normalizeClip`）：峰值扫描（`AudioBuffer::getMagnitude`）→ 计算增益 → **复制并缩放**缓冲（源缓冲可能被 duplicate/split/paste 共享，原地修改会污染其他片段）→ 用 `ClipPeaks::fromBuffer` 重建波形峰值缓存。控制线程执行（持 controlLock），骨架片段（无音频）拒绝。
 - **淡化曲线形状**（`Clip::fadeCurve`，0=线性 1=对数 2=指数 3=余弦）：`renderClips` 的淡化斜坡按形状计算增益（`t²` / `t(2-t)` / `(1-cos πt)/2`，音频线程零分配 lambda），两段淡化共用同一形状；编排视图淡化阴影斜边同步按曲线绘制。
