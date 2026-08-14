@@ -82,7 +82,7 @@ Mixotype 面向 AI 自动混音：AI agent 通过实时控制接口像专业混�
 | `project.*` | ✅ new / save / load / export / getInfo / rename / getLoadStatus |
 | `history.*` | ✅ undo / redo / canUndo / canRedo |
 | `transport.*` | ✅ play / stop / pause / setPosition / getPosition / setBPM / getBPM / setLoopRegion / setLoopEnabled / getLoopInfo / setTimeSignature / getTimeSignature / getInfo |
-| `track.*` | ✅ create / delete / getInfo / rename / setVolume / setPan / setMute / setSolo / setMode / setColor / getColors / setOutput / getLevels / list / addSend / removeSend / setSendTarget / getSends（含 volume/muted）/ setSendVolume / setSendMute / addPlugin / removePlugin |
+| `track.*` | ✅ create / delete / getInfo / rename / setVolume / setPan / setMute / setSolo / setMode / setColor / getColors / setOutput / getLevels / list / addSend / removeSend / setSendTarget / getSends（含 volume/muted）/ setSendVolume / setSendPan / setSendMute / addPlugin / removePlugin |
 | `clip.*` | ✅ list / import / remove / move / resize / setLevel / setFades　△ split |
 | `plugin.*` | ✅ getParameters / setParameter / bypass / unbypass / list / setIndex |
 | `automation.*` | ✅ setPoint / getCurve / removePoint / clear / getParams / clearTrack |

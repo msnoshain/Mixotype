@@ -101,7 +101,7 @@
 | outputTarget | int | 输出路由目标：编组/FX 轨道 ID，`-1` 表示 master（默认），`-2` 表示 `<None>`（不输出）。仅 group/FX 类型轨道可作为路由目标 |
 | automationParams | string | 已启用自动化参数列表，逗号分隔（UI 下拉框状态；曲线数据在 `Automation` 元素中）。缺省为空 |
 | automationSelected | string | 当前在编排视图显示的自动化 paramId；缺省/空 = `<None>`（不显示曲线） |
-| height | double | **轨道有效高度（像素，28–320）**：编排视图 lane/轨道列表行的实际高度（= 根属性 `laneHeight` 基高 × 单轨系数，border 拖拽调整值，见 UiDesign.md §6.4）。由 UI 视图状态写入；加载时恢复为基高的比例系数。缺省 = 基高（无单轨调整）。master 轨道（`id="-1"`）无 lane，不写此属性 |
+| height | double | **轨道有效高度（像素，36–320）**：编排视图 lane/轨道列表行的实际高度（= 根属性 `laneHeight` 基高 × 单轨系数，border 拖拽调整值，见 UiDesign.md §6.4）。由 UI 视图状态写入；加载时恢复为基高的比例系数。缺省 = 基高（无单轨调整）。master 轨道（`id="-1"`）无 lane，不写此属性 |
 
 ### 4.1 Clip（音频片段）
 
