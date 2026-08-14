@@ -175,8 +175,8 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
 
     // Clip hit test (clips are only interactive outside automation edit mode)
     int clipIndex = -1;
-    bool onLeft = false, onRight = false;
-    const bool clipHit = findClipAt(e.position, clipIndex, onLeft, onRight);
+    bool onLeft = false, onRight = false, onFadeIn = false, onFadeOut = false;
+    const bool clipHit = findClipAt(e.position, clipIndex, onLeft, onRight, onFadeIn, onFadeOut);
 
     if (clipHit)
     {
@@ -209,6 +209,19 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
             selectedClip = { track->getId(), clipIndex };
             clickTrack(track->getId(), false);
             showClipMenu(e, track->getId(), clipIndex);
+            return;
+        }
+
+        // Corner fade handles win over the edge trim they overlap: dragging
+        // the top-left / top-right corner creates or adjusts a fade.
+        if (onFadeIn || onFadeOut)
+        {
+            clickTrack(track->getId(), false);
+            if (!isClipSelected(track->getId(), clipIndex))
+                selectedClips = { ClipSelection{ track->getId(), clipIndex } };
+            selectedClip = { track->getId(), clipIndex };
+            startFadeDrag(track->getId(), clipIndex, onFadeIn);
+            repaint();
             return;
         }
 
@@ -275,6 +288,8 @@ void ArrangementView::mouseDrag(const juce::MouseEvent& e)
         case DragMode::MoveClip:
         case DragMode::TrimLeft:
         case DragMode::TrimRight:
+        case DragMode::FadeIn:
+        case DragMode::FadeOut:
             updateClipDrag(e);
             return;
 
@@ -316,10 +331,14 @@ void ArrangementView::mouseUp(const juce::MouseEvent& e)
     if (dragMode == DragMode::AutomationPoint)
         commitAutomationDrag();
     else if (dragMode == DragMode::MoveClip || dragMode == DragMode::TrimLeft
-             || dragMode == DragMode::TrimRight)
+             || dragMode == DragMode::TrimRight || dragMode == DragMode::FadeIn
+             || dragMode == DragMode::FadeOut)
         commitClipDrag();
 
     dragMode = DragMode::None;
+    fadeHoverTrack = -1;
+    fadeHoverClip = -1;
+    fadeHoverIn = false;
 }
 
 ArrangementView::LoopDragState::Edge ArrangementView::loopEdgeAt(float x) const
@@ -345,8 +364,30 @@ void ArrangementView::mouseMove(const juce::MouseEvent& e)
     // an edge drag can start), hinting the grab affordance.
     const bool overLoopEdge = e.position.y < rulerHeight
                               && loopEdgeAt((float) e.position.x) != LoopDragState::Edge::None;
-    setMouseCursor(overLoopEdge ? juce::MouseCursor::LeftRightResizeCursor
-                                : juce::MouseCursor::NormalCursor);
+    // Fade-handle hover: highlight the corner handle under the cursor (the
+    // resize cursor hints the drag). Clips are locked in automation edit
+    // mode, so no handle hover there either.
+    fadeHoverTrack = -1;
+    fadeHoverClip = -1;
+    fadeHoverIn = false;
+    bool overFadeHandle = false;
+    auto* hoverTrack = trackForLane(laneForY((float) e.position.y));
+    if (hoverTrack != nullptr && hoverTrack->getSelectedAutomationParam().isEmpty())
+    {
+        int clipIndex = -1;
+        bool onLeft = false, onRight = false, onFadeIn = false, onFadeOut = false;
+        if (findClipAt(e.position, clipIndex, onLeft, onRight, onFadeIn, onFadeOut)
+            && (onFadeIn || onFadeOut))
+        {
+            fadeHoverTrack = hoverTrack->getId();
+            fadeHoverClip = clipIndex;
+            fadeHoverIn = onFadeIn;
+            overFadeHandle = true;
+        }
+    }
+    setMouseCursor(overLoopEdge || overFadeHandle
+                       ? juce::MouseCursor::LeftRightResizeCursor
+                       : juce::MouseCursor::NormalCursor);
     findHoverPoint(e.position);
     repaint();
 }
@@ -354,6 +395,9 @@ void ArrangementView::mouseMove(const juce::MouseEvent& e)
 void ArrangementView::mouseExit(const juce::MouseEvent&)
 {
     hover.reset();
+    fadeHoverTrack = -1;
+    fadeHoverClip = -1;
+    fadeHoverIn = false;
     repaint();
 }
 
@@ -364,7 +408,8 @@ bool ArrangementView::keyPressed(const juce::KeyPress& key)
         // Commit any in-flight clip drag first: deleting the clip while it is
         // being dragged would leave the drag state pointing at a dead index.
         if (dragMode == DragMode::MoveClip || dragMode == DragMode::TrimLeft
-            || dragMode == DragMode::TrimRight)
+            || dragMode == DragMode::TrimRight || dragMode == DragMode::FadeIn
+            || dragMode == DragMode::FadeOut)
             commitClipDrag();
 
         // The hovered automation point takes priority: in automation edit
@@ -399,6 +444,35 @@ bool ArrangementView::keyPressed(const juce::KeyPress& key)
         hover.reset();
         repaint();
         return true;
+    }
+
+    // Clipboard / split shortcuts: Ctrl+C / Ctrl+X / Ctrl+V, Ctrl+E
+    // (mainstream DAW conventions; the modifier check is exact so Ctrl+Shift
+    // combinations pass through).
+    if (key.getModifiers() == juce::ModifierKeys::ctrlModifier)
+    {
+        switch (key.getKeyCode())
+        {
+            case 'C':
+                if (!selectedClips.empty())
+                    copyClipSelection();
+                return true;
+            case 'X':
+                if (!selectedClips.empty())
+                    cutClipSelection();
+                return true;
+            case 'V':
+                if (!clipClipboard.empty())
+                    pasteClipboard();
+                return true;
+            case 'E':
+                if (selectedClip.trackId >= 0)
+                    splitSelectedAtPlayhead(selectedClip.trackId, selectedClip.clipIndex,
+                                            selectedClips.size() > 1);
+                return true;
+            default:
+                break;
+        }
     }
 
     return false;
@@ -510,6 +584,26 @@ void ArrangementView::updateClipDrag(const juce::MouseEvent& e)
             engine.resizeClipOnTrack(d.trackId, d.clipIndex, d.currentStart, d.currentLength);
             return;
         }
+        case DragMode::FadeIn:
+        {
+            // Fade length = clip head to the mouse, clamped to half the clip
+            // (setClipFades clamps the same way); the other fade keeps its
+            // value captured at drag start.
+            const juce::int64 fadeEnd = juce::jlimit<juce::int64>(
+                d.currentStart, d.currentStart + d.currentLength / 2, mouseSample);
+            engine.setClipFadesOnTrack(d.trackId, d.clipIndex,
+                                       (int) (fadeEnd - d.currentStart), d.keepFadeSamples);
+            return;
+        }
+        case DragMode::FadeOut:
+        {
+            const juce::int64 fadeStart = juce::jlimit<juce::int64>(
+                d.currentStart + d.currentLength / 2, d.currentStart + d.currentLength,
+                mouseSample);
+            engine.setClipFadesOnTrack(d.trackId, d.clipIndex, d.keepFadeSamples,
+                                       (int) (d.currentStart + d.currentLength - fadeStart));
+            return;
+        }
         default:
             return;
     }
@@ -519,6 +613,200 @@ void ArrangementView::commitClipDrag()
 {
     clipDrag.reset();
     undoScope.reset(); // commits the drag as one undo step
+}
+
+void ArrangementView::startFadeDrag(int trackId, int clipIndex, bool fadeIn)
+{
+    Clip c;
+    if (!getClip(trackId, clipIndex, c))
+        return;
+
+    clipDrag = std::make_unique<ClipDragState>();
+    clipDrag->trackId = trackId;
+    clipDrag->clipIndex = clipIndex;
+    clipDrag->currentStart = c.startTime;
+    clipDrag->currentLength = c.length;
+    // setClipFadesOnTrack always writes both fades: keep the untouched one
+    // at its value from drag start.
+    clipDrag->keepFadeSamples = fadeIn ? c.fadeOutSamples : c.fadeInSamples;
+    dragMode = fadeIn ? DragMode::FadeIn : DragMode::FadeOut;
+    undoScope = std::make_unique<ProjectManager::UndoScope>(projectManager);
+}
+
+void ArrangementView::splitSelectedAtPlayhead(int trackId, int clipIndex, bool multi)
+{
+    if (multi)
+        splitClipSet(selectedClips, engine.getPosition());
+    else
+        splitClipSet({ ClipSelection{ trackId, clipIndex } }, engine.getPosition());
+}
+
+void ArrangementView::splitSelectedAtLoop(int trackId, int clipIndex, bool multi)
+{
+    if (!engine.isLoopEnabled())
+        return;
+    const auto targets = multi ? selectedClips
+                               : std::vector<ClipSelection>{ { trackId, clipIndex } };
+
+    ProjectManager::UndoScope scope(projectManager);
+    // Splitting inserts clips and shifts later indices: process per track in
+    // descending clip index order so the pending splits keep their indices.
+    std::vector<int> trackIds;
+    for (const auto& sel : targets)
+        if (std::find(trackIds.begin(), trackIds.end(), sel.trackId) == trackIds.end())
+            trackIds.push_back(sel.trackId);
+    for (const int tid : trackIds)
+    {
+        std::vector<int> indices;
+        for (const auto& sel : targets)
+            if (sel.trackId == tid)
+                indices.push_back(sel.clipIndex);
+        std::sort(indices.rbegin(), indices.rend());
+
+        for (const int index : indices)
+        {
+            Clip c;
+            if (!getClip(tid, index, c))
+                continue;
+            const auto clipEnd = c.startTime + c.length;
+            // Ascending: split at loopStart first; the loopEnd split then
+            // targets the new second half (index shifts by one).
+            int idx = index;
+            if (engine.getLoopStart() > c.startTime && engine.getLoopStart() < clipEnd)
+            {
+                idx = engine.splitClipOnTrack(tid, idx, engine.getLoopStart());
+                if (idx < 0)
+                    continue;
+                Clip second;
+                if (!getClip(tid, idx, second))
+                    continue;
+                if (engine.getLoopEnd() > second.startTime
+                    && engine.getLoopEnd() < second.startTime + second.length)
+                    engine.splitClipOnTrack(tid, idx, engine.getLoopEnd());
+            }
+            else if (engine.getLoopEnd() > c.startTime && engine.getLoopEnd() < clipEnd)
+            {
+                engine.splitClipOnTrack(tid, idx, engine.getLoopEnd());
+            }
+        }
+    }
+}
+
+void ArrangementView::splitClipSet(const std::vector<ClipSelection>& targets,
+                                   juce::int64 splitTime)
+{
+    ProjectManager::UndoScope scope(projectManager);
+    // Splitting inserts a clip and shifts later indices: process per track in
+    // descending clip index order so the pending splits keep their indices.
+    std::vector<int> trackIds;
+    for (const auto& sel : targets)
+        if (std::find(trackIds.begin(), trackIds.end(), sel.trackId) == trackIds.end())
+            trackIds.push_back(sel.trackId);
+    for (const int tid : trackIds)
+    {
+        std::vector<int> indices;
+        for (const auto& sel : targets)
+            if (sel.trackId == tid)
+                indices.push_back(sel.clipIndex);
+        std::sort(indices.rbegin(), indices.rend());
+        for (const int index : indices)
+            engine.splitClipOnTrack(tid, index, splitTime);
+    }
+}
+
+void ArrangementView::toggleMutedForSelection(int trackId, int clipIndex, bool multi)
+{
+    ProjectManager::UndoScope scope(projectManager);
+    const auto apply = [this](const ClipSelection& sel)
+    {
+        Clip c;
+        if (getClip(sel.trackId, sel.clipIndex, c))
+            engine.setClipMutedOnTrack(sel.trackId, sel.clipIndex, !c.muted);
+    };
+    if (multi)
+        for (const auto& sel : selectedClips)
+            apply(sel);
+    else
+        apply({ trackId, clipIndex });
+}
+
+void ArrangementView::toggleReversedForSelection(int trackId, int clipIndex, bool multi)
+{
+    ProjectManager::UndoScope scope(projectManager);
+    const auto apply = [this](const ClipSelection& sel)
+    {
+        Clip c;
+        if (getClip(sel.trackId, sel.clipIndex, c))
+            engine.setClipReversedOnTrack(sel.trackId, sel.clipIndex, !c.reversed);
+    };
+    if (multi)
+        for (const auto& sel : selectedClips)
+            apply(sel);
+    else
+        apply({ trackId, clipIndex });
+}
+
+void ArrangementView::copyClipSelection()
+{
+    clipClipboard.clear();
+    for (const auto& sel : selectedClips)
+    {
+        Clip c;
+        if (getClip(sel.trackId, sel.clipIndex, c))
+            clipClipboard.push_back(c);
+    }
+}
+
+void ArrangementView::cutClipSelection()
+{
+    if (selectedClips.empty())
+        return;
+    copyClipSelection();
+    deleteSelectedClips(); // one undo step (deleteSelectedClips owns its scope)
+}
+
+void ArrangementView::pasteClipboard()
+{
+    if (clipClipboard.empty())
+        return;
+
+    // Target track: the last selected clip's track, else the last selected
+    // track, else the first audio track (mainstream DAWs paste onto the
+    // selected track; the fallbacks keep the shortcut useful with no
+    // selection).
+    int targetTrackId = selectedClip.trackId;
+    if (targetTrackId < 0 && !selectedTracks.empty())
+        targetTrackId = selectedTracks.back();
+    auto* track = engine.getTrack(targetTrackId);
+    if (track == nullptr)
+    {
+        for (auto* t : engine.getAllTracks())
+        {
+            if (t->getType() == Track::Type::Audio)
+            {
+                track = t;
+                targetTrackId = t->getId();
+                break;
+            }
+        }
+    }
+    if (track == nullptr || track->getType() == Track::Type::Group
+        || track->getType() == Track::Type::FX)
+        return;
+
+    ProjectManager::UndoScope scope(projectManager);
+    // The first clip starts at the snapped playhead; the rest keep their
+    // relative offsets. The copies share the source clips' samples/peaks
+    // (shared_ptr — no audio copy).
+    const juce::int64 base = snapTime(engine.getPosition());
+    const juce::int64 firstStart = clipClipboard.front().startTime;
+    for (const auto& c : clipClipboard)
+    {
+        Clip copy = c;
+        copy.startTime = juce::jmax<juce::int64>(0, base + (c.startTime - firstStart));
+        engine.addClipToTrack(targetTrackId, copy);
+    }
+    repaint();
 }
 
 void ArrangementView::deleteSelectedClip()
@@ -616,8 +904,49 @@ void ArrangementView::showClipMenu(const juce::MouseEvent& e, int trackId, int c
     menu.addItem(juce::translate("Duplicate"),
                  [this, trackId, clipIndex] { duplicateClip(trackId, clipIndex); });
     menu.addSeparator();
+
+    // Clipboard: the standard copy/cut/paste triad (the paste item is
+    // disabled while the clipboard is empty; the keyboard shortcuts work the
+    // same way).
+    menu.addItem(juce::translate("Copy"), [this] { copyClipSelection(); });
+    menu.addItem(juce::translate("Cut"), [this] { cutClipSelection(); });
+    menu.addItem(juce::translate("Paste"), !clipClipboard.empty(), false,
+                 [this] { pasteClipboard(); });
+    menu.addSeparator();
+
+    // Split: at the playhead (Ctrl+E), and at both loop edges when the loop
+    // region intersects the clip. Both act on the whole multi-selection when
+    // the clicked clip is part of one (like Delete N Clips).
+    menu.addItem(multi ? juce::translate("Split Selected at Playhead")
+                       : juce::translate("Split at Playhead"),
+                 [this, trackId, clipIndex, multi]
+                 { splitSelectedAtPlayhead(trackId, clipIndex, multi); });
+    const bool loopIntersects = found && engine.isLoopEnabled()
+                                && engine.getLoopStart() < clip.startTime + clip.length
+                                && engine.getLoopEnd() > clip.startTime;
+    if (loopIntersects)
+        menu.addItem(juce::translate("Split at Loop Points"),
+                     [this, trackId, clipIndex, multi]
+                     { splitSelectedAtLoop(trackId, clipIndex, multi); });
+    menu.addSeparator();
+
+    // Clip mute / reverse toggles (multi-selection variants follow the
+    // Delete N Clips convention; the labels reflect the clicked clip's
+    // state).
     if (found)
     {
+        menu.addItem(multi
+                         ? (clip.muted ? juce::translate("Unmute {1} Clips")
+                                       : juce::translate("Mute {1} Clips"))
+                               .replace("{1}", juce::String((int) selectedClips.size()))
+                         : (clip.muted ? juce::translate("Unmute Clip")
+                                       : juce::translate("Mute Clip")),
+                     [this, trackId, clipIndex, multi]
+                     { toggleMutedForSelection(trackId, clipIndex, multi); });
+        menu.addItem(juce::translate("Reverse"), true, clip.reversed,
+                     [this, trackId, clipIndex, multi]
+                     { toggleReversedForSelection(trackId, clipIndex, multi); });
+        menu.addSeparator();
         menu.addItem(juce::translate("Clip Gain..."), [this, trackId, clipIndex, level = clip.level]
         {
             openClipValueEditor(juce::translate("Clip Gain"), 0.0, 2.0, level,

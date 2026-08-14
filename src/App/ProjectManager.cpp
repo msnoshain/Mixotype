@@ -1206,6 +1206,8 @@ juce::ValueTree ProjectManager::buildProjectTree() const
             clipNode.setProperty("level", clip.level, nullptr);
             clipNode.setProperty("fadeIn", clip.fadeInSamples, nullptr);
             clipNode.setProperty("fadeOut", clip.fadeOutSamples, nullptr);
+            clipNode.setProperty("muted", clip.muted ? 1 : 0, nullptr);
+            clipNode.setProperty("reversed", clip.reversed ? 1 : 0, nullptr);
             trackNode.appendChild(clipNode, nullptr);
         }
 
@@ -1455,6 +1457,8 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree, Resto
             clip.level = static_cast<float>(clipNode.getProperty("level", 1.0));
             clip.fadeInSamples = static_cast<int>(clipNode.getProperty("fadeIn", 0));
             clip.fadeOutSamples = static_cast<int>(clipNode.getProperty("fadeOut", 0));
+            clip.muted = static_cast<int>(clipNode.getProperty("muted", 0)) != 0;
+            clip.reversed = static_cast<int>(clipNode.getProperty("reversed", 0)) != 0;
             // The saved length is authoritative — clips may be trimmed or
             // extend past the source end (the tail plays silence) — and
             // survives the load via Clip::lengthFromProject.

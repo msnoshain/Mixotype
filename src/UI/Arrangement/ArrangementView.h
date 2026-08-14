@@ -232,6 +232,7 @@ private:
     static constexpr double minClipLength = 64;       // clips never trim below this
     static constexpr float pointHitTolerance = 7.0f; // automation point / clip-edge grab radius
     static constexpr float clipEdgeHitTolerance = 3.0f; // clip body hit zone beyond the edges
+    static constexpr float fadeHandleHitSize = 14.0f; // corner fade-handle grab zone (draw + hit)
     static constexpr float automationMargin = 8.0f;  // envelope inset inside a lane
     static constexpr float clipInset = 4.0f;         // clip top/bottom inset inside a lane (UiDesign.md §8.1)
     static constexpr float followMargin = 0.8f;      // auto-follow: playhead must stay left of this
@@ -307,7 +308,7 @@ private:
     std::vector<ClipSelection> selectedClips;
     bool isClipSelected(int trackId, int clipIndex) const;
 
-    enum class DragMode { None, MoveClip, TrimLeft, TrimRight, AutomationPoint, LoopSelect, LoopResize };
+    enum class DragMode { None, MoveClip, TrimLeft, TrimRight, FadeIn, FadeOut, AutomationPoint, LoopSelect, LoopResize };
     DragMode dragMode = DragMode::None;
 
     // One clip in a multi-clip drag: original geometry, so every clip moves
@@ -335,8 +336,22 @@ private:
         bool movingSelection = false;
         juce::int64 anchorOriginalStart = 0;
         std::vector<DraggedClip> batch;
+        // Fade drag: the other fade's value to keep (setClipFadesOnTrack
+        // needs both; the dragged side is implied by dragMode).
+        int keepFadeSamples = 0;
     };
     std::unique_ptr<ClipDragState> clipDrag;
+    // The clip clipboard (copy/cut/paste): full clip copies sharing their
+    // samples/peaks with the source clips (shared_ptr). View-local state —
+    // not persisted, not part of undo snapshots.
+    std::vector<Clip> clipClipboard;
+
+    // Fade-handle hover state (mouseMove): the clip whose corner handle is
+    // hovered (fadeInHovered selects which corner), for the highlight and
+    // the resize cursor. -1 = no handle hovered.
+    int fadeHoverTrack = -1;
+    int fadeHoverClip = -1;
+    bool fadeHoverIn = false;
 
     struct LoopDragState
     {
@@ -446,7 +461,7 @@ private:
     }
     double samplesPerBeat() const;
     bool findClipAt(juce::Point<float> pos, int& clipIndexOut, bool& onLeftEdge,
-                    bool& onRightEdge) const;
+                    bool& onRightEdge, bool& onFadeIn, bool& onFadeOut) const;
     // Y position of a lane's top edge (scroll-aware).
     float laneTopY(int lane) const
     {
@@ -616,9 +631,26 @@ private:
     void startClipDrag(int trackId, int clipIndex, bool onLeft, bool onRight, float mouseX);
     void updateClipDrag(const juce::MouseEvent& e);
     void commitClipDrag();
+    // Starts a fade-handle drag (top-left = fade-in, top-right = fade-out);
+    // the handle can create a fade from zero as well as adjust an existing
+    // one. One undo step for the whole gesture (commitClipDrag).
+    void startFadeDrag(int trackId, int clipIndex, bool fadeIn);
     void deleteClip(int trackId, int clipIndex);
     void duplicateClip(int trackId, int clipIndex);
     void showClipMenu(const juce::MouseEvent& e, int trackId, int clipIndex);
+    // Split operations act on the whole multi-selection when the clicked clip
+    // is part of one, else on the single clip: at the playhead (Ctrl+E), at
+    // both loop edges (requires an active loop region).
+    void splitSelectedAtPlayhead(int trackId, int clipIndex, bool multi);
+    void splitSelectedAtLoop(int trackId, int clipIndex, bool multi);
+    void splitClipSet(const std::vector<ClipSelection>& targets, juce::int64 splitTime);
+    // Toggles clip mute / reverse for the whole selection (multi) or the
+    // single clicked clip. The menu label reflects the clicked clip's state.
+    void toggleMutedForSelection(int trackId, int clipIndex, bool multi);
+    void toggleReversedForSelection(int trackId, int clipIndex, bool multi);
+    void copyClipSelection();
+    void cutClipSelection();
+    void pasteClipboard();
     // Adds a "Fade In..."/"Fade Out..." menu item editing one fade while
     // keeping the other (editIn selects which one is edited).
     void addFadeMenuItem(juce::PopupMenu& menu, const juce::String& title, int trackId,

@@ -141,7 +141,8 @@ juce::Rectangle<int> ArrangementView::laneRectFor(int lane, juce::Rectangle<int>
 }
 
 bool ArrangementView::findClipAt(juce::Point<float> pos, int& clipIndexOut,
-                                 bool& onLeftEdge, bool& onRightEdge) const
+                                 bool& onLeftEdge, bool& onRightEdge,
+                                 bool& onFadeIn, bool& onFadeOut) const
 {
     auto* track = trackForLane(laneForY(pos.y));
     if (track == nullptr)
@@ -159,6 +160,19 @@ bool ArrangementView::findClipAt(juce::Point<float> pos, int& clipIndexOut,
             clipIndexOut = i;
             onLeftEdge = std::abs(pos.x - xRange.getStart()) < pointHitTolerance;
             onRightEdge = std::abs(pos.x - xRange.getEnd()) < pointHitTolerance;
+            // Fade-handle grab zones: the clip's top corners. A corner
+            // handle overlaps the edge-trim zone; the handle wins (it is
+            // checked first in mouseDown).
+            onFadeIn = false;
+            onFadeOut = false;
+            if (pos.y >= laneTopY(laneForY(pos.y)) + clipInset
+                && pos.y <= laneTopY(laneForY(pos.y)) + clipInset + fadeHandleHitSize)
+            {
+                onFadeIn = pos.x >= xRange.getStart()
+                           && pos.x <= xRange.getStart() + fadeHandleHitSize;
+                onFadeOut = pos.x <= xRange.getEnd()
+                            && pos.x >= xRange.getEnd() - fadeHandleHitSize;
+            }
             found = true;
         }
     });

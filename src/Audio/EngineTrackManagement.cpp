@@ -953,3 +953,39 @@ bool Engine::setClipFadesOnTrack(int trackId, int index, int fadeInSamples, int 
     return track->setClipFades(index, fadeInSamples, fadeOutSamples,
                                audioBlockCount.load(std::memory_order_relaxed));
 }
+
+bool Engine::setClipMutedOnTrack(int trackId, int index, bool muted)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    return track->setClipMuted(index, muted, audioBlockCount.load(std::memory_order_relaxed));
+}
+
+bool Engine::setClipReversedOnTrack(int trackId, int index, bool reversed)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    return track->setClipReversed(index, reversed,
+                                  audioBlockCount.load(std::memory_order_relaxed));
+}
+
+int Engine::splitClipOnTrack(int trackId, int index, juce::int64 splitTime)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return -1;
+    const int newIndex = track->splitClip(index, splitTime,
+                                          audioBlockCount.load(std::memory_order_relaxed));
+    if (newIndex >= 0)
+        MIXO_LOG("engine: clip " << index << " on track " << trackId
+                << " split at " << splitTime << " -> new clip " << newIndex);
+    return newIndex;
+}

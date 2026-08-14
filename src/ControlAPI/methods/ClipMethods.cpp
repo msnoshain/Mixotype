@@ -37,6 +37,8 @@ namespace
                 c->setProperty("level", clip.level);
                 c->setProperty("fadeIn", static_cast<juce::int64>(clip.fadeInSamples));
                 c->setProperty("fadeOut", static_cast<juce::int64>(clip.fadeOutSamples));
+                c->setProperty("muted", clip.muted);
+                c->setProperty("reversed", clip.reversed);
                 clipList.add(c.get());
             }
             return clipList;
@@ -204,6 +206,80 @@ namespace
             return s;
         }
     };
+
+    class ClipSetMutedMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            ctx.requireTrack(trackId);
+            if (!ctx.engine.setClipMutedOnTrack(trackId, p.getInt("clipIndex", 0),
+                                                p.getBool("muted", true)))
+                throw RpcError(RpcErrorCode::clipNotFound, "Clip index out of range");
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",   ParamSchema::Type::Int,  true},
+                {"clipIndex", ParamSchema::Type::Int,  true},
+                {"muted",     ParamSchema::Type::Bool, false}
+            };
+            return s;
+        }
+    };
+
+    class ClipSetReversedMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            ctx.requireTrack(trackId);
+            if (!ctx.engine.setClipReversedOnTrack(trackId, p.getInt("clipIndex", 0),
+                                                   p.getBool("reversed", true)))
+                throw RpcError(RpcErrorCode::clipNotFound, "Clip index out of range");
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",   ParamSchema::Type::Int,  true},
+                {"clipIndex", ParamSchema::Type::Int,  true},
+                {"reversed",  ParamSchema::Type::Bool, false}
+            };
+            return s;
+        }
+    };
+
+    class ClipSplitMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            ctx.requireTrack(trackId);
+            const int clipIndex = p.getInt("clipIndex", -1);
+            const auto splitTime = p.getInt64("splitTime", 0);
+            const int newIndex = ctx.engine.splitClipOnTrack(trackId, clipIndex, splitTime);
+            if (newIndex < 0)
+                throw RpcError(RpcErrorCode::clipNotFound,
+                               "Split position outside the clip");
+            juce::DynamicObject::Ptr result(new juce::DynamicObject());
+            result->setProperty("newClipIndex", newIndex);
+            return result.get();
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",   ParamSchema::Type::Int,   true},
+                {"clipIndex", ParamSchema::Type::Int,   true},
+                {"splitTime", ParamSchema::Type::Int64, true}
+            };
+            return s;
+        }
+    };
 }
 
 void registerClipMethods(MethodRegistry& registry)
@@ -215,4 +291,7 @@ void registerClipMethods(MethodRegistry& registry)
     registry.add<ClipResizeMethod>("clip.resize");
     registry.add<ClipSetLevelMethod>("clip.setLevel");
     registry.add<ClipSetFadesMethod>("clip.setFades");
+    registry.add<ClipSetMutedMethod>("clip.setMuted");
+    registry.add<ClipSetReversedMethod>("clip.setReversed");
+    registry.add<ClipSplitMethod>("clip.split");
 }

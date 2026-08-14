@@ -314,6 +314,58 @@ bool Track::setClipFades(int index, int fadeInSamples, int fadeOutSamples,
     }, currentBlockCount);
 }
 
+bool Track::setClipMuted(int index, bool muted, juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [muted](Clip& clip) -> bool
+    {
+        clip.muted = muted;
+        return true;
+    }, currentBlockCount);
+}
+
+bool Track::setClipReversed(int index, bool reversed, juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [reversed](Clip& clip) -> bool
+    {
+        clip.reversed = reversed;
+        return true;
+    }, currentBlockCount);
+}
+
+int Track::splitClip(int index, juce::int64 splitTime, juce::int64 currentBlockCount)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    if (!isValidIndex(index, controlClips->clips.size()))
+        return -1;
+
+    const Clip& src = controlClips->clips[index];
+    if (splitTime <= src.startTime || splitTime >= src.startTime + src.length)
+        return -1;
+
+    // One snapshot swap: both halves derive from the source clip (they share
+    // its samples/peaks shared_ptr - the audio data is never copied) and keep
+    // every property; only the fades are clamped to each half so they stay
+    // within its bounds (fade > half the clip reads past the other fade).
+    const juce::int64 firstLen = splitTime - src.startTime;
+    Clip first = src;
+    Clip second = src;
+    first.length = firstLen;
+    first.fadeInSamples = juce::jmin(first.fadeInSamples, static_cast<int>(firstLen / 2));
+    first.fadeOutSamples = juce::jmin(first.fadeOutSamples, static_cast<int>(firstLen / 2));
+    second.startTime = splitTime;
+    second.length = src.length - firstLen;
+    second.fadeInSamples = juce::jmin(second.fadeInSamples, static_cast<int>(second.length / 2));
+    second.fadeOutSamples = juce::jmin(second.fadeOutSamples, static_cast<int>(second.length / 2));
+
+    auto* newList = new ClipList(*controlClips);
+    newList->clips.erase(newList->clips.begin() + index);
+    newList->clips.insert(newList->clips.begin() + index, second);
+    newList->clips.insert(newList->clips.begin() + index, first);
+    swapClipList(newList, currentBlockCount);
+    return index + 1; // the second half's new index
+}
+
 bool Track::setClipData(int index, std::shared_ptr<juce::AudioBuffer<float>> samples,
                         std::shared_ptr<ClipPeaks> peaks, const juce::String& filePath,
                         juce::int64 length, juce::int64 currentBlockCount)
@@ -959,18 +1011,24 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
 
     for (const auto& clip : list->clips)
     {
-        if (clip.samples == nullptr || clip.length <= 0)
+        if (clip.samples == nullptr || clip.length <= 0 || clip.muted)
             continue;
         if (transportPosition < clip.startTime
             || transportPosition >= clip.startTime + clip.length)
             continue;
 
         const auto srcOffset = transportPosition - clip.startTime;
-        const int srcStart = static_cast<int>(srcOffset);
+        // Reversed clips play the source backwards: clip offset 0 reads the
+        // source's last sample, the clip tail reads its first.
+        const int srcLen = clip.samples->getNumSamples();
+        const bool reversed = clip.reversed;
+        const int srcStart = reversed ? srcLen - 1 - static_cast<int>(srcOffset)
+                                      : static_cast<int>(srcOffset);
         const int frames = static_cast<int>(juce::jmin(
             clip.length - srcOffset,
             static_cast<juce::int64>(buffer.getNumSamples()),
-            static_cast<juce::int64>(clip.samples->getNumSamples() - srcStart)));
+            reversed ? static_cast<juce::int64>(srcStart + 1)
+                     : static_cast<juce::int64>(srcLen - srcStart)));
 
         if (frames <= 0)
             continue;
@@ -1006,13 +1064,32 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
             // downmix of both (the fades fall back to this for ramps).
             const auto addRange = [&](int outPos, int srcPos, int n, float gain)
             {
+                auto* dst = buffer.getWritePointer(ch) + outPos;
+                if (reversed)
+                {
+                    // Walk backwards: clip offset 0 sits at srcStart (the
+                    // source's last sample), later offsets go toward 0.
+                    if (srcCh >= 0)
+                    {
+                        const auto* s = clip.samples->getReadPointer(srcCh) + (srcStart - srcPos);
+                        for (int i = 0; i < n; ++i)
+                            dst[i] += s[-i] * gain;
+                    }
+                    else
+                    {
+                        const auto* a = mix0 - srcPos;
+                        const auto* b = mix1 - srcPos;
+                        for (int i = 0; i < n; ++i)
+                            dst[i] += (a[-i] + b[-i]) * 0.5f * gain;
+                    }
+                    return;
+                }
                 if (srcCh >= 0)
                 {
                     buffer.addFrom(ch, outPos, *clip.samples, srcCh,
                                    srcStart + srcPos, n, gain);
                     return;
                 }
-                auto* dst = buffer.getWritePointer(ch) + outPos;
                 const auto* a = mix0 + srcPos;
                 const auto* b = mix1 + srcPos;
                 for (int i = 0; i < n; ++i)

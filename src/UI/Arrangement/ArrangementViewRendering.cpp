@@ -311,8 +311,11 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
     // impossible in this mode (ArrangementViewEditing), so the accent
     // selection border is skipped too.
     const bool automationGhost = !track.getSelectedAutomationParam().isEmpty();
+    // A muted clip dims like a muted track: weaker fill and waveform (the
+    // lane-level mute dim only covers the track mute, UiDesign.md §8.1).
+    const bool clipMuted = clip.muted;
     g.setColour(automationGhost ? MixotypeLookAndFeel::surfaceColour.withAlpha(0.6f)
-                                : colors.waveform.withAlpha(0.75f));
+                                : colors.waveform.withAlpha(clipMuted ? 0.35f : 0.75f));
     g.fillRoundedRectangle(clipRect, MixotypeLookAndFeel::radiusSm);
     g.setColour(automationGhost ? MixotypeLookAndFeel::textSecondary
                : (isSelected ? MixotypeLookAndFeel::accentColour
@@ -323,7 +326,7 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
     if (clip.samples != nullptr && clipRect.getWidth() > 2.0f)
     {
         const auto waveformColour = automationGhost ? MixotypeLookAndFeel::textSecondary
-                                                    : colors.waveformLine;
+            : colors.waveformLine.withAlpha(clipMuted ? 0.35f : 1.0f);
         // The clip always shows its ORIGINAL audio (UiDesign.md §8.1): a
         // stereo clip splits the clip area into an upper L and a lower R
         // half, each drawing its channel's waveform from the per-channel peak
@@ -369,6 +372,40 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
             drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.fadeInSamples), true);
         if (clip.fadeOutSamples > 0 && clipRect.getWidth() > 4.0f)
             drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.length - clip.fadeOutSamples), false);
+
+        // Corner fade-handle grab triangles: drag the top-left / top-right
+        // corner to create or adjust a fade (the hit zone is the same
+        // corner square, fadeHandleHitSize). Highlighted while hovered.
+        const bool handleHovered = fadeHoverTrack == track.getId()
+                                   && fadeHoverClip == clipIndex;
+        if (clipRect.getWidth() > fadeHandleHitSize * 2.0f)
+        {
+            const auto drawFadeHandle = [&](bool left)
+            {
+                const float s = fadeHandleHitSize;
+                juce::Path p;
+                if (left)
+                {
+                    p.startNewSubPath(clipRect.getX() + s, clipRect.getY());
+                    p.lineTo(clipRect.getX() + s, clipRect.getY() + s);
+                    p.lineTo(clipRect.getX(), clipRect.getY() + s);
+                }
+                else
+                {
+                    p.startNewSubPath(clipRect.getRight() - s, clipRect.getY());
+                    p.lineTo(clipRect.getRight() - s, clipRect.getY() + s);
+                    p.lineTo(clipRect.getRight(), clipRect.getY() + s);
+                }
+                p.closeSubPath();
+                const bool hovered = handleHovered
+                                     && (left ? fadeHoverIn : !fadeHoverIn);
+                g.setColour(hovered ? MixotypeLookAndFeel::accentColour
+                                    : juce::Colours::white.withAlpha(0.45f));
+                g.fillPath(p);
+            };
+            drawFadeHandle(true);
+            drawFadeHandle(false);
+        }
     }
 
     // Clip label (grey in ghost mode — the black text needs the coloured
@@ -438,10 +475,24 @@ bool ArrangementView::drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& 
 
     for (int col = startCol; col < endCol; ++col)
     {
-        const juce::int64 sampleStart = xToSample((float) col) - clip.startTime;
-        const juce::int64 sampleEnd = sampleStart + (juce::int64) samplesPerPixel;
-        if (sampleEnd <= 0 || sampleStart >= clip.length)
+        const juce::int64 clipPos = xToSample((float) col) - clip.startTime;
+        const juce::int64 clipPosEnd = clipPos + (juce::int64) samplesPerPixel;
+        if (clipPosEnd <= 0 || clipPos >= clip.length)
             continue;
+
+        // Reversed clips mirror the source: clip offset 0 shows the source's
+        // LAST sample, so the peak lookup runs backwards through the source.
+        // A column entirely past the source start (the clip's extended tail)
+        // is silence and skipped like the forward path.
+        const juce::int64 srcLen = clip.samples->getNumSamples();
+        juce::int64 sampleStart = clipPos;
+        if (clip.reversed)
+        {
+            if (clipPos >= srcLen)
+                continue;
+            sampleStart = srcLen - 1 - clipPos;
+        }
+        const juce::int64 sampleEnd = sampleStart + (juce::int64) samplesPerPixel;
 
         // Aggregate the min/max of every block the column touches. Blocks
         // past the source's end hold silence and simply leave the
@@ -518,13 +569,25 @@ void ArrangementView::drawWaveformFromSamples(juce::Graphics& g, const Clip& cli
 
     for (int col = startCol; col < endCol; ++col)
     {
-        const juce::int64 sampleStart = xToSample((float) col) - clip.startTime;
-        const juce::int64 sampleEnd = sampleStart + (juce::int64) samplesPerPixel;
-        if (sampleEnd <= 0 || sampleStart >= clip.length)
+        const juce::int64 clipPos = xToSample((float) col) - clip.startTime;
+        const juce::int64 clipPosEnd = clipPos + (juce::int64) samplesPerPixel;
+        if (clipPosEnd <= 0 || clipPos >= clip.length)
             continue;
 
+        // Reversed clips mirror the source (same mapping as the peak path);
+        // a column entirely past the source start is silence.
+        const int srcLen = samples.getNumSamples();
+        juce::int64 sampleStart = clipPos;
+        if (clip.reversed)
+        {
+            if (clipPos >= srcLen)
+                continue;
+            sampleStart = srcLen - 1 - clipPos;
+        }
+        const juce::int64 sampleEnd = sampleStart + (juce::int64) samplesPerPixel;
+
         const int s0 = juce::jmax(0, (int) sampleStart);
-        const int s1 = juce::jmin(samples.getNumSamples(), (int) sampleEnd);
+        const int s1 = juce::jmin(srcLen, (int) sampleEnd);
 
         float minVal = 1.0f, maxVal = -1.0f;
         for (int s = s0; s < s1; s += subsampleStep)

@@ -24,7 +24,7 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 
 ### 1.1 核心能力
 
-- **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益）；**轨道工作模式（单声道/立体声）**——音频轨的 `WorkingMode` 决定片段输出如何进入效果链与发送：立体声轨把单声道片段复制到双声道，单声道轨把立体声片段 `(L+R)/2` 下混后复制到双声道（`Track::renderClips` 内转换，原始音频永不修改）；**单声道轨的声像为等功率放置**（cos/sin 增益把 mono 信号摆进立体声场，`TrackBaseNode` 内平滑），立体声轨维持 balance 语义（JUCE `dsp::Panner`，中心 0dB 无凹陷、硬声像 -∞）；**两种法则中心响度差 3dB（等功率中心 -3dB/声道 vs balance 中心 0dB），切换工作模式时中心声像响度随之跳变**；右键菜单创建轨道默认立体声、拖入音频新建轨道按文件声道数定模式、轨道头/混音台按钮可切换（audio 轨专有；group/FX/midi 恒立体声总线）；音量/声像/静音/独奏（全局 solo 生效，**独奏沿路由链传播**——被独奏轨的输出链保持可听，手动独奏编组轨激活其整棵子树）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/声像/静音）；循环播放（loop 回绕：**仅当播放头实际穿越 loopEnd 时回绕到 loopStart**——起点手动定位在 loopEnd 之后不被拉回，起点在 loopStart 之前则播入范围后被捕获）；**播放到达时间轴末端（工程时长+1 分钟，音频线程从不可变快照推导）自动停止**；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道、FX 轨与音频路由**：`Track::Type::Group`/`Type::FX` 不承载片段、仅作路由目标；每轨输出/发送可路由到任一编组轨道、FX 轨或 master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendBaseNode` 应用**每发送独立音量/声像/静音**；图自动求和与拓扑排序
+- **音频引擎**：多轨混音（`AudioProcessorGraph`）；片段播放（淡入淡出/增益/静音/反向）；**轨道工作模式（单声道/立体声）**——音频轨的 `WorkingMode` 决定片段输出如何进入效果链与发送：立体声轨把单声道片段复制到双声道，单声道轨把立体声片段 `(L+R)/2` 下混后复制到双声道（`Track::renderClips` 内转换，原始音频永不修改）；**单声道轨的声像为等功率放置**（cos/sin 增益把 mono 信号摆进立体声场，`TrackBaseNode` 内平滑），立体声轨维持 balance 语义（JUCE `dsp::Panner`，中心 0dB 无凹陷、硬声像 -∞）；**两种法则中心响度差 3dB（等功率中心 -3dB/声道 vs balance 中心 0dB），切换工作模式时中心声像响度随之跳变**；右键菜单创建轨道默认立体声、拖入音频新建轨道按文件声道数定模式、轨道头/混音台按钮可切换（audio 轨专有；group/FX/midi 恒立体声总线）；音量/声像/静音/独奏（全局 solo 生效，**独奏沿路由链传播**——被独奏轨的输出链保持可听，手动独奏编组轨激活其整棵子树）；自动化曲线（轨道音量/声像/静音、插件参数、发送音量/声像/静音）；循环播放（loop 回绕：**仅当播放头实际穿越 loopEnd 时回绕到 loopStart**——起点手动定位在 loopEnd 之后不被拉回，起点在 loopStart 之前则播入范围后被捕获）；**播放到达时间轴末端（工程时长+1 分钟，音频线程从不可变快照推导）自动停止**；延迟补偿（图内置）；离线渲染导出 WAV。**编组轨道、FX 轨与音频路由**：`Track::Type::Group`/`Type::FX` 不承载片段、仅作路由目标；每轨输出/发送可路由到任一编组轨道、FX 轨或 master/`<None>`；**发送**在插件链之后、推子之前取信号复制到其他总线，经 `SendBaseNode` 应用**每发送独立音量/声像/静音**；图自动求和与拓扑排序
 - **插件宿主**：VST3 扫描（子进程 + 缓存 + 黑名单）、加载、参数读写、旁路、链内排序（上移/下移菜单 + 混音台插槽拖拽重排——`reorderPluginOnTrack`/`reorderPostFaderPluginOnTrack` 绝对目标位、单次拓扑更新、自动化参数与曲线跟随实例）、**插槽右键菜单参数复制/粘贴**（同一效果器参数迁移：复制实例全部参数值，粘贴到同插件 id 的另一实例，一次撤销动作，见 UiDesign.md §5.9）、浮动编辑器窗口
 - **Control API**：JSON-RPC 2.0 over TCP（端口 9832），9 个方法域 80 个方法覆盖全部功能（含 loop/拍号、`history.*` 撤销、`clip.*` 片段域、`project.getLoadStatus` 后台加载状态查询、`track.setMode` 工作模式切换）；方法注册表分发（见 §4.8）；**RPC 同步修改自动进共享撤销栈**（方法内包 `ProjectManager::UndoScope`，异步 automation 除外）；发送音量/声像/静音经 `Track::setSendVolume/setSendPan/setSendMute` 写 SendEntry 堆原子（与自动化快照同一原子，见 §4.5）
 - **音频监听**：lock-free 环形缓冲，AI 进程可实时读取主输出
@@ -91,7 +91,7 @@ src/
 │   ├── MethodRegistry.h          # 方法名 → RpcMethod 注册表（构造时注册，重复注册断言）
 │   ├── ExecutionContext.h/cpp    # 依赖注入（Engine/PluginFactory/ProjectManager/设备/监听）+ requireTrack 等资源助手
 │   ├── Methods.h                 # 各域注册函数声明
-│   ├── methods/                  # 按域分组的方法实现（每方法一个 RpcMethod 子类 + 注册一行；9 域 80 方法）
+│   ├── methods/                  # 按域分组的方法实现（每方法一个 RpcMethod 子类 + 注册一行；9 域 83 方法）
 │   │   ├── ProjectMethods.cpp        ├── HistoryMethods.cpp
 │   │   ├── TransportMethods.cpp      ├── TrackMethods.cpp
 │   │   ├── ClipMethods.cpp           ├── PluginMethods.cpp
@@ -278,10 +278,11 @@ TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │
 
 ### 4.3 Clip 模型（不可变快照 + 原子交换）
 
-- `Clip`（路径/起始/长度/电平/`shared_ptr<AudioBuffer>`）在控制线程创建并载入音频数据（磁盘 I/O 绝不在音频线程）。
+- `Clip`（路径/起始/长度/电平/静音/反向/`shared_ptr<AudioBuffer>`）在控制线程创建并载入音频数据（磁盘 I/O 绝不在音频线程）。
 - `ClipList` 是不可变快照：控制线程构建新列表 → `audioClips.exchange(newList)` 原子发布 → 旧列表进回收站。
 - 音频线程每 block `load` 指针，只读遍历。
-- **工作模式转换**（`Track::renderClips`，音频线程、零分配）：片段输出先按**轨道工作模式**（`WorkingMode` 原子）转换再进入效果链/发送——立体声轨：单声道片段复制到双声道（`srcCh = min(ch, 声道数-1)`）；单声道轨：立体声片段 `(L+R)/2` 下混（算术平均——反相源叠合会完全抵消，无相位处理或等功率补偿）后写入双声道（>2 声道片段保留前两声道，图的立体声约束）。转换逐样本发生在片段渲染处，**原始 `shared_ptr<AudioBuffer>` 永不修改**；淡入/淡出为线性斜坡（无等功率/曲线交叉淡化），与片段增益一同作用于转换后的信号。
+- **分割**（`Track::splitClip`）：一次快照交换把片段切成两段——两段拷贝自源 Clip（共享 samples/peaks `shared_ptr`，**音频数据零拷贝**），继承全部属性（增益/静音/反向/路径），仅淡化各自钳制到半段长度；分割点须严格位于片段内部（起点/终点上分割返回 -1）。RPC 契约 `clip.split` 返回后半段的新索引（= 原索引 + 1）。
+- **工作模式转换**（`Track::renderClips`，音频线程、零分配）：片段输出先按**轨道工作模式**（`WorkingMode` 原子）转换再进入效果链/发送——立体声轨：单声道片段复制到双声道（`srcCh = min(ch, 声道数-1)`）；单声道轨：立体声片段 `(L+R)/2` 下混（算术平均——反相源叠合会完全抵消，无相位处理或等功率补偿）后写入双声道（>2 声道片段保留前两声道，图的立体声约束）。转换逐样本发生在片段渲染处，**原始 `shared_ptr<AudioBuffer>` 永不修改**；淡入/淡出为线性斜坡（无等功率/曲线交叉淡化），与片段增益一同作用于转换后的信号。**片段静音**（`Clip::muted`）在渲染入口直接跳过（不产出样本）；**反向播放**（`Clip::reversed`）在源内反向读取：片段偏移 0 对应源末样本、片段尾对应源首样本，淡入淡出仍跟随片段边缘（fade-in 手柄在左上角）。
 - UI/工程保存通过 `Track::getClips()`（controlLock 下拷贝）读取——**禁止**直接持有 ClipList 指针跨线程使用。
 - **骨架 clip（拖放异步导入）**：`Clip::loading = true` 且 `samples == nullptr` 的 clip 是待加载骨架——拖放时立即入轨（编排视图画色块 + 旋转加载图标，长度按文件头估算），音频线程 `renderClips` 对空 samples 直接跳过。拖入过程中编排视图绘制**半透明骨架预览**（每文件一个、随鼠标移动、与实际落点一致——`ArrangementView::dropTargetLanes` 供预览与 `filesDropped` 共用；文件长度在 `fileDragEnter` 读头估算缓存，paint 不做 I/O；预览宽度裁剪到可视区域——超长文件 × 高缩放下的全宽虚线路径会卡死 UI）。拖放建多轨经 `Engine::addTracks` **批量创建、一次拓扑更新**（逐轨重建在 Debug 构建下会卡顿）；**新建轨道的名称与工作模式取落点文件**（`AudioFileUtils::getChannelCountOf` 读头取声道数：单声道文件 → mono 轨，其余 → 立体声轨；拖到既有轨不改变其模式）。真实导入（拷贝原件到 `Audio/` + SRC 到播放率）在 `ProjectManager` 的**4 个后台 worker**（`ImportLoader` 多实例，非音频线程，共享队列并行处理，单文件内部仍串行）执行，完成经 `MessageManager::callAsync` 回消息线程，用 `Track::setClipData`（`applyToClip`，仅当该 clip 仍为 loading 态时才换入，防撤销/重做/编辑覆盖）填上 samples/path/长度；加载失败则移除骨架。入队由 `ProjectManager::scanAndEnqueueLoadingClips` 完成（编排视图 30Hz timer 调用，按 trackId+clipIndex 去重，撤销/重做恢复的骨架也会被重新入队）。Cache/Peak 缓存写经 `AudioFileUtils` 内文件级锁串行化（并行 worker 处理同一源文件的多个 clip 时不得交错写坏缓存条目）。`loading` 是**瞬态字段**：不参与序列化与撤销快照（保存/恢复后均为 false）。未就绪片段数由 `ProjectManager::getPendingClipCount` 统计，供 `project.getLoadStatus` 查询（AI 等待全部就绪再开始工作）。菜单导入与 `clip.import` RPC 仍走同步 `importClip`。
 
@@ -406,7 +407,7 @@ TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │
 | 共享内存跨进程监听 | 完整形态未实现，当前为进程内环形缓冲 | 按规格实现 `Utils/SharedMemory`（Windows 命名共享内存 + 双缓冲头） |
 | 自动化曲线形状 | 无贝塞尔/平直段（现仅直折线；音量曲线已为 dB 感知插值，其余参数线性插值，见 §4.5） | 曲线点增加插值模式字段 |
 | 录音 | 无输入录制 | Transport 增加 record 状态 + 录制 Clip |
-| 片段交叉淡化/分割 | 已有移动/裁剪/复制/删除/增益/淡入淡出；无交叉淡化与分割 | ArrangementView 增加右键"分割"与双片段交叉淡化 |
+| 片段交叉淡化 | 已有移动/裁剪/复制/删除/增益/淡入淡出/分割/静音/反向；无交叉淡化 | ArrangementView 双片段交叉淡化 |
 | 撤销粒度 | 整工程快照（撤销/重做复用内存中片段音频与插件实例，仅快照新增项重新加载/实例化） | 命令式增量撤销 |
 | 命令 drain 稀有分配 | 自动化 map 插入在音频线程 | 预分配曲线槽位或控制线程预构建节点 |
 | 工程全量音频就绪耗时 | 打开即响应（骨架 clip），但全部 clip 音频在后台 4 worker 并行加载，多轨大工程全就绪需数秒至数十秒（Debug 构建更慢）；未就绪片段播放为静音 | AI 工作流经 `project.getLoadStatus` 轮询等待 `fullyLoaded` 后再开始；如需内存有界可演进为淘汰策略 |

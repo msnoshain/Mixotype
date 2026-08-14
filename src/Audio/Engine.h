@@ -166,6 +166,11 @@ public:
     bool resizeClipOnTrack(int trackId, int index, juce::int64 newStart, juce::int64 newLength);
     bool setClipLevelOnTrack(int trackId, int index, float level);
     bool setClipFadesOnTrack(int trackId, int index, int fadeInSamples, int fadeOutSamples);
+    bool setClipMutedOnTrack(int trackId, int index, bool muted);
+    bool setClipReversedOnTrack(int trackId, int index, bool reversed);
+    // Splits the clip at splitTime (timeline sample position); returns the
+    // new (second-half) clip's index, or -1 when the split is invalid.
+    int splitClipOnTrack(int trackId, int index, juce::int64 splitTime);
     // Fills in the audio of a skeleton clip after its background import
     // finished (message thread; no-ops when the clip is no longer pending).
     bool setClipDataOnTrack(int trackId, int index,

@@ -17,6 +17,8 @@ struct Clip
     float level = 1.0f;
     int fadeInSamples = 0;          // linear fade-in at the clip head
     int fadeOutSamples = 0;         // linear fade-out at the clip tail
+    bool muted = false;             // clip-level mute (independent of the track mute)
+    bool reversed = false;          // plays the source backwards
     std::shared_ptr<juce::AudioBuffer<float>> samples; // channel-major PCM
     // Precomputed waveform min/max pyramid for the arrangement view (Peak/
     // cache, loaded alongside the samples; UI-only, the audio thread never
@@ -261,6 +263,14 @@ public:
     bool setClipLevel(int index, float level, juce::int64 currentBlockCount);
     bool setClipFades(int index, int fadeInSamples, int fadeOutSamples,
                       juce::int64 currentBlockCount);
+    bool setClipMuted(int index, bool muted, juce::int64 currentBlockCount);
+    bool setClipReversed(int index, bool reversed, juce::int64 currentBlockCount);
+    // Splits the clip at splitTime (a timeline sample position strictly
+    // inside the clip). Both halves share the source's samples/peaks
+    // (shared_ptr - no audio copy) and keep its level/mute/reverse; the
+    // fades are clamped to each half. One snapshot swap for the whole split.
+    // Returns the new (second-half) clip's index, or -1 when invalid.
+    int splitClip(int index, juce::int64 splitTime, juce::int64 currentBlockCount);
     // Fills in the audio of a skeleton clip (loading == true) after its
     // background import finished; no-ops when the clip at `index` is not
     // awaiting its load (e.g. an undo/redo replaced it).
