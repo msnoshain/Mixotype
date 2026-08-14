@@ -13,6 +13,7 @@ namespace
     const juce::Identifier transportTag("Transport");
     const juce::Identifier trackTag("Track");
     const juce::Identifier clipTag("Clip");
+    const juce::Identifier envelopePointTag("EnvelopePoint");
     const juce::Identifier pluginTag("Plugin");
     const juce::Identifier parameterTag("Parameter");
     const juce::Identifier stateTag("State");
@@ -1209,6 +1210,14 @@ juce::ValueTree ProjectManager::buildProjectTree() const
             clipNode.setProperty("muted", clip.muted ? 1 : 0, nullptr);
             clipNode.setProperty("reversed", clip.reversed ? 1 : 0, nullptr);
             clipNode.setProperty("fadeCurve", clip.fadeCurve, nullptr);
+            // Gain envelope: one child per point (already sorted by time).
+            for (const auto& pt : clip.gainEnvelope)
+            {
+                juce::ValueTree envNode(envelopePointTag);
+                envNode.setProperty("time", pt.time, nullptr);
+                envNode.setProperty("gain", pt.gain, nullptr);
+                clipNode.appendChild(envNode, nullptr);
+            }
             trackNode.appendChild(clipNode, nullptr);
         }
 
@@ -1461,6 +1470,16 @@ juce::Result ProjectManager::applyProjectTree(const juce::ValueTree& tree, Resto
             clip.muted = static_cast<int>(clipNode.getProperty("muted", 0)) != 0;
             clip.reversed = static_cast<int>(clipNode.getProperty("reversed", 0)) != 0;
             clip.fadeCurve = juce::jlimit(0, 3, static_cast<int>(clipNode.getProperty("fadeCurve", 0)));
+            // Gain envelope points (file order is sorted by time already).
+            for (const auto& envNode : clipNode)
+            {
+                if (!envNode.hasType(envelopePointTag))
+                    continue;
+                Clip::EnvelopePoint pt;
+                pt.time = static_cast<juce::int64>(envNode.getProperty("time", 0));
+                pt.gain = static_cast<float>(envNode.getProperty("gain", 1.0));
+                clip.gainEnvelope.push_back(pt);
+            }
             // The saved length is authoritative — clips may be trimmed or
             // extend past the source end (the tail plays silence) — and
             // survives the load via Clip::lengthFromProject.

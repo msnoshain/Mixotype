@@ -180,6 +180,17 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
 
     if (clipHit)
     {
+        // The envelope-point hit test (for the drag / right-click paths)
+        // runs before the fade handles: the points live inside the clip and
+        // must win over the body drag and the corner handles they may
+        // overlap.
+        Clip hitClip;
+        const bool haveClip = getClip(track->getId(), clipIndex, hitClip);
+        const auto laneR = laneRectFor(laneForY((float) e.position.y), contentRect());
+        const int envIndex = haveClip
+            ? envelopePointIndexAt(e.position, hitClip, laneForY((float) e.position.y), laneR)
+            : -1;
+
         // Shift+click toggles the clip in the multi-selection (and arms a
         // move drag, so Shift+click+drag moves the whole selection); the
         // track selection is left untouched.
@@ -206,9 +217,34 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
 
         if (e.mods.isRightButtonDown())
         {
+            // A right-click ON an envelope point deletes it; anywhere else
+            // on the clip opens the clip menu.
+            if (envIndex >= 0)
+            {
+                ProjectManager::UndoScope scope(projectManager);
+                engine.removeClipEnvelopePointOnTrack(track->getId(), clipIndex,
+                                                      hitClip.gainEnvelope[(size_t) envIndex].time);
+                repaint();
+                return;
+            }
             selectedClip = { track->getId(), clipIndex };
             clickTrack(track->getId(), false);
             showClipMenu(e, track->getId(), clipIndex);
+            return;
+        }
+
+        // Grab an envelope point to drag it (wins over the corner fade
+        // handles: a point sits anywhere in the clip, the handles only in
+        // the top corners).
+        if (envIndex >= 0)
+        {
+            clickTrack(track->getId(), false);
+            if (!isClipSelected(track->getId(), clipIndex))
+                selectedClips = { ClipSelection{ track->getId(), clipIndex } };
+            selectedClip = { track->getId(), clipIndex };
+            startEnvelopeDrag(track->getId(), clipIndex, envIndex,
+                              laneForY((float) e.position.y), hitClip);
+            repaint();
             return;
         }
 
@@ -308,6 +344,10 @@ void ArrangementView::mouseDrag(const juce::MouseEvent& e)
             updateAutomationDrag(e);
             return;
 
+        case DragMode::EnvelopePoint:
+            updateEnvelopeDrag(e);
+            return;
+
         case DragMode::MarqueeSelect:
             if (marquee != nullptr)
             {
@@ -387,6 +427,8 @@ void ArrangementView::mouseUp(const juce::MouseEvent& e)
 
     if (dragMode == DragMode::AutomationPoint)
         commitAutomationDrag();
+    else if (dragMode == DragMode::EnvelopePoint)
+        commitEnvelopeDrag();
     else if (dragMode == DragMode::MoveClip || dragMode == DragMode::TrimLeft
              || dragMode == DragMode::TrimRight || dragMode == DragMode::FadeIn
              || dragMode == DragMode::FadeOut)
@@ -468,6 +510,8 @@ bool ArrangementView::keyPressed(const juce::KeyPress& key)
             || dragMode == DragMode::TrimRight || dragMode == DragMode::FadeIn
             || dragMode == DragMode::FadeOut)
             commitClipDrag();
+        else if (dragMode == DragMode::EnvelopePoint)
+            commitEnvelopeDrag();
 
         // The hovered automation point takes priority: in automation edit
         // mode the clips are locked, but a clip may still be selected from
@@ -688,6 +732,92 @@ void ArrangementView::startFadeDrag(int trackId, int clipIndex, bool fadeIn)
     clipDrag->keepFadeSamples = fadeIn ? c.fadeOutSamples : c.fadeInSamples;
     dragMode = fadeIn ? DragMode::FadeIn : DragMode::FadeOut;
     undoScope = std::make_unique<ProjectManager::UndoScope>(projectManager);
+}
+
+int ArrangementView::envelopePointIndexAt(juce::Point<float> pos, const Clip& clip,
+                                          int lane, const juce::Rectangle<int>& laneRect) const
+{
+    constexpr float grabRadius = 5.0f;
+    const float top = (float) laneRect.getY() + clipInset;
+    const float h = (float) laneRect.getHeight() - 2.0f * clipInset;
+    for (size_t i = 0; i < clip.gainEnvelope.size(); ++i)
+    {
+        const auto& pt = clip.gainEnvelope[i];
+        const float x = sampleToX(clip.startTime + pt.time);
+        const float y = top + h * (1.0f - pt.gain / 2.0f);
+        if (std::abs(x - pos.x) <= grabRadius && std::abs(y - pos.y) <= grabRadius)
+            return (int) i;
+    }
+    return -1;
+}
+
+void ArrangementView::startEnvelopeDrag(int trackId, int clipIndex, int pointIndex,
+                                        int lane, const Clip& clip)
+{
+    if (pointIndex < 0 || pointIndex >= (int) clip.gainEnvelope.size())
+        return;
+
+    envelopeDrag = std::make_unique<EnvelopeDragState>();
+    envelopeDrag->trackId = trackId;
+    envelopeDrag->clipIndex = clipIndex;
+    envelopeDrag->originalTime = clip.gainEnvelope[(size_t) pointIndex].time;
+    // The drag clamps the time between the neighbours (inclusive of the
+    // point's own time, so it never reorders the envelope).
+    if (pointIndex > 0)
+        envelopeDrag->minTime = clip.gainEnvelope[(size_t) (pointIndex - 1)].time + 1;
+    if (pointIndex + 1 < (int) clip.gainEnvelope.size())
+        envelopeDrag->maxTime = clip.gainEnvelope[(size_t) (pointIndex + 1)].time - 1;
+    else
+        envelopeDrag->maxTime = clip.length;
+    dragMode = DragMode::EnvelopePoint;
+    undoScope = std::make_unique<ProjectManager::UndoScope>(projectManager);
+}
+
+void ArrangementView::updateEnvelopeDrag(const juce::MouseEvent& e)
+{
+    if (envelopeDrag == nullptr)
+        return;
+    auto& d = *envelopeDrag;
+
+    const juce::int64 time = juce::jlimit(d.minTime, d.maxTime,
+                                          xToSample((float) e.position.x));
+    const auto laneRect = laneRectFor(laneForY((float) e.position.y), contentRect());
+    const float top = (float) laneRect.getY() + clipInset;
+    const float h = (float) laneRect.getHeight() - 2.0f * clipInset;
+    const float gain = juce::jlimit(0.0f, 2.0f,
+                                    2.0f * (top + h - (float) e.position.y) / h);
+
+    // The envelope is keyed by time: move the point by delete-at-old-time +
+    // upsert-at-new-time (two snapshot swaps; cheap for a mouse drag).
+    engine.removeClipEnvelopePointOnTrack(d.trackId, d.clipIndex, d.originalTime);
+    engine.setClipEnvelopePointOnTrack(d.trackId, d.clipIndex, time, gain);
+    d.originalTime = time;
+    repaint();
+}
+
+void ArrangementView::commitEnvelopeDrag()
+{
+    envelopeDrag.reset();
+    undoScope.reset(); // one undo step for the whole gesture
+}
+
+void ArrangementView::addEnvelopePoint(int trackId, int clipIndex, juce::Point<float> pos,
+                                       int lane)
+{
+    Clip clip;
+    if (!getClip(trackId, clipIndex, clip))
+        return;
+
+    const juce::int64 time = juce::jlimit<juce::int64>(
+        0, clip.length, xToSample(pos.x) - clip.startTime);
+    const auto laneRect = laneRectFor(lane, contentRect());
+    const float top = (float) laneRect.getY() + clipInset;
+    const float h = (float) laneRect.getHeight() - 2.0f * clipInset;
+    const float gain = juce::jlimit(0.0f, 2.0f, 2.0f * (top + h - pos.y) / h);
+
+    ProjectManager::UndoScope scope(projectManager);
+    engine.setClipEnvelopePointOnTrack(trackId, clipIndex, time, gain);
+    repaint();
 }
 
 void ArrangementView::splitSelectedAtPlayhead(int trackId, int clipIndex, bool multi)
@@ -1058,6 +1188,32 @@ void ArrangementView::showClipMenu(const juce::MouseEvent& e, int trackId, int c
                                  engine.createCrossfadeOnTrack(trackId, clipIndex, overlapIndex);
                              });
             }
+        }
+
+        // Offline content processing: both operations bake a new buffer
+        // (undo restores the original audio from the project file).
+        menu.addItem(juce::translate("Time Stretch..."), [this, trackId, clipIndex]
+        {
+            openClipValueEditor(juce::translate("Time Stretch (factor)"), 0.25, 4.0, 1.0,
+                [this, trackId, clipIndex](double v)
+                { engine.stretchClipOnTrack(trackId, clipIndex, v); });
+        });
+        menu.addItem(juce::translate("Pitch Shift..."), [this, trackId, clipIndex]
+        {
+            openClipValueEditor(juce::translate("Pitch Shift (semitones)"), -12.0, 12.0, 0.0,
+                [this, trackId, clipIndex](double v)
+                { engine.pitchShiftClipOnTrack(trackId, clipIndex, v); });
+        });
+
+        // Gain envelope: cleared from the menu (points are added by
+        // double-clicking the clip body and dragged directly).
+        if (!clip.gainEnvelope.empty())
+        {
+            menu.addItem(juce::translate("Clear Envelope"), [this, trackId, clipIndex]
+            {
+                ProjectManager::UndoScope scope(projectManager);
+                engine.clearClipEnvelopeOnTrack(trackId, clipIndex);
+            });
         }
     }
     menu.addItem(juce::translate("Clear Fades"), [this, trackId, clipIndex]

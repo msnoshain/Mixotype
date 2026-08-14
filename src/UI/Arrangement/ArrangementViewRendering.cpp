@@ -424,6 +424,34 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
         }
     }
 
+    // Gain envelope: an editable polyline inside the clip (accent colour,
+    // readable against the waveform). Gain maps linearly to the clip
+    // height: 0 = bottom, 2 = top, 1 = middle. Points are draggable
+    // (ArrangementViewEditing), double-click adds one, right-click on a
+    // point deletes it.
+    if (!clip.gainEnvelope.empty() && !automationGhost)
+    {
+        juce::Path envPath;
+        for (size_t i = 0; i < clip.gainEnvelope.size(); ++i)
+        {
+            const auto& pt = clip.gainEnvelope[i];
+            const float x = sampleToX(clip.startTime + pt.time);
+            const float y = clipRect.getBottom() - clipRect.getHeight() * (pt.gain / 2.0f);
+            if (i == 0)
+                envPath.startNewSubPath(x, y);
+            else
+                envPath.lineTo(x, y);
+        }
+        g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.9f));
+        g.strokePath(envPath, juce::PathStrokeType(1.5f));
+        for (const auto& pt : clip.gainEnvelope)
+        {
+            const float x = sampleToX(clip.startTime + pt.time);
+            const float y = clipRect.getBottom() - clipRect.getHeight() * (pt.gain / 2.0f);
+            g.fillEllipse(x - 3.0f, y - 3.0f, 6.0f, 6.0f);
+        }
+    }
+
     // Clip label (grey in ghost mode — the black text needs the coloured
     // fill behind it to read)
     g.setColour(automationGhost ? MixotypeLookAndFeel::textSecondary

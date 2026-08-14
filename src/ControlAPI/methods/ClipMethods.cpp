@@ -40,6 +40,15 @@ namespace
                 c->setProperty("muted", clip.muted);
                 c->setProperty("reversed", clip.reversed);
                 c->setProperty("fadeCurve", clip.fadeCurve);
+                juce::Array<juce::var> env;
+                for (const auto& pt : clip.gainEnvelope)
+                {
+                    juce::DynamicObject::Ptr e(new juce::DynamicObject());
+                    e->setProperty("time", pt.time);
+                    e->setProperty("gain", pt.gain);
+                    env.add(e.get());
+                }
+                c->setProperty("envelope", env);
                 clipList.add(c.get());
             }
             return clipList;
@@ -325,6 +334,125 @@ namespace
         }
     };
 
+    class ClipSetEnvelopePointMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            ctx.requireTrack(trackId);
+            if (!ctx.engine.setClipEnvelopePointOnTrack(trackId, p.getInt("clipIndex", -1),
+                                                        p.getInt64("time", 0),
+                                                        static_cast<float>(p.getDouble("gain", 1.0))))
+                throw RpcError(RpcErrorCode::clipNotFound,
+                               "Clip not found or point outside the clip");
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",   ParamSchema::Type::Int,    true},
+                {"clipIndex", ParamSchema::Type::Int,    true},
+                {"time",      ParamSchema::Type::Int64,  true},
+                {"gain",      ParamSchema::Type::Double, false}
+            };
+            return s;
+        }
+    };
+
+    class ClipRemoveEnvelopePointMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            ctx.requireTrack(trackId);
+            if (!ctx.engine.removeClipEnvelopePointOnTrack(trackId, p.getInt("clipIndex", -1),
+                                                           p.getInt64("time", 0)))
+                throw RpcError(RpcErrorCode::clipNotFound,
+                               "Clip not found or no point at that time");
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",   ParamSchema::Type::Int,   true},
+                {"clipIndex", ParamSchema::Type::Int,   true},
+                {"time",      ParamSchema::Type::Int64, true}
+            };
+            return s;
+        }
+    };
+
+    class ClipClearEnvelopeMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            ctx.requireTrack(trackId);
+            if (!ctx.engine.clearClipEnvelopeOnTrack(trackId, p.getInt("clipIndex", -1)))
+                throw RpcError(RpcErrorCode::clipNotFound, "Clip index out of range");
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",   ParamSchema::Type::Int, true},
+                {"clipIndex", ParamSchema::Type::Int, true}
+            };
+            return s;
+        }
+    };
+
+    class ClipStretchMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            ctx.requireTrack(trackId);
+            if (!ctx.engine.stretchClipOnTrack(trackId, p.getInt("clipIndex", -1),
+                                               p.getDouble("factor", 1.0)))
+                throw RpcError(RpcErrorCode::clipNotFound,
+                               "Clip not found, factor out of range (0.25-4) or no loaded audio");
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",   ParamSchema::Type::Int,    true},
+                {"clipIndex", ParamSchema::Type::Int,    true},
+                {"factor",    ParamSchema::Type::Double, false}
+            };
+            return s;
+        }
+    };
+
+    class ClipPitchShiftMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            ctx.requireTrack(trackId);
+            if (!ctx.engine.pitchShiftClipOnTrack(trackId, p.getInt("clipIndex", -1),
+                                                  p.getDouble("semitones", 0.0)))
+                throw RpcError(RpcErrorCode::clipNotFound,
+                               "Clip not found, semitones out of range (-12..12) or no loaded audio");
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",   ParamSchema::Type::Int,    true},
+                {"clipIndex", ParamSchema::Type::Int,    true},
+                {"semitones", ParamSchema::Type::Double, false}
+            };
+            return s;
+        }
+    };
+
     class ClipSplitMethod final : public RpcMethod
     {
         juce::var execute(ExecutionContext& ctx, const Params& p) override
@@ -368,5 +496,10 @@ void registerClipMethods(MethodRegistry& registry)
     registry.add<ClipSetFadeCurveMethod>("clip.setFadeCurve");
     registry.add<ClipNormalizeMethod>("clip.normalize");
     registry.add<ClipCrossfadeMethod>("clip.crossfade");
+    registry.add<ClipSetEnvelopePointMethod>("clip.setEnvelopePoint");
+    registry.add<ClipRemoveEnvelopePointMethod>("clip.removeEnvelopePoint");
+    registry.add<ClipClearEnvelopeMethod>("clip.clearEnvelope");
+    registry.add<ClipStretchMethod>("clip.stretch");
+    registry.add<ClipPitchShiftMethod>("clip.pitchShift");
     registry.add<ClipSplitMethod>("clip.split");
 }

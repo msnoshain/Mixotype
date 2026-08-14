@@ -22,6 +22,15 @@ struct Clip
     // Fade curve shape applied to BOTH fades: 0 = linear, 1 = logarithmic
     // (fast start), 2 = exponential (slow start), 3 = cosine (equal-power).
     int fadeCurve = 0;
+    // Clip gain envelope: points relative to the clip start (samples),
+    // gain 0..2, sorted by time. Rendered as a piecewise-linear gain ramp
+    // on top of clip.level. Empty = no envelope (flat clip.level).
+    struct EnvelopePoint
+    {
+        juce::int64 time = 0; // relative to clip.startTime, samples
+        float gain = 1.0f;
+    };
+    std::vector<EnvelopePoint> gainEnvelope;
     std::shared_ptr<juce::AudioBuffer<float>> samples; // channel-major PCM
     // Precomputed waveform min/max pyramid for the arrangement view (Peak/
     // cache, loaded alongside the samples; UI-only, the audio thread never
@@ -281,6 +290,20 @@ public:
     // clamped to half their length). False when the clips do not overlap or
     // the indices are invalid.
     bool createCrossfade(int indexA, int indexB, juce::int64 currentBlockCount);
+    // Gain envelope editing (points are keyed by their clip-relative time;
+    // setClipEnvelopePoint upserts, removeClipEnvelopePoint deletes by time).
+    bool setClipEnvelopePoint(int index, juce::int64 time, float gain,
+                              juce::int64 currentBlockCount);
+    bool removeClipEnvelopePoint(int index, juce::int64 time, juce::int64 currentBlockCount);
+    bool clearClipEnvelope(int index, juce::int64 currentBlockCount);
+    // Offline content processing: time-stretches the clip (pitch-preserving,
+    // factor 0.25-4; the clip length follows the stretched audio) or pitch-
+    // shifts it (semitones -12..+12, length unchanged). The source buffer
+    // may be shared, so the result is baked into a NEW buffer and the peak
+    // cache is rebuilt; the original audio is never modified. Fails on
+    // skeleton clips and out-of-range factors.
+    bool stretchClip(int index, double factor, juce::int64 currentBlockCount);
+    bool pitchShiftClip(int index, double semitones, juce::int64 currentBlockCount);
     // Splits the clip at splitTime (a timeline sample position strictly
     // inside the clip). Both halves share the source's samples/peaks
     // (shared_ptr - no audio copy) and keep its level/mute/reverse; the

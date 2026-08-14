@@ -171,6 +171,13 @@ public:
     bool setClipFadeCurveOnTrack(int trackId, int index, int curve);
     bool normalizeClipOnTrack(int trackId, int index, float targetDb);
     bool createCrossfadeOnTrack(int trackId, int indexA, int indexB);
+    // Gain envelope editing (upsert/remove by clip-relative time; clear).
+    bool setClipEnvelopePointOnTrack(int trackId, int index, juce::int64 time, float gain);
+    bool removeClipEnvelopePointOnTrack(int trackId, int index, juce::int64 time);
+    bool clearClipEnvelopeOnTrack(int trackId, int index);
+    // Offline content processing (bakes a new buffer; see Track::stretchClip).
+    bool stretchClipOnTrack(int trackId, int index, double factor);
+    bool pitchShiftClipOnTrack(int trackId, int index, double semitones);
     // Splits the clip at splitTime (timeline sample position); returns the
     // new (second-half) clip's index, or -1 when the split is invalid.
     int splitClipOnTrack(int trackId, int index, juce::int64 splitTime);

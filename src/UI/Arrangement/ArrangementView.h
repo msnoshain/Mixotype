@@ -309,7 +309,7 @@ private:
     std::vector<ClipSelection> selectedClips;
     bool isClipSelected(int trackId, int clipIndex) const;
 
-    enum class DragMode { None, MoveClip, TrimLeft, TrimRight, FadeIn, FadeOut, AutomationPoint, LoopSelect, LoopResize, MarqueeSelect };
+    enum class DragMode { None, MoveClip, TrimLeft, TrimRight, FadeIn, FadeOut, EnvelopePoint, AutomationPoint, LoopSelect, LoopResize, MarqueeSelect };
     DragMode dragMode = DragMode::None;
 
     // One clip in a multi-clip drag: original geometry, so every clip moves
@@ -384,6 +384,20 @@ private:
         bool moved = false;
     };
     std::unique_ptr<MarqueeState> marquee;
+
+    // Clip gain-envelope point drag: the point is moved by delete-at-old-
+    // time + upsert-at-new-time on every update (the envelope is keyed by
+    // time). The time clamps between the neighbours captured at drag start,
+    // so the drag can never reorder the points.
+    struct EnvelopeDragState
+    {
+        int trackId = -1;
+        int clipIndex = -1;
+        juce::int64 originalTime = 0;
+        juce::int64 minTime = 0;
+        juce::int64 maxTime = std::numeric_limits<juce::int64>::max();
+    };
+    std::unique_ptr<EnvelopeDragState> envelopeDrag;
 
     struct HoverPoint
     {
@@ -646,6 +660,16 @@ private:
     void startClipDrag(int trackId, int clipIndex, bool onLeft, bool onRight, float mouseX);
     void updateClipDrag(const juce::MouseEvent& e);
     void commitClipDrag();
+    // Gain-envelope editing: hit test / drag / double-click insert / the
+    // right-click delete path (a right-click ON a point removes it).
+    // Envelope point y maps gain linearly: 0 = clip bottom, 2 = top.
+    int envelopePointIndexAt(juce::Point<float> pos, const Clip& clip, int lane,
+                             const juce::Rectangle<int>& laneRect) const;
+    void startEnvelopeDrag(int trackId, int clipIndex, int pointIndex, int lane,
+                           const Clip& clip);
+    void updateEnvelopeDrag(const juce::MouseEvent& e);
+    void commitEnvelopeDrag();
+    void addEnvelopePoint(int trackId, int clipIndex, juce::Point<float> pos, int lane);
     // Starts a fade-handle drag (top-left = fade-in, top-right = fade-out);
     // the handle can create a fade from zero as well as adjust an existing
     // one. One undo step for the whole gesture (commitClipDrag).

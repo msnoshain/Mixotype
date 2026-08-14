@@ -1,4 +1,6 @@
 #include "Track.h"
+#include "../Utils/TimeStretch.h"
+#include "../Utils/PitchShift.h"
 #include <algorithm>
 
 juce::String Track::typeToString(Type type)
@@ -403,6 +405,92 @@ bool Track::createCrossfade(int indexA, int indexB, juce::int64 currentBlockCoun
     second.fadeInSamples = juce::jmin((int) overlap, static_cast<int>(second.length / 2));
     swapClipList(newList, currentBlockCount);
     return true;
+}
+
+bool Track::setClipEnvelopePoint(int index, juce::int64 time, float gain,
+                                 juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [time, gain](Clip& clip) -> bool
+    {
+        if (time < 0 || time > clip.length)
+            return false;
+        // Upsert by time: replace an existing point at the same position,
+        // otherwise insert keeping the sort order.
+        auto& env = clip.gainEnvelope;
+        for (auto& pt : env)
+        {
+            if (pt.time == time)
+            {
+                pt.gain = juce::jlimit(0.0f, 2.0f, gain);
+                return true;
+            }
+        }
+        auto it = std::lower_bound(env.begin(), env.end(), time,
+                                   [](const Clip::EnvelopePoint& p, juce::int64 t)
+                                   { return p.time < t; });
+        env.insert(it, Clip::EnvelopePoint{ time, juce::jlimit(0.0f, 2.0f, gain) });
+        return true;
+    }, currentBlockCount);
+}
+
+bool Track::removeClipEnvelopePoint(int index, juce::int64 time, juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [time](Clip& clip) -> bool
+    {
+        auto& env = clip.gainEnvelope;
+        const auto it = std::find_if(env.begin(), env.end(),
+                                     [time](const Clip::EnvelopePoint& p)
+                                     { return p.time == time; });
+        if (it == env.end())
+            return false;
+        env.erase(it);
+        return true;
+    }, currentBlockCount);
+}
+
+bool Track::clearClipEnvelope(int index, juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [](Clip& clip) -> bool
+    {
+        clip.gainEnvelope.clear();
+        return true;
+    }, currentBlockCount);
+}
+
+bool Track::stretchClip(int index, double factor, juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [factor](Clip& clip) -> bool
+    {
+        if (clip.samples == nullptr)
+            return false; // skeleton: no audio to stretch yet
+
+        auto stretched = TimeStretch::stretch(*clip.samples, factor);
+        if (stretched == nullptr)
+            return false;
+        clip.samples = stretched;
+        clip.peaks = ClipPeaks::fromBuffer(*stretched);
+        // The clip's timeline length follows the stretched content (a
+        // baked result: nothing in the source file corresponds to the old
+        // length any more).
+        clip.length = stretched->getNumSamples();
+        return true;
+    }, currentBlockCount);
+}
+
+bool Track::pitchShiftClip(int index, double semitones, juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [semitones](Clip& clip) -> bool
+    {
+        if (clip.samples == nullptr)
+            return false; // skeleton: no audio to shift yet
+
+        auto shifted = PitchShift::shift(*clip.samples, semitones);
+        if (shifted == nullptr)
+            return false;
+        clip.samples = shifted;
+        clip.peaks = ClipPeaks::fromBuffer(*shifted);
+        return true; // length unchanged (the shift preserves duration)
+    }, currentBlockCount);
 }
 
 int Track::splitClip(int index, juce::int64 splitTime, juce::int64 currentBlockCount)
@@ -1125,6 +1213,30 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
         const int midStart = fadeIn;
         const int midLen = frames - fadeIn - fadeOut;
 
+        // Envelope gain at clip-relative position p (linear interpolation
+        // between points, flat outside). Audio thread: read-only over the
+        // immutable snapshot, no allocation.
+        const auto envGainAt = [&](juce::int64 p) -> float
+        {
+            const auto& env = clip.gainEnvelope;
+            if (env.empty())
+                return 1.0f;
+            if (p <= env.front().time)
+                return env.front().gain;
+            if (p >= env.back().time)
+                return env.back().gain;
+            for (size_t i = 0; i + 1 < env.size(); ++i)
+            {
+                if (p >= env[i].time && p < env[i + 1].time)
+                {
+                    const juce::int64 span = env[i + 1].time - env[i].time;
+                    const float t = span > 0 ? (float) (p - env[i].time) / (float) span : 0.0f;
+                    return env[i].gain + (env[i + 1].gain - env[i].gain) * t;
+                }
+            }
+            return env.back().gain;
+        };
+
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
         {
             // -1 = the mono downmix of the clip's first two channels.
@@ -1169,9 +1281,85 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
                     dst[i] += (a[i] + b[i]) * 0.5f * gain;
             };
 
-            // Constant-level middle section (the common case: no fades).
+            // Ramp variant: the gain interpolates linearly from g0 to g1
+            // across the range (the envelope applies piecewise-linear ramps
+            // between its points).
+            const auto addRangeRamp = [&](int outPos, int srcPos, int n, float g0, float g1)
+            {
+                if (n <= 0)
+                    return;
+                auto* dst = buffer.getWritePointer(ch) + outPos;
+                if (reversed)
+                {
+                    const float step = (g1 - g0) / (float) n;
+                    if (srcCh >= 0)
+                    {
+                        const auto* s = clip.samples->getReadPointer(srcCh) + (srcStart - srcPos);
+                        for (int i = 0; i < n; ++i)
+                            dst[i] += s[-i] * (g0 + step * (float) i);
+                    }
+                    else
+                    {
+                        const auto* a = mix0 - srcPos;
+                        const auto* b = mix1 - srcPos;
+                        for (int i = 0; i < n; ++i)
+                            dst[i] += (a[-i] + b[-i]) * 0.5f * (g0 + step * (float) i);
+                    }
+                    return;
+                }
+                if (srcCh >= 0)
+                {
+                    // JUCE 9's addFromWithRamp takes a raw source pointer
+                    // (no AudioBuffer overload).
+                    buffer.addFromWithRamp(ch, outPos,
+                                           clip.samples->getReadPointer(srcCh)
+                                               + srcStart + srcPos,
+                                           n, g0, g1);
+                    return;
+                }
+                const auto* a = mix0 + srcPos;
+                const auto* b = mix1 + srcPos;
+                const float step = (g1 - g0) / (float) n;
+                for (int i = 0; i < n; ++i)
+                    dst[i] += (a[i] + b[i]) * 0.5f * (g0 + step * (float) i);
+            };
+
+            // Middle section (the common case: no fades). With an envelope
+            // it splits at every envelope point into linear gain ramps
+            // (clip.level × envelope); without one it stays a constant
+            // bulk add. Segments are emitted on the fly while walking the
+            // point list — no allocation on the audio thread.
             if (midLen > 0)
-                addRange(0, midStart, midLen, clip.level);
+            {
+                if (clip.gainEnvelope.empty())
+                {
+                    addRange(0, midStart, midLen, clip.level);
+                }
+                else
+                {
+                    const juce::int64 winStart = srcOffset + midStart;
+                    const juce::int64 winEnd = srcOffset + midStart + midLen;
+                    juce::int64 segStart = winStart;
+                    float segGain = clip.level * envGainAt(winStart);
+                    for (const auto& pt : clip.gainEnvelope)
+                    {
+                        if (pt.time <= winStart || pt.time >= winEnd)
+                            continue;
+                        const juce::int64 segLen = pt.time - segStart;
+                        if (segLen > 0)
+                            addRangeRamp((int) (segStart - srcOffset),
+                                         (int) (segStart - srcOffset),
+                                         (int) segLen, segGain, clip.level * pt.gain);
+                        segStart = pt.time;
+                        segGain = clip.level * pt.gain;
+                    }
+                    if (winEnd > segStart)
+                        addRangeRamp((int) (segStart - srcOffset),
+                                     (int) (segStart - srcOffset),
+                                     (int) (winEnd - segStart), segGain,
+                                     clip.level * envGainAt(winEnd - 1));
+                }
+            }
 
             // Fade curve shape: linear / logarithmic (fast start) /
             // exponential (slow start) / cosine (equal-power). Both fades
@@ -1188,10 +1376,13 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
                 }
             };
 
+            // The fades multiply the envelope (per-sample, so the envelope
+            // stays exact through the ramps).
             if (fadeIn > 0)
             {
                 for (int i = 0; i < fadeIn; ++i)
-                    addRange(i, i, 1, clip.level * fadeGain((float) (i + 1) / (float) fadeIn));
+                    addRange(i, i, 1, clip.level * fadeGain((float) (i + 1) / (float) fadeIn)
+                                       * envGainAt(srcOffset + i));
             }
 
             if (fadeOut > 0)
@@ -1199,7 +1390,8 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
                 const int fadeStart = frames - fadeOut;
                 for (int i = 0; i < fadeOut; ++i)
                     addRange(fadeStart + i, fadeStart + i, 1,
-                             clip.level * fadeGain((float) (fadeOut - i) / (float) fadeOut));
+                             clip.level * fadeGain((float) (fadeOut - i) / (float) fadeOut)
+                                 * envGainAt(srcOffset + fadeStart + i));
             }
         }
     }

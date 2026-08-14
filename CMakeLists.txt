@@ -75,6 +75,8 @@ target_sources(Mixotype PRIVATE
     src/Utils/TrackColor.cpp
     src/Utils/AudioFileUtils.cpp
     src/Utils/ClipPeaks.cpp
+    src/Utils/TimeStretch.cpp
+    src/Utils/PitchShift.cpp
     src/Utils/AppLogger.cpp
     src/Utils/AppSettings.cpp
     src/Utils/I18n.cpp

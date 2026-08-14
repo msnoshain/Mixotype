@@ -1016,6 +1016,68 @@ bool Engine::createCrossfadeOnTrack(int trackId, int indexA, int indexB)
     return ok;
 }
 
+bool Engine::setClipEnvelopePointOnTrack(int trackId, int index, juce::int64 time, float gain)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    return track->setClipEnvelopePoint(index, time, gain,
+                                       audioBlockCount.load(std::memory_order_relaxed));
+}
+
+bool Engine::removeClipEnvelopePointOnTrack(int trackId, int index, juce::int64 time)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    return track->removeClipEnvelopePoint(index, time,
+                                          audioBlockCount.load(std::memory_order_relaxed));
+}
+
+bool Engine::clearClipEnvelopeOnTrack(int trackId, int index)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    return track->clearClipEnvelope(index, audioBlockCount.load(std::memory_order_relaxed));
+}
+
+bool Engine::stretchClipOnTrack(int trackId, int index, double factor)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    const bool ok = track->stretchClip(index, factor,
+                                       audioBlockCount.load(std::memory_order_relaxed));
+    if (ok)
+        MIXO_LOG("engine: clip " << index << " on track " << trackId
+                << " stretched by " << factor);
+    return ok;
+}
+
+bool Engine::pitchShiftClipOnTrack(int trackId, int index, double semitones)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    const bool ok = track->pitchShiftClip(index, semitones,
+                                          audioBlockCount.load(std::memory_order_relaxed));
+    if (ok)
+        MIXO_LOG("engine: clip " << index << " on track " << trackId
+                << " pitch-shifted by " << semitones << " st");
+    return ok;
+}
+
 int Engine::splitClipOnTrack(int trackId, int index, juce::int64 splitTime)
 {
     const juce::ScopedLock lock(engineLock);

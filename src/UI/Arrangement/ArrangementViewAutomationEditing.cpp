@@ -31,11 +31,29 @@ void ArrangementView::mouseDoubleClick(const juce::MouseEvent& e)
     if (track == nullptr)
         return;
 
-    // No curve selected (<None>) - nothing to edit (clips keep their normal
-    // double-click behaviour in that mode).
+    // No curve selected (<None>): a double-click on a clip BODY adds a gain
+    // envelope point (double-clicking a point would start a drag via the
+    // second mouseDown; an edge/fade handle hit is handled by mouseDown too,
+    // so this path only fires on the plain body).
     const auto paramId = track->getSelectedAutomationParam();
     if (paramId.isEmpty())
+    {
+        int clipIndex = -1;
+        bool onLeft = false, onRight = false, onFadeIn = false, onFadeOut = false;
+        if (findClipAt(e.position, clipIndex, onLeft, onRight, onFadeIn, onFadeOut)
+            && !onLeft && !onRight && !onFadeIn && !onFadeOut)
+        {
+            Clip clip;
+            if (getClip(track->getId(), clipIndex, clip)
+                && envelopePointIndexAt(e.position, clip,
+                                        laneForY((float) e.position.y),
+                                        laneRectFor(laneForY((float) e.position.y),
+                                                    contentRect())) < 0)
+                addEnvelopePoint(track->getId(), clipIndex, e.position,
+                                 laneForY((float) e.position.y));
+        }
         return;
+    }
 
     // A double-click on an existing point is a drag gesture (the second
     // mouseDown already started it), not an insertion.

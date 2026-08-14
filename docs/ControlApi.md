@@ -75,7 +75,7 @@ Mixotype 面向 AI 自动混音：AI agent 通过实时控制接口像专业混�
 | `audio.*` | 主输出监听与电平 | ⑤ |
 | `system.*` | 环境：插件列表、音频设备、延迟 | ⑧ |
 
-**全方法速查**（✅ 已实现 **86 个**；△ 预留 2 个）：
+**全方法速查**（✅ 已实现 **91 个**；△ 预留 2 个）：
 
 | 域 | 方法 |
 |----|------|
@@ -83,7 +83,7 @@ Mixotype 面向 AI 自动混音：AI agent 通过实时控制接口像专业混�
 | `history.*` | ✅ undo / redo / canUndo / canRedo |
 | `transport.*` | ✅ play / stop / pause / setPosition / getPosition / setBPM / getBPM / setLoopRegion / setLoopEnabled / getLoopInfo / setTimeSignature / getTimeSignature / getInfo |
 | `track.*` | ✅ create / delete / getInfo / rename / setVolume / setPan / setMute / setSolo / setMode / setColor / getColors / setOutput / getLevels / list / addSend / removeSend / setSendTarget / getSends（含 volume/muted）/ setSendVolume / setSendPan / setSendMute / addPlugin / removePlugin |
-| `clip.*` | ✅ list / import / remove / move / resize / setLevel / setFades / setMuted / setReversed / setFadeCurve / normalize / crossfade / split |
+| `clip.*` | ✅ list / import / remove / move / resize / setLevel / setFades / setMuted / setReversed / setFadeCurve / normalize / crossfade / setEnvelopePoint / removeEnvelopePoint / clearEnvelope / stretch / pitchShift / split |
 | `plugin.*` | ✅ getParameters / setParameter / bypass / unbypass / list / setIndex |
 | `automation.*` | ✅ setPoint / getCurve / removePoint / clear / getParams / clearTrack |
 | `audio.*` | ✅ startMonitor / stopMonitor / getBufferStats / getMonitorInfo / getLevels　△ readBuffer |
@@ -376,7 +376,7 @@ def call(s, method, params=None, next_id=[0]):
 
 | 方法 | 参数 | 返回 | 状态 |
 |------|------|------|------|
-| `clip.list` | **`trackId`** | `[{index, filePath, start, length, level, fadeIn, fadeOut, muted, reversed, fadeCurve}]`（`filePath` 为**工程内相对路径**（工程目录模式）或绝对路径（外部引用），与 `.mxp` 中保存一致） | ✅ |
+| `clip.list` | **`trackId`** | `[{index, filePath, start, length, level, fadeIn, fadeOut, muted, reversed, fadeCurve, envelope}]`（`filePath` 为**工程内相对路径**（工程目录模式）或绝对路径（外部引用），与 `.mxp` 中保存一致；`envelope` = 增益包络点数组 `[{time, gain}]`，按时间升序，空数组 = 无包络） | ✅ |
 | `clip.import` | **`trackId`**, **`filePath`** string, `startTime?` int64 默认 0, `level?` double 默认 1.0 | 新片段索引 | ✅ |
 | `clip.remove` | **`trackId`**, **`clipIndex`** | `true` | ✅ |
 | `clip.move` | **`trackId`**, **`clipIndex`**, **`startTime`** int64 | `true`（仅移动起点，长度不变） | ✅ |
@@ -388,6 +388,11 @@ def call(s, method, params=None, next_id=[0]):
 | `clip.setFadeCurve` | **`trackId`**, **`clipIndex`**, `curve?` int 默认 0 | `true`（淡化曲线形状：0=线性 1=对数 2=指数 3=余弦，作用于片段两个淡化；越界值钳制为线性） | ✅ |
 | `clip.normalize` | **`trackId`**, **`clipIndex`**, `targetDb?` double 默认 -1.0 | `true`（把片段峰值缩放到 `targetDb` dBFS——复制并缩放音频缓冲（源缓冲可能被其他片段共享，绝不原地修改），重建波形峰值缓存；骨架片段（音频未加载）返回 `-32003`） | ✅ |
 | `clip.crossfade` | **`trackId`**, **`clipIndexA`**, **`clipIndexB`** | `true`（两片段须在同一轨道且**重叠**：较早者淡出、较晚者淡入，各钳制到片段半长；不重叠返回 `-32003`） | ✅ |
+| `clip.setEnvelopePoint` | **`trackId`**, **`clipIndex`**, **`time`** int64, `gain?` double 默认 1.0 | `true`（增益包络点：`time` 为**片段内相对**采样位置（0..length），按时间插入并保持升序，同时间点覆盖；增益 0–2 钳制；越界返回 `-32003`） | ✅ |
+| `clip.removeEnvelopePoint` | **`trackId`**, **`clipIndex`**, **`time`** int64 | `true`（按相对时间删除包络点；该时间无点返回 `-32003`） | ✅ |
+| `clip.clearEnvelope` | **`trackId`**, **`clipIndex`** | `true`（清空增益包络） | ✅ |
+| `clip.stretch` | **`trackId`**, **`clipIndex`**, `factor?` double 默认 1.0 | `true`（**离线时间伸缩**（WSOLA，变速不变调）：结果烘焙进新缓冲，**片段长度跟随伸缩后音频**；factor 0.25–4，越界/骨架片段返回 `-32003`；撤销恢复原音频） | ✅ |
+| `clip.pitchShift` | **`trackId`**, **`clipIndex`**, `semitones?` double 默认 0.0 | `true`（**离线移调**（时间伸缩 + 重采样，变调不变速）：结果烘焙进新缓冲，长度不变；semitones -12..12（±1 八度），越界/骨架片段返回 `-32003`；撤销恢复原音频） | ✅ |
 | `clip.split` | **`trackId`**, **`clipIndex`**, **`splitTime`** int64 | `{newClipIndex}`（`splitTime` 为时间轴采样位置，须严格位于片段内部；两段共享同一音频数据，新片段（后半段）索引 = 原索引 + 1） | ✅ |
 
 ```json
