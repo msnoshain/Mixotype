@@ -79,16 +79,16 @@ namespace
         return marks;
     }
 
-    // The meter's scale ticks: 0/-3/-6/-12/-24 dBFS (bare ticks, the
-    // numbers live on the fader side), positions from the meter's own
-    // mapping (UiDesign.md §8.2).
+    // The meter's scale ticks: 0/-3/-6/-12/-24 dBFS with their dBFS labels
+    // drawn right of each tick (UiDesign.md §8.2); positions from the
+    // meter's own mapping.
     constexpr ScaleMark meterScaleMarks[] =
     {
-        { meterScalePosition(0.0f),   nullptr },
-        { meterScalePosition(-3.0f),  nullptr },
-        { meterScalePosition(-6.0f),  nullptr },
-        { meterScalePosition(-12.0f), nullptr },
-        { meterScalePosition(-24.0f), nullptr },
+        { meterScalePosition(0.0f),   "0"   },
+        { meterScalePosition(-3.0f),  "-3"  },
+        { meterScalePosition(-6.0f),  "-6"  },
+        { meterScalePosition(-12.0f), "-12" },
+        { meterScalePosition(-24.0f), "-24" },
     };
 
     // The fader's dB scale, drawn in the fader column left of the track
@@ -158,7 +158,7 @@ namespace
     // halves - reduced() would otherwise inset each half on BOTH sides and
     // leave a 2px gap between the two channels' bars.
     void drawPeakMeter(juce::Graphics& g, float level, juce::Rectangle<int> meterRect,
-                       int hInset = 1)
+                       int hInset = 1, float labelLeftX = -1.0f)
     {
         meterRect = meterRect.reduced(hInset, 4);
 
@@ -203,18 +203,35 @@ namespace
         }
 
         // Scale ticks at the meter's own dBFS positions (0/-3/-6/-12/-24,
-        // UiDesign.md §8.2): 1px lines across the bar, hidden top-down while
-        // they would visually merge (meterScaleMinGap). For a split stereo
-        // bar the halves are drawn back to back, so the two half-width ticks
-        // line up as one continuous line across the column.
+        // UiDesign.md §8.2): 1px lines across the bar with their dBFS label
+        // right of each tick, hidden top-down while the labels would overlap
+        // (meterScaleMinGap). For a split stereo bar the halves are drawn
+        // back to back, so the two half-width ticks line up as one
+        // continuous line across the column; both halves draw the same label
+        // at the full column's right edge (labelLeftX), so it appears once.
         g.setColour(MixotypeLookAndFeel::textTertiary);
+        g.setFont(MixotypeLookAndFeel::monoFont(12.0f));
         drawAdaptiveMarks(g, (float) meterRect.getHeight(), MixotypeLookAndFeel::meterScaleMinGap,
                           meterScaleMarks, (int) juce::numElementsInArray(meterScaleMarks),
-                          [meterRect](juce::Graphics& gg, float y, const ScaleMark&)
+                          [meterRect, labelLeftX](juce::Graphics& gg, float y, const ScaleMark& mark)
                           {
-                              gg.fillRect((float) meterRect.getX(),
-                                          (float) meterRect.getY() + y - 0.5f,
+                              const float cy = (float) meterRect.getY() + y - 0.5f;
+                              gg.fillRect((float) meterRect.getX(), cy,
                                           (float) meterRect.getWidth(), 1.0f);
+                              if (labelLeftX >= 0.0f && mark.label != nullptr)
+                              {
+                                  // Label right of the tick, vertically
+                                  // centred on it, the same quiet furniture
+                                  // style as the fader's scale numbers
+                                  // (12px mono, tertiary).
+                                  gg.setColour(MixotypeLookAndFeel::textTertiary);
+                                  gg.drawText(mark.label,
+                                              juce::Rectangle<float>(labelLeftX, cy - 8.0f,
+                                                                     juce::GlyphArrangement::getStringWidth(
+                                                                         gg.getCurrentFont(), mark.label),
+                                                                     16.0f),
+                                              juce::Justification::centredLeft);
+                              }
                           });
     }
 
@@ -1002,12 +1019,17 @@ void MixerPanel::TrackStrip::drawMeter(juce::Graphics& g)
             const auto leftBar = meterArea.withWidth(halfW);
             const auto rightBar = meterArea.withLeft(meterArea.getX() + halfW)
                                            .withRight(meterArea.getRight());
-            drawPeakMeter(g, meterLevelL, leftBar, 0);
-            drawPeakMeter(g, meterLevelR, rightBar, 0);
+            // Both halves anchor their scale labels at the FULL column's
+            // right edge — the halves' own right edges differ, and a label
+            // there would drift onto the other half's bar.
+            const float labelLeftX = (float) meterArea.getRight() + 2.0f;
+            drawPeakMeter(g, meterLevelL, leftBar, 0, labelLeftX);
+            drawPeakMeter(g, meterLevelR, rightBar, 0, labelLeftX);
             return;
         }
     }
-    drawPeakMeter(g, juce::jmax(meterLevelL, meterLevelR), meterArea);
+    drawPeakMeter(g, juce::jmax(meterLevelL, meterLevelR), meterArea, 1,
+                  (float) meterArea.getRight() + 2.0f);
 }
 
 void MixerPanel::TrackStrip::resized()
@@ -1332,8 +1354,11 @@ void MixerPanel::MasterStrip::drawMeter(juce::Graphics& g)
     const auto leftBar = meterArea.withWidth(halfW);
     const auto rightBar = meterArea.withLeft(meterArea.getX() + halfW)
                                    .withRight(meterArea.getRight());
-    drawPeakMeter(g, meterLevelL, leftBar, 0);
-    drawPeakMeter(g, meterLevelR, rightBar, 0);
+    // Both halves anchor their scale labels at the FULL column's right edge
+    // (see TrackStrip::drawMeter for why).
+    const float labelLeftX = (float) meterArea.getRight() + 2.0f;
+    drawPeakMeter(g, meterLevelL, leftBar, 0, labelLeftX);
+    drawPeakMeter(g, meterLevelR, rightBar, 0, labelLeftX);
 }
 
 void MixerPanel::MasterStrip::resized()
