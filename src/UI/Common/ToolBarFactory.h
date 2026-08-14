@@ -18,7 +18,10 @@ public:
     // separator/spacer/flexible-spacer)
     enum ItemIds
     {
-        timeAxisModule = 1, // timeline settings (Time Sig / Snap / Follow, TimeAxisModule)
+        timeAxisModule = 1,      // timeline settings (Time Sig / Snap / Follow, TimeAxisModule)
+        toolModule = 2,          // mouse tool switch (Normal / Roam / Split, ToolModule)
+        clipEditModule = 3,      // clip split + mute (ClipEditModule)
+        clipProcessModule = 4,   // clip offline processing (ClipProcessModule)
         // append further modules here
     };
 
@@ -35,6 +38,24 @@ public:
     std::function<bool()> queryFollowPlayhead;
     std::function<void(ArrangementView::Timebase)> onTimebaseChanged;
     std::function<ArrangementView::Timebase()> queryTimebase;
+
+    // Mouse tool module: the arrangement view's tool state, projected at 30 Hz.
+    std::function<void(ArrangementView::Tool)> onToolChanged;
+    std::function<ArrangementView::Tool()> queryTool;
+
+    // Clip toolbar modules: selection queries + action callbacks (all
+    // forwarded to ArrangementView, UiDesign.md §6.8).
+    std::function<int()> queryClipSelectionCount;
+    std::function<bool()> queryClipPrimaryMuted;
+    std::function<bool()> queryClipPrimaryReversed;
+    std::function<bool()> queryClipCanCrossfade;
+    std::function<void()> onClipSplit;
+    std::function<void()> onClipToggleMuted;
+    std::function<void()> onClipNormalize;
+    std::function<void()> onClipToggleReverse;
+    std::function<void()> onClipStretch;
+    std::function<void()> onClipPitchShift;
+    std::function<void()> onClipCrossfade;
 
 private:
     Engine& engine;

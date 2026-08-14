@@ -449,7 +449,7 @@
 ┌─────────────────────────────────────────────────────────────┐
 │ Menu Bar                                                      │
 ├─────────────────────────────────────────────────────────────┤
-│ Tool Bar (Timebase | Time Sig | Snap | Follow)                 │
+│ Tool Bar (Timebase | Time Sig | Snap | Follow | Tool ▮▮▮ | Clip Edit ▮▮ | Clip Process ▮▮▮▮▮) │
 ├──────────────┬──────────────────────────────┬───────────────┤
 │ Track Panel  │    Arrangement View          │ Plugin Browser│
 │ (可拖拽宽度)  │    (双向拉伸)                  │ (可拖拽宽度)  │
@@ -602,12 +602,20 @@ Pan 示数行 20px
 
 单行、左对齐，总高 36px（`toolBarHeight`），控件 24px 高、垂直居中（上下各 6px 边距）。模块总宽 = 内部控件宽 + 组间距 24px（`--space-6`）之和（JUCE Toolbar item 为无间距相邻布局）。
 
-当前唯一模块——**时间轴设置**（`TimeAxisModule`，`src/UI/Common/TimeAxisModule.h/cpp`；30Hz Timer 轮询引擎拍号、Follow 与编排视图时基状态，控件是引擎/视图状态的投影）：
+当前模块——**时间轴设置**（`TimeAxisModule`，`src/UI/Common/TimeAxisModule.h/cpp`；30Hz Timer 轮询引擎拍号、Follow 与编排视图时基状态，控件是引擎/视图状态的投影）：
 
 - Timebase：标签 70px + 下拉 64px（**Bars / Time**——编排视图标尺的固定时基，切换即改标尺显示，见 §8.1）
 - Time Sig：标签 70px + 分子下拉 40px + "/" 10px + 分母下拉 40px
 - Snap：标签 40px + 下拉 84px
 - Follow：图示按钮 `→|`（右向箭头 + 竖线，画布 11×12 填充），**24×24px 方形 toggle**（激活 `--accent`、`--text-on-accent`），悬停提示 "Follow Playhead"
+
+**鼠标工具**（`ToolModule`，`src/UI/Common/ClipToolbarModule.h/cpp`）——**Select / Pan / Split Tool** 三个 **24×24px 方形互斥 toggle 按钮**（4px 间距，总宽 80px；图标源件 normal.svg/pan.svg，Split Tool 复用剪刀 cut.svg；悬停提示 "Select Tool"/"Pan Tool"/"Split Tool"）。激活态 `--accent` 底 + `--text-on-accent`；当前工具是编排视图状态的 **30Hz 投影**（三键互斥高亮），点击经 MainContent 写入 `ArrangementView::Tool`。工具语义（见 §8.1）：**Select = 默认交互**（选择/拖动/框选/菜单）；**Pan（漫游）= 标尺下方任意处左键拖拽二维平移视图**（水平 + 垂直滚动，手掌光标；ruler 保留跳转/循环交互，片段不参与任何交互——无选择/无拖动/无右键菜单）；**Split Tool = 左键点击片段在点击处分割**（受 Snap 吸附，一次撤销动作；不改变选择，右键仍走正常菜单）。
+
+**片段编辑**（`ClipEditModule`，同文件）——**Split / Mute** 两个 **24×24px 方形图标按钮**（4px 间距，总宽 52px；图标源件 split.svg/mute.svg；悬停提示 "Split at Playhead"/"Mute Clip"）。按钮风格同 Follow（surface 底 + `--text-secondary` 图标；hover/按下 `--hover`/`--active`；**Mute 为 toggle**——主选中片段已静音时 `--accent` 底 + `--text-on-accent` 图标）。**可用性由 30Hz 投影驱动**：无选中片段时全部禁用；禁用态 = surface 底 + `--text-tertiary` 45% 图标。
+
+**片段处理**（`ClipProcessModule`，同文件）——**Normalize / Reverse / Time Stretch / Pitch Shift / Crossfade** 五个同规格图标按钮（源件 normalize/reverse/stretch/pitch/crossfade.svg；悬停提示 "Normalize..."/"Reverse"/"Time Stretch..."/"Pitch Shift..."/"Create Crossfade"）。**Reverse 为 toggle**（主选中已反向时高亮）；无选中时全部禁用，**Crossfade 仅主选中片段同轨存在重叠片段时可用**；Normalize/Stretch/Pitch Shift 点击弹数值框（复用值编辑器，作用于整个多选，一次撤销动作）。模块总宽 136px（5×24 + 4×4）。
+
+两个模块的操作语义：作用于**整个多选集合**（与右键菜单一致），参数类操作批量应用、一个撤销动作；Mute/Reverse toggle 状态以主选中片段为准（30Hz 投影，RPC/撤销改状态后按钮即时跟随）。
 
 新模块接入：在 `ToolBarFactory::ItemIds` 注册 ID → `createItem` 补分支 → 模块为 `ToolbarItemComponent` 子类（固定宽度经 `getToolbarItemSizes` 返回，内容布局在 `contentAreaChanged` 中实现）。
 

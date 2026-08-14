@@ -1,4 +1,4 @@
-// Editing half of the arrangement view: mouse/keyboard/file-drop interaction
+﻿// Editing half of the arrangement view: mouse/keyboard/file-drop interaction
 // dispatch, clip editing (drag/trim/menu/value editors) and audio import.
 // Split out of ArrangementView.cpp so the view's core file stays focused on
 // state, layout and rendering.
@@ -87,11 +87,27 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
 
+    // Roam tool: dragging below the ruler pans the view in 2D; the ruler
+    // keeps its own interactions (seek / loop). Clips are not interactive
+    // in this mode 鈥?no selection, no drag, no context menu.
+    if (tool == Tool::Roam && e.position.y >= rulerHeight)
+    {
+        if (e.mods.isLeftButtonDown())
+        {
+            roamDrag = std::make_unique<RoamState>();
+            roamDrag->lastX = e.position.x;
+            roamDrag->lastY = e.position.y;
+            dragMode = DragMode::Roam;
+            setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+        }
+        return;
+    }
+
     if (e.position.y < rulerHeight)
     {
         // Ruler: click = seek, drag = loop selection, right-click = clear
         // loop. A click on an existing region's boundary line instead grabs
-        // that edge for resizing (no seek — the click is a resize, not a jump).
+        // that edge for resizing (no seek 鈥?the click is a resize, not a jump).
         selectedClip = ClipSelection{};
         selectedClips.clear();
         if (e.mods.isRightButtonDown())
@@ -123,6 +139,22 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
     auto* track = trackForLane(laneForY((float) e.position.y));
     if (track == nullptr)
         return;
+
+    // Split tool: a left-click on a clip splits it at the click position
+    // (snapped); everything else stays non-interactive (no selection, no
+    // marquee, no drag). Right-click keeps the normal menu path below.
+    if (tool == Tool::Split && e.mods.isLeftButtonDown())
+    {
+        int clipIndex = -1;
+        bool onLeft = false, onRight = false, onFadeIn = false, onFadeOut = false;
+        if (findClipAt(e.position, clipIndex, onLeft, onRight, onFadeIn, onFadeOut))
+        {
+            ProjectManager::UndoScope scope(projectManager);
+            engine.splitClipOnTrack(track->getId(), clipIndex,
+                                    snapTime(xToSample((float) e.position.x)));
+        }
+        return;
+    }
 
     findHoverPoint(e.position);
 
@@ -262,7 +294,7 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
         }
 
         // Plain click: collapse the clip selection to this clip and select
-        // its track, then start the drag — a clip inside a multi-selection
+        // its track, then start the drag 鈥?a clip inside a multi-selection
         // drags the whole selection (startClipDrag).
         clickTrack(track->getId(), false);
         if (!isClipSelected(track->getId(), clipIndex))
@@ -296,6 +328,21 @@ void ArrangementView::mouseDrag(const juce::MouseEvent& e)
 {
     switch (dragMode)
     {
+        case DragMode::Roam:
+            if (roamDrag != nullptr)
+            {
+                // Pan both axes by the drag delta (pixels 鈫?samples for the
+                // horizontal axis; the vertical scroll is in pixels).
+                const float dx = e.position.x - roamDrag->lastX;
+                const float dy = e.position.y - roamDrag->lastY;
+                roamDrag->lastX = e.position.x;
+                roamDrag->lastY = e.position.y;
+                setHScroll((double) viewStart - dx * samplesPerPixel);
+                setVScroll(verticalScroll - dy);
+                repaint();
+            }
+            return;
+
         case DragMode::LoopSelect:
             if (loopDrag != nullptr)
             {
@@ -367,6 +414,14 @@ void ArrangementView::mouseDrag(const juce::MouseEvent& e)
 
 void ArrangementView::mouseUp(const juce::MouseEvent& e)
 {
+    if (dragMode == DragMode::Roam)
+    {
+        roamDrag.reset();
+        dragMode = DragMode::None;
+        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+        return;
+    }
+
     if (dragMode == DragMode::LoopSelect && loopDrag != nullptr)
     {
         if (loopDrag->moved)
@@ -459,6 +514,18 @@ void ArrangementView::mouseMove(const juce::MouseEvent& e)
 {
     if (dragMode != DragMode::None)
         return;
+
+    // Roam tool: the open-hand cursor hints the pan drag; no hover state
+    // (clips are not interactive in this mode).
+    if (tool == Tool::Roam)
+    {
+        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+        hover.reset();
+        fadeHoverTrack = -1;
+        fadeHoverClip = -1;
+        fadeHoverIn = false;
+        return;
+    }
     // Resize cursor over a loop boundary line in the ruler (the only place
     // an edge drag can start), hinting the grab affordance.
     const bool overLoopEdge = e.position.y < rulerHeight
@@ -984,7 +1051,7 @@ void ArrangementView::pasteClipboard()
     ProjectManager::UndoScope scope(projectManager);
     // The first clip starts at the snapped playhead; the rest keep their
     // relative offsets. The copies share the source clips' samples/peaks
-    // (shared_ptr — no audio copy).
+    // (shared_ptr 鈥?no audio copy).
     const juce::int64 base = snapTime(engine.getPosition());
     const juce::int64 firstStart = clipClipboard.front().startTime;
     for (const auto& c : clipClipboard)
@@ -992,6 +1059,140 @@ void ArrangementView::pasteClipboard()
         Clip copy = c;
         copy.startTime = juce::jmax<juce::int64>(0, base + (c.startTime - firstStart));
         engine.addClipToTrack(targetTrackId, copy);
+    }
+    repaint();
+}
+
+//==============================================================================
+// Clip toolbar actions (UiDesign.md 搂6.8): the toolbar modules' queries and
+// batch operations. All of them act on the whole multi-selection.
+
+bool ArrangementView::isPrimaryClipMuted() const
+{
+    if (selectedClip.trackId < 0)
+        return false;
+    Clip c;
+    return getClip(selectedClip.trackId, selectedClip.clipIndex, c) && c.muted;
+}
+
+bool ArrangementView::isPrimaryClipReversed() const
+{
+    if (selectedClip.trackId < 0)
+        return false;
+    Clip c;
+    return getClip(selectedClip.trackId, selectedClip.clipIndex, c) && c.reversed;
+}
+
+bool ArrangementView::hasCrossfadeCandidate() const
+{
+    if (selectedClip.trackId < 0)
+        return false;
+    Clip c;
+    if (!getClip(selectedClip.trackId, selectedClip.clipIndex, c))
+        return false;
+    auto* track = engine.getTrack(selectedClip.trackId);
+    if (track == nullptr)
+        return false;
+    const auto clipEnd = c.startTime + c.length;
+    bool found = false;
+    track->forEachClip([&](int i, const Clip& other)
+    {
+        if (found || i == selectedClip.clipIndex)
+            return;
+        if (other.startTime < clipEnd && other.startTime + other.length > c.startTime)
+            found = true;
+    });
+    return found;
+}
+
+void ArrangementView::toolbarSplitAtPlayhead()
+{
+    if (selectedClips.empty())
+        return;
+    splitSelectedAtPlayhead(selectedClip.trackId, selectedClip.clipIndex,
+                            selectedClips.size() > 1);
+}
+
+void ArrangementView::toolbarToggleMuted()
+{
+    if (selectedClips.empty())
+        return;
+    toggleMutedForSelection(selectedClip.trackId, selectedClip.clipIndex,
+                            selectedClips.size() > 1);
+}
+
+void ArrangementView::toolbarToggleReversed()
+{
+    if (selectedClips.empty())
+        return;
+    toggleReversedForSelection(selectedClip.trackId, selectedClip.clipIndex,
+                               selectedClips.size() > 1);
+}
+
+void ArrangementView::toolbarNormalize()
+{
+    if (selectedClips.empty())
+        return;
+    openClipValueEditor(juce::translate("Normalize (dBFS)"), -60.0, 0.0, -1.0,
+        [this](double v)
+        {
+            for (const auto& sel : selectedClips)
+                engine.normalizeClipOnTrack(sel.trackId, sel.clipIndex, (float) v);
+        });
+}
+
+void ArrangementView::toolbarStretch()
+{
+    if (selectedClips.empty())
+        return;
+    openClipValueEditor(juce::translate("Time Stretch (factor)"), 0.25, 4.0, 1.0,
+        [this](double v)
+        {
+            for (const auto& sel : selectedClips)
+                engine.stretchClipOnTrack(sel.trackId, sel.clipIndex, v);
+        });
+}
+
+void ArrangementView::toolbarPitchShift()
+{
+    if (selectedClips.empty())
+        return;
+    openClipValueEditor(juce::translate("Pitch Shift (semitones)"), -12.0, 12.0, 0.0,
+        [this](double v)
+        {
+            for (const auto& sel : selectedClips)
+                engine.pitchShiftClipOnTrack(sel.trackId, sel.clipIndex, v);
+        });
+}
+
+void ArrangementView::toolbarCrossfade()
+{
+    if (selectedClips.empty())
+        return;
+    ProjectManager::UndoScope scope(projectManager);
+    // Every selected clip crossfades against the first overlapping clip on
+    // its own track (selected or not); re-crossfading an already-faded pair
+    // is a no-op in effect (the overlap fades are set again).
+    for (const auto& sel : selectedClips)
+    {
+        Clip c;
+        if (!getClip(sel.trackId, sel.clipIndex, c))
+            continue;
+        auto* track = engine.getTrack(sel.trackId);
+        if (track == nullptr)
+            continue;
+        const auto clipEnd = c.startTime + c.length;
+        int overlapIndex = -1;
+        track->forEachClip([&](int i, const Clip& other)
+        {
+            if (overlapIndex >= 0 || i == sel.clipIndex)
+                return;
+            if (other.startTime < clipEnd
+                && other.startTime + other.length > c.startTime)
+                overlapIndex = i;
+        });
+        if (overlapIndex >= 0)
+            engine.createCrossfadeOnTrack(sel.trackId, sel.clipIndex, overlapIndex);
     }
     repaint();
 }
@@ -1403,7 +1604,7 @@ void ArrangementView::filesDropped(const juce::StringArray& files, int x, int y)
     // All files land at the mouse position (snapped), one per track, on the
     // lanes the drag preview showed. The drop only places SKELETON clips
     // (no audio yet, with a loading icon); the actual import (copy +
-    // resample) runs on a background thread, one file at a time — see
+    // resample) runs on a background thread, one file at a time 鈥?see
     // ProjectManager::scanAndEnqueueLoadingClips, which the view's timer
     // calls every tick.
     auto tracks = engine.getAllTracks();
@@ -1427,7 +1628,7 @@ void ArrangementView::filesDropped(const juce::StringArray& files, int x, int y)
     // lanes computed above; each takes the name of the first file on it and
     // its working mode from that file's channel count (a mono file makes a
     // mono track, anything else a stereo one - a drag-created track follows
-    // the audio that created it, UiDesign.md §6.4). The header channel count
+    // the audio that created it, UiDesign.md 搂6.4). The header channel count
     // is authoritative for the mode; the loader later fills the samples.
     const int newTrackCount = juce::jmax(0, lanes.back() - (int) tracks.size() + 1);
     if (newTrackCount > 0)

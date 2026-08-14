@@ -92,6 +92,14 @@ public:
     // 1 = whole bar, 0 = off.
     void setSnap(int noteDivisor) { snapDivisor = juce::jlimit(0, 16, noteDivisor); repaint(); }
 
+    // Mouse tool (UiDesign.md §6.8): Normal = the default interactions
+    // (select / drag / marquee / context menus); Roam = drag the view in 2D,
+    // clips are NOT interactive; Split = a left-click on a clip splits it at
+    // the click (snapped). View-local state, not persisted.
+    enum class Tool { Normal, Roam, Split };
+    void setTool(Tool t) { tool = t; repaint(); }
+    Tool getTool() const { return tool; }
+
     // Ruler timebase: bars (bar numbers + beat ticks) or time (mm:ss ticks).
     // Fixed by the toolbar's Timebase dropdown (TimeAxisModule) — the ruler
     // never auto-switches with the zoom level.
@@ -199,6 +207,28 @@ public:
     // (snapped). Returns the new clip index, or -1 on failure. The caller is
     // responsible for undo bookkeeping (ProjectManager::UndoScope).
     int importFileAt(const juce::File& file, int trackId, juce::int64 time);
+
+    // ---- Clip toolbar actions (UiDesign.md §6.8) ----
+    // Driven by the clip edit / process toolbar modules: the queries feed
+    // their 30 Hz enable/state projection, the actions operate on the whole
+    // multi-selection (one undo step per invocation) and reuse the value
+    // editor for parameter input.
+    int getSelectedClipCount() const { return (int) selectedClips.size(); }
+    // The primary selection's mute state (the Mute button's toggle highlight).
+    bool isPrimaryClipMuted() const;
+    // The primary selection's reversed state (the Reverse button's toggle
+    // highlight).
+    bool isPrimaryClipReversed() const;
+    // Whether the primary selection overlaps another clip on its track (the
+    // Crossfade button's enable state).
+    bool hasCrossfadeCandidate() const;
+    void toolbarSplitAtPlayhead();
+    void toolbarToggleMuted();
+    void toolbarToggleReversed();
+    void toolbarNormalize();
+    void toolbarStretch();
+    void toolbarPitchShift();
+    void toolbarCrossfade();
 
 private:
     // Size constants all come from LookAndFeel (UiDesign.md §6.5):
@@ -309,7 +339,7 @@ private:
     std::vector<ClipSelection> selectedClips;
     bool isClipSelected(int trackId, int clipIndex) const;
 
-    enum class DragMode { None, MoveClip, TrimLeft, TrimRight, FadeIn, FadeOut, EnvelopePoint, AutomationPoint, LoopSelect, LoopResize, MarqueeSelect };
+    enum class DragMode { None, Roam, MoveClip, TrimLeft, TrimRight, FadeIn, FadeOut, EnvelopePoint, AutomationPoint, LoopSelect, LoopResize, MarqueeSelect };
     DragMode dragMode = DragMode::None;
 
     // One clip in a multi-clip drag: original geometry, so every clip moves
@@ -353,6 +383,16 @@ private:
     int fadeHoverTrack = -1;
     int fadeHoverClip = -1;
     bool fadeHoverIn = false;
+
+    // Mouse tool (see the public enum): Roam drags the view in 2D below the
+    // ruler (the ruler keeps its own interactions).
+    Tool tool = Tool::Normal;
+    struct RoamState
+    {
+        float lastX = 0.0f;
+        float lastY = 0.0f;
+    };
+    std::unique_ptr<RoamState> roamDrag;
 
     struct LoopDragState
     {

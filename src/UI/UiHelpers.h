@@ -353,6 +353,282 @@ namespace UiHelpers
                                                 juce::PathStrokeType::rounded));
     }
 
+    // ---- Clip toolbar icons (UiDesign.md §6.8) ----
+    // One stroked Path glyph per clip operation, translated from the SVGs in
+    // src/Assets/svg_icon/ (same 24×24 canvas / 2px stroke / round joins as
+    // the track-type icons). Rendered by the clip edit / process toolbar
+    // modules; the icon set is small enough to keep in one switch.
+    enum class ClipToolIcon
+    {
+        Split,      // rectangle split by a centre line
+        Copy,       // two stacked rectangles
+        Cut,        // scissors
+        Paste,      // clipboard
+        Delete,     // trash can
+        Mute,       // speaker crossed out
+        Normalize,  // level bars with rising arrows
+        Reverse,    // arrow bending back
+        Stretch,    // horizontal double arrow
+        PitchShift, // tuning fork
+        Crossfade,  // two overlapping fade curves
+        Select,     // mouse cursor arrow (Normal tool)
+        Pan         // four-way arrows (Roam tool)
+    };
+
+    inline const juce::Path& clipToolIconPath(ClipToolIcon icon)
+    {
+        static const juce::Path split = []
+        {
+            juce::Path p;
+            p.startNewSubPath (6.0f, 5.0f);
+            p.lineTo (18.0f, 5.0f);
+            p.addCentredArc (18.0f, 7.0f, 2.0f, 2.0f, 0.0f, 0.0f, 1.571f, false);
+            p.lineTo (20.0f, 17.0f);
+            p.addCentredArc (18.0f, 17.0f, 2.0f, 2.0f, 0.0f, 1.571f, 3.142f, false);
+            p.lineTo (6.0f, 19.0f);
+            p.addCentredArc (6.0f, 17.0f, 2.0f, 2.0f, 0.0f, 3.142f, 4.712f, false);
+            p.lineTo (4.0f, 7.0f);
+            p.addCentredArc (6.0f, 7.0f, 2.0f, 2.0f, 0.0f, -1.571f, 0.0f, false);
+            p.closeSubPath ();
+            p.startNewSubPath (12.0f, 7.0f);
+            p.lineTo (12.0f, 17.0f);
+            return p;
+        }();
+        static const juce::Path copy = []
+        {
+            juce::Path p;
+            p.startNewSubPath (11.0f, 9.0f);
+            p.lineTo (21.0f, 9.0f);
+            p.addCentredArc (21.0f, 11.0f, 2.0f, 2.0f, 0.0f, 0.0f, 1.571f, false);
+            p.lineTo (23.0f, 21.0f);
+            p.addCentredArc (21.0f, 21.0f, 2.0f, 2.0f, 0.0f, 1.571f, 3.142f, false);
+            p.lineTo (11.0f, 23.0f);
+            p.addCentredArc (11.0f, 21.0f, 2.0f, 2.0f, 0.0f, 3.142f, 4.712f, false);
+            p.lineTo (9.0f, 11.0f);
+            p.addCentredArc (11.0f, 11.0f, 2.0f, 2.0f, 0.0f, -1.571f, 0.0f, false);
+            p.closeSubPath ();
+            p.startNewSubPath (5.0f, 15.0f);
+            p.lineTo (5.0f, 9.0f);
+            p.addCentredArc (9.0f, 9.0f, 4.0f, 4.0f, 0.0f, -1.571f, 0.0f, false);
+            p.lineTo (15.0f, 5.0f);
+            return p;
+        }();
+        static const juce::Path cut = []
+        {
+            juce::Path p;
+            p.startNewSubPath (3.0f, 6.0f);
+            p.addCentredArc (6.0f, 6.0f, 3.0f, 3.0f, 0.0f, -1.571f, -4.712f, true);
+            p.addCentredArc (6.0f, 6.0f, 3.0f, 3.0f, 0.0f, 1.571f, -1.571f, false);
+            p.closeSubPath ();
+            p.startNewSubPath (3.0f, 18.0f);
+            p.addCentredArc (6.0f, 18.0f, 3.0f, 3.0f, 0.0f, -1.571f, -4.712f, true);
+            p.addCentredArc (6.0f, 18.0f, 3.0f, 3.0f, 0.0f, 1.571f, -1.571f, false);
+            p.closeSubPath ();
+            p.startNewSubPath (8.12f, 8.12f);
+            p.lineTo (12.0f, 12.0f);
+            p.startNewSubPath (20.9f, 4.1f);
+            p.lineTo (12.0f, 13.0f);
+            p.startNewSubPath (12.0f, 13.0f);
+            p.lineTo (20.9f, 21.9f);
+            return p;
+        }();
+        static const juce::Path paste = []
+        {
+            juce::Path p;
+            p.startNewSubPath (9.0f, 5.0f);
+            p.lineTo (7.0f, 5.0f);
+            p.addCentredArc (7.0f, 7.0f, 2.0f, 2.0f, 0.0f, 0.0f, -1.571f, false);
+            p.lineTo (5.0f, 19.0f);
+            p.addCentredArc (7.0f, 19.0f, 2.0f, 2.0f, 0.0f, -1.571f, -3.142f, false);
+            p.lineTo (17.0f, 21.0f);
+            p.addCentredArc (17.0f, 19.0f, 2.0f, 2.0f, 0.0f, 3.142f, 1.571f, false);
+            p.lineTo (19.0f, 7.0f);
+            p.addCentredArc (17.0f, 7.0f, 2.0f, 2.0f, 0.0f, 1.571f, 0.0f, false);
+            p.lineTo (15.0f, 5.0f);
+            p.startNewSubPath (9.0f, 5.0f);
+            p.addCentredArc (11.0f, 5.0f, 2.0f, 2.0f, 0.0f, -1.571f, 0.0f, true);
+            p.lineTo (13.0f, 3.0f);
+            p.addCentredArc (13.0f, 5.0f, 2.0f, 2.0f, 0.0f, 0.0f, 1.571f, false);
+            p.lineTo (15.0f, 5.0f);
+            p.addCentredArc (13.0f, 5.0f, 2.0f, 2.0f, 0.0f, 1.571f, 3.142f, false);
+            p.lineTo (11.0f, 7.0f);
+            p.addCentredArc (11.0f, 5.0f, 2.0f, 2.0f, 0.0f, 3.142f, 4.712f, false);
+            p.closeSubPath ();
+            return p;
+        }();
+        static const juce::Path deleteIcon = []
+        {
+            juce::Path p;
+            p.startNewSubPath (4.0f, 7.0f);
+            p.lineTo (20.0f, 7.0f);
+            p.startNewSubPath (10.0f, 11.0f);
+            p.lineTo (10.0f, 17.0f);
+            p.startNewSubPath (14.0f, 11.0f);
+            p.lineTo (14.0f, 17.0f);
+            p.startNewSubPath (5.0f, 7.0f);
+            p.lineTo (6.0f, 19.0f);
+            p.addCentredArc (8.0f, 19.0f, 2.0f, 2.0f, 0.0f, -1.571f, -3.142f, false);
+            p.lineTo (16.0f, 21.0f);
+            p.addCentredArc (16.0f, 19.0f, 2.0f, 2.0f, 0.0f, 3.142f, 1.571f, false);
+            p.lineTo (19.0f, 7.0f);
+            p.startNewSubPath (9.0f, 7.0f);
+            p.lineTo (9.0f, 4.0f);
+            p.addCentredArc (10.0f, 4.0f, 1.0f, 1.0f, 0.0f, -1.571f, 0.0f, false);
+            p.lineTo (14.0f, 3.0f);
+            p.addCentredArc (14.0f, 4.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.571f, false);
+            p.lineTo (15.0f, 7.0f);
+            return p;
+        }();
+        static const juce::Path mute = []
+        {
+            juce::Path p;
+            p.startNewSubPath (11.0f, 5.0f);
+            p.lineTo (6.0f, 9.0f);
+            p.lineTo (3.0f, 9.0f);
+            p.lineTo (3.0f, 15.0f);
+            p.lineTo (6.0f, 15.0f);
+            p.lineTo (11.0f, 19.0f);
+            p.closeSubPath ();
+            p.startNewSubPath (22.0f, 9.0f);
+            p.lineTo (16.0f, 15.0f);
+            p.startNewSubPath (16.0f, 9.0f);
+            p.lineTo (22.0f, 15.0f);
+            return p;
+        }();
+        static const juce::Path normalize = []
+        {
+            juce::Path p;
+            p.startNewSubPath (6.0f, 20.0f);
+            p.lineTo (6.0f, 11.0f);
+            p.startNewSubPath (12.0f, 20.0f);
+            p.lineTo (12.0f, 7.0f);
+            p.startNewSubPath (18.0f, 20.0f);
+            p.lineTo (18.0f, 11.0f);
+            p.startNewSubPath (4.0f, 7.0f);
+            p.lineTo (6.0f, 5.0f);
+            p.lineTo (8.0f, 7.0f);
+            p.startNewSubPath (10.0f, 3.0f);
+            p.lineTo (12.0f, 1.0f);
+            p.lineTo (14.0f, 3.0f);
+            p.startNewSubPath (16.0f, 7.0f);
+            p.lineTo (18.0f, 5.0f);
+            p.lineTo (20.0f, 7.0f);
+            return p;
+        }();
+        static const juce::Path reverse = []
+        {
+            juce::Path p;
+            p.startNewSubPath (9.0f, 14.0f);
+            p.lineTo (4.0f, 9.0f);
+            p.lineTo (9.0f, 4.0f);
+            p.startNewSubPath (4.0f, 9.0f);
+            p.lineTo (14.0f, 9.0f);
+            p.addCentredArc (14.0f, 15.0f, 6.0f, 6.0f, 0.0f, 0.0f, 3.142f, false);
+            p.lineTo (11.0f, 21.0f);
+            return p;
+        }();
+        static const juce::Path stretch = []
+        {
+            juce::Path p;
+            p.startNewSubPath (7.0f, 8.0f);
+            p.lineTo (3.0f, 12.0f);
+            p.lineTo (7.0f, 16.0f);
+            p.startNewSubPath (17.0f, 8.0f);
+            p.lineTo (21.0f, 12.0f);
+            p.lineTo (17.0f, 16.0f);
+            p.startNewSubPath (3.0f, 12.0f);
+            p.lineTo (21.0f, 12.0f);
+            return p;
+        }();
+        static const juce::Path pitch = []
+        {
+            juce::Path p;
+            p.startNewSubPath (6.0f, 3.0f);
+            p.lineTo (6.0f, 9.0f);
+            p.startNewSubPath (10.0f, 3.0f);
+            p.lineTo (10.0f, 9.0f);
+            p.startNewSubPath (4.0f, 3.0f);
+            p.addCentredArc (8.0f, 3.0f, 4.0f, 4.0f, 0.0f, -1.571f, -3.142f, true);
+            p.addCentredArc (8.0f, 3.0f, 4.0f, 4.0f, 0.0f, 3.142f, 1.571f, false);
+            p.startNewSubPath (8.0f, 7.0f);
+            p.lineTo (8.0f, 21.0f);
+            return p;
+        }();
+        static const juce::Path crossfade = []
+        {
+            juce::Path p;
+            p.startNewSubPath (3.0f, 18.0f);
+            p.cubicTo (6.0f, 8.0f, 11.0f, 8.0f, 12.0f, 18.0f);
+            p.startNewSubPath (12.0f, 18.0f);
+            p.cubicTo (13.0f, 8.0f, 18.0f, 8.0f, 21.0f, 18.0f);
+            return p;
+        }();
+        static const juce::Path select = []
+        {
+            juce::Path p;
+            p.startNewSubPath (4.0f, 4.0f);
+            p.lineTo (11.07f, 21.0f);
+            p.lineTo (13.58f, 13.61f);
+            p.lineTo (21.0f, 11.07f);
+            p.closeSubPath ();
+            return p;
+        }();
+        static const juce::Path pan = []
+        {
+            juce::Path p;
+            p.startNewSubPath (12.0f, 3.0f);
+            p.lineTo (12.0f, 21.0f);
+            p.startNewSubPath (3.0f, 12.0f);
+            p.lineTo (21.0f, 12.0f);
+            p.startNewSubPath (8.0f, 7.0f);
+            p.lineTo (12.0f, 3.0f);
+            p.lineTo (16.0f, 7.0f);
+            p.startNewSubPath (8.0f, 17.0f);
+            p.lineTo (12.0f, 21.0f);
+            p.lineTo (16.0f, 17.0f);
+            p.startNewSubPath (7.0f, 8.0f);
+            p.lineTo (3.0f, 12.0f);
+            p.lineTo (7.0f, 16.0f);
+            p.startNewSubPath (17.0f, 8.0f);
+            p.lineTo (21.0f, 12.0f);
+            p.lineTo (17.0f, 16.0f);
+            return p;
+        }();
+
+        switch (icon)
+        {
+            case ClipToolIcon::Copy:       return copy;
+            case ClipToolIcon::Cut:        return cut;
+            case ClipToolIcon::Paste:      return paste;
+            case ClipToolIcon::Delete:     return deleteIcon;
+            case ClipToolIcon::Mute:       return mute;
+            case ClipToolIcon::Normalize:  return normalize;
+            case ClipToolIcon::Reverse:    return reverse;
+            case ClipToolIcon::Stretch:    return stretch;
+            case ClipToolIcon::PitchShift: return pitch;
+            case ClipToolIcon::Crossfade:  return crossfade;
+            case ClipToolIcon::Select:     return select;
+            case ClipToolIcon::Pan:        return pan;
+            case ClipToolIcon::Split:
+            default:                       return split;
+        }
+    }
+
+    // Strokes a clip toolbar icon into `area` (a square), same transform /
+    // stroke treatment as drawTrackTypeIcon.
+    inline void drawClipToolIcon(juce::Graphics& g, juce::Rectangle<float> area,
+                                 ClipToolIcon icon, juce::Colour colour)
+    {
+        const float scale = area.getWidth() / 24.0f;
+        juce::Path path = clipToolIconPath(icon);
+        path.applyTransform(juce::AffineTransform::scale(scale)
+                                .translated(area.getX(), area.getY()));
+        g.setColour(colour);
+        g.strokePath(path, juce::PathStrokeType(2.0f * scale,
+                                                juce::PathStrokeType::curved,
+                                                juce::PathStrokeType::rounded));
+    }
+
     // Track working-mode toggle (mono / stereo), shared by the track list
     // rows and the mixer strips (UiDesign.md §6.4/§6.6) - the M/S row's third
     // button, next to the mute and solo toggles. Custom-drawn hollow rings:

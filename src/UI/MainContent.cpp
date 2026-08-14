@@ -217,6 +217,34 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
     };
     toolBarFactory.queryTimebase = [this] { return arrangementView.getTimebase(); };
 
+    // Mouse tool module: the arrangement view's tool state, projected at
+    // 30 Hz by the module.
+    toolBarFactory.onToolChanged = [this](ArrangementView::Tool t)
+    {
+        arrangementView.setTool(t);
+    };
+    toolBarFactory.queryTool = [this] { return arrangementView.getTool(); };
+
+    // Clip toolbar modules (UiDesign.md §6.8): queries feed the modules'
+    // 30 Hz enable/state projection; the actions forward to the arrangement
+    // view's batch operations (one undo step per invocation, value editor
+    // for the parameter-carrying ones).
+    toolBarFactory.queryClipSelectionCount =
+        [this] { return arrangementView.getSelectedClipCount(); };
+    toolBarFactory.queryClipPrimaryMuted =
+        [this] { return arrangementView.isPrimaryClipMuted(); };
+    toolBarFactory.queryClipPrimaryReversed =
+        [this] { return arrangementView.isPrimaryClipReversed(); };
+    toolBarFactory.queryClipCanCrossfade =
+        [this] { return arrangementView.hasCrossfadeCandidate(); };
+    toolBarFactory.onClipSplit = [this] { arrangementView.toolbarSplitAtPlayhead(); };
+    toolBarFactory.onClipToggleMuted = [this] { arrangementView.toolbarToggleMuted(); };
+    toolBarFactory.onClipNormalize = [this] { arrangementView.toolbarNormalize(); };
+    toolBarFactory.onClipToggleReverse = [this] { arrangementView.toolbarToggleReversed(); };
+    toolBarFactory.onClipStretch = [this] { arrangementView.toolbarStretch(); };
+    toolBarFactory.onClipPitchShift = [this] { arrangementView.toolbarPitchShift(); };
+    toolBarFactory.onClipCrossfade = [this] { arrangementView.toolbarCrossfade(); };
+
     // Toolbar: modules registered via the factory (layout persistence can later be saved
     // through toolbar.toString()).
     // Right-click the toolbar → JUCE customisation dialog (module drag-reorder /

@@ -86,6 +86,7 @@ target_sources(Mixotype PRIVATE
     src/UI/RenameOverlay.cpp
     src/UI/Common/ToolBarFactory.cpp
     src/UI/Common/TimeAxisModule.cpp
+    src/UI/Common/ClipToolbarModule.cpp
     src/UI/Windows/StartupWindow.cpp
     src/UI/Windows/ChromeWindowBase.cpp
     src/UI/Windows/ChromeWindow.cpp
