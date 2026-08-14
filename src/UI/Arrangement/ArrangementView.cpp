@@ -580,6 +580,23 @@ void ArrangementView::paint(juce::Graphics& g)
         g.fillPath(triangle);
     }
 
+    // Split-tool preview (UiDesign.md §8.1): a 1px warning-yellow line at the
+    // snapped split position, mirroring the playhead style — it hints exactly
+    // where a click would cut (the same snapTime the split action applies,
+    // so the preview always matches the actual split).
+    if (tool == Tool::Split && splitPreviewSample >= 0)
+    {
+        const float splitX = sampleToX(splitPreviewSample);
+        if (splitX >= 0 && splitX <= (float) content.getWidth())
+        {
+            g.setColour(MixotypeLookAndFeel::stateWarning);
+            g.fillRect(splitX - 0.5f, (float) rulerHeight, 1.0f, (float) content.getHeight());
+            juce::Path triangle;
+            triangle.addTriangle(splitX - 4.5f, 0, splitX + 4.5f, 0, splitX, 8.0f);
+            g.fillPath(triangle);
+        }
+    }
+
     // The bottom zoom strip is painted by ArrangementBottomBar (full window
     // width, laid out below this view by MainContent).
 

@@ -97,7 +97,15 @@ public:
     // clips are NOT interactive; Split = a left-click on a clip splits it at
     // the click (snapped). View-local state, not persisted.
     enum class Tool { Normal, Roam, Split };
-    void setTool(Tool t) { tool = t; repaint(); }
+    void setTool(Tool t)
+    {
+        tool = t;
+        // Leaving the Split tool hides its preview line (stale positions
+        // would otherwise linger until the next mouseMove).
+        if (t != Tool::Split)
+            splitPreviewSample = -1;
+        repaint();
+    }
     Tool getTool() const { return tool; }
 
     // Ruler timebase: bars (bar numbers + beat ticks) or time (mm:ss ticks).
@@ -383,6 +391,11 @@ private:
     // Mouse tool (see the public enum): Roam drags the view in 2D below the
     // ruler (the ruler keeps its own interactions).
     Tool tool = Tool::Normal;
+    // Split-tool preview line (UiDesign.md §8.1): the snapped sample a click
+    // would split at, -1 = hidden (tool inactive, mouse over the ruler or
+    // outside the view). Updated by mouseMove, painted like the playhead in
+    // warning yellow so the hint matches the actual cut position.
+    juce::int64 splitPreviewSample = -1;
     struct RoamState
     {
         float lastX = 0.0f;

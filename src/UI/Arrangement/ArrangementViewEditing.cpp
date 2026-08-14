@@ -515,6 +515,18 @@ void ArrangementView::mouseMove(const juce::MouseEvent& e)
     if (dragMode != DragMode::None)
         return;
 
+    // Split tool: the preview line follows the mouse below the ruler — the
+    // only place a click splits. It is snapped with the exact same snapTime
+    // as the split action (grid + playhead/clip edges), so the line shows
+    // precisely where the cut will land; over the ruler it hides (a click
+    // there seeks / edits the loop instead).
+    if (tool == Tool::Split)
+    {
+        splitPreviewSample = e.position.y >= rulerHeight
+            ? snapTime(juce::jmax<juce::int64>(0, xToSample((float) e.position.x)))
+            : -1;
+    }
+
     // Roam tool: the open-hand cursor hints the pan drag; no hover state
     // (clips are not interactive in this mode).
     if (tool == Tool::Roam)
@@ -564,6 +576,7 @@ void ArrangementView::mouseExit(const juce::MouseEvent&)
     fadeHoverTrack = -1;
     fadeHoverClip = -1;
     fadeHoverIn = false;
+    splitPreviewSample = -1;
     repaint();
 }
 

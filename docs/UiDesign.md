@@ -61,7 +61,7 @@
 | Token | 十六进制 | JUCE 常量 | 语义 |
 |-------|---------|-----------|------|
 | `--state-success` | `#00C853` | `stateSuccess` | 正常/就绪 |
-| `--state-warning` | `#FFB300` | `stateWarning` | 信号接近削波 |
+| `--state-warning` | `#FFB300` | `stateWarning` | 信号接近削波、**分割工具预览线**（§8.1） |
 | `--state-error` | `#FF5252` | `stateError` | 错误/**静音激活**、**播放头** |
 | `--state-solo` | `#FFD740` | `stateSolo` | **独奏激活**（其上文字用 `#1A1A24` 深色保证对比） |
 | `--state-bypass` | `#FF8A65` | `stateBypass` | **插件旁路激活** |
@@ -611,7 +611,7 @@ Pan 示数行 20px
 - Snap：标签（内容自适应宽度）+ 下拉 84px
 - Follow：图示按钮 `→|`（右向箭头 + 竖线，画布 11×12 填充），**24×24px 方形 toggle**（激活 `--accent`、`--text-on-accent`），悬停提示 "Follow Playhead"
 
-**鼠标工具**（`ToolModule`，`src/UI/Common/ClipToolbarModule.h/cpp`）——**Select / Pan / Split Tool** 三个 **24×24px 方形互斥 toggle 按钮**（4px 间距，总宽 80px；图标源件 normal.svg/pan.svg，Split Tool 复用剪刀 cut.svg；悬停提示 "Select Tool"/"Pan Tool"/"Split Tool"）。激活态 `--accent` 底 + `--text-on-accent`；当前工具是编排视图状态的 **30Hz 投影**（三键互斥高亮），点击经 MainContent 写入 `ArrangementView::Tool`。工具语义（见 §8.1）：**Select = 默认交互**（选择/拖动/框选/菜单）；**Pan（漫游）= 标尺下方任意处左键拖拽二维平移视图**（水平 + 垂直滚动，手掌光标；ruler 保留跳转/循环交互，片段不参与任何交互——无选择/无拖动/无右键菜单）；**Split Tool = 左键点击片段在点击处分割**（受 Snap 吸附，一次撤销动作；不改变选择，右键仍走正常菜单）。
+**鼠标工具**（`ToolModule`，`src/UI/Common/ClipToolbarModule.h/cpp`）——**Select / Pan / Split Tool** 三个 **24×24px 方形互斥 toggle 按钮**（4px 间距，总宽 80px；图标源件 normal.svg/pan.svg，Split Tool 复用剪刀 cut.svg；悬停提示 "Select Tool"/"Pan Tool"/"Split Tool"）。激活态 `--accent` 底 + `--text-on-accent`；当前工具是编排视图状态的 **30Hz 投影**（三键互斥高亮），点击经 MainContent 写入 `ArrangementView::Tool`。工具语义（见 §8.1）：**Select = 默认交互**（选择/拖动/框选/菜单）；**Pan（漫游）= 标尺下方任意处左键拖拽二维平移视图**（水平 + 垂直滚动，手掌光标；ruler 保留跳转/循环交互，片段不参与任何交互——无选择/无拖动/无右键菜单）；**Split Tool = 左键点击片段在点击处分割**（受 Snap 吸附，一次撤销动作；不改变选择，右键仍走正常菜单）；**Split Tool 激活时编排视图跟随鼠标显示黄色分割预览线**（§8.1，标尺下方，受同一 Snap 影响——指示实际分割落点）。
 
 **片段处理**（`ClipProcessModule`，同文件）——**Normalize / Reverse / Time Stretch / Pitch Shift / Crossfade** 五个同规格图标按钮（源件 normalize/reverse/stretch/pitch/crossfade.svg；悬停提示 "Normalize..."/"Reverse"/"Time Stretch..."/"Pitch Shift..."/"Create Crossfade"）。**Reverse 为 toggle**（主选中已反向时高亮）；无选中时全部禁用，**Crossfade 仅主选中片段同轨存在重叠片段时可用**；Normalize/Stretch/Pitch Shift 点击弹数值框（复用值编辑器，作用于整个多选，一次撤销动作）。模块总宽 136px（5×24 + 4×4）。
 
@@ -730,6 +730,7 @@ Audio / Group / FX 三种可创建轨道类型（`Track::Type`）各配一个 **
 | Lane 循环区 | `--accent` 6% 填充 + 50% 边界线；**loop 停用时同标尺换 `--text-tertiary`** |
 | 循环区交互 | 全部发生在**标尺**：单击 = 跳转播放头、拖拽 = 新建循环区（创建后自动激活 loop）、**拖拽既有范围任一边界线 = 单独调整该边**（受 Snap 吸附，拖拽越过另一边时夹取为 1 采样不翻转；悬停边界线（±5px）显示左右调整光标）、右键 = 清除循环（停用 loop，范围保留） |
 | 播放头 | **1px `--state-error`** + 顶部 9×8 三角帽（状态红，非主题色） |
+| 分割预览线 | **Split Tool 激活时**（§6.8）标尺下方跟随鼠标的 **1px `--state-warning`** 竖线 + 顶部 9×8 三角帽（与播放头同构，警示黄区别于播放头红）；**位置 = 分割实际落点**——与分割动作共用同一 `snapTime`（网格 + 播放头/片段边缘磁吸），落点吸附时预览线同步跳变；鼠标在标尺上/离开视图时隐藏 |
 | 自动化包络线 | 轨道色派生（`automationLine`，§8.6）80%、1.5px，**折线**（控制点间直线段；首末点外水平延伸）。**音量类参数**（轨道 `volume`、`send:<i>:volume`）**Y 轴为 dB 对数刻度**（与推子同一映射，见 §8.2）：0 dB 落在 lane 可用区 3/4 处，越靠 0 dB 越精细；**其余参数**（pan/mute/插件参数/发送静音）**Y 轴线性**（值 0..1 直映射）。播放应用与显示一致：音量在 dB 刻度空间插值，其余线性插值（见 Architecture.md §4.5） |
 | 自动化点 | 6px 圆形、轨道色派生（`automationLine`，§8.6）填充 + 1px `--text-primary` 描边；悬停 8px、轨道色亮化 8% |
 | 自动化基线（无点时） | 轨道色派生（`automationLine`，§8.6）35% 虚线（4-4 间距）；位于**参数当前值**处（推子/pan/插件参数/发送电平实时读取，换算见 Architecture.md §4.5 的 `automationParamCurrentValue`）——音量类参数即当前增益的 dB 位置，其余参数即当前归一化值；**曲线初始值随当前设定，而非默认 0.5** |
@@ -938,7 +939,7 @@ DAW 中 BPM、播放位置、采样率等数值频繁需要列对齐，等宽字
 
 ### 10.6 功能色语义化
 
-功能状态色（§2.3）严格承载语义，不做装饰用途：红=静音/错误/播放头、黄=独奏、橙=插件旁路、紫=选中/激活。
+功能状态色（§2.3）严格承载语义，不做装饰用途：红=静音/错误/播放头、黄=独奏、琥珀=分割预览、橙=插件旁路、紫=选中/激活。
 
 ### 10.7 文字渲染
 
