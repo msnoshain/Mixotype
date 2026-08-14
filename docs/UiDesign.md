@@ -449,7 +449,7 @@
 ┌─────────────────────────────────────────────────────────────┐
 │ Menu Bar                                                      │
 ├─────────────────────────────────────────────────────────────┤
-│ Tool Bar (Timebase | Time Sig | Snap | Follow | Tool ▮▮▮ | Clip Edit ▮▮ | Clip Process ▮▮▮▮▮) │
+│ Tool Bar (Timebase | Time Sig | Snap | Follow | Tool ▮▮▮ | Clip Process ▮▮▮▮▮) │
 ├──────────────┬──────────────────────────────┬───────────────┤
 │ Track Panel  │    Arrangement View          │ Plugin Browser│
 │ (可拖拽宽度)  │    (双向拉伸)                  │ (可拖拽宽度)  │
@@ -600,24 +600,24 @@ Pan 示数行 20px
 
 **容器 + 模块模型**：工具栏基于 JUCE `juce::Toolbar` 标准体系（而非自研组件——按功能模块划分、可拖动、可单独隐藏/显示，JUCE 原生具备全部所需行为）——模块经 `ToolBarFactory`（`juce::ToolbarItemFactory` 子类，`src/UI/Common/`）按 itemId 注册（`getAllToolbarItemIds`/`getDefaultItemSet`/`createItem`）；模块是 `ToolbarItemComponent` 子类（`isBeingUsedAsAButton = false`，模块整体不是按钮，内部控件各自交互）。模块的**拖拽重排 / 单独显示隐藏 / 恢复默认**经 JUCE 内置定制对话框提供（`Toolbar::showCustomisationDialog`，工具栏上右键触发）；布局持久化可经 `Toolbar::toString()`/`restoreFromString()`。
 
-单行、左对齐，总高 36px（`toolBarHeight`），控件 24px 高、垂直居中（上下各 6px 边距）。模块总宽 = 内部控件宽 + 组间距 24px（`--space-6`）之和（JUCE Toolbar item 为无间距相邻布局）。
+单行、左对齐，总高 36px（`toolBarHeight`），控件 24px 高、垂直居中（上下各 6px 边距）。模块总宽 = 内部控件宽 + 组间距 24px（`--space-6`）之和（JUCE Toolbar item 为无间距相邻布局）。**模块之间以竖线分隔**（自绘 `ToolbarModuleSeparator` toolbar item：8px 宽、**1px 竖线**（`--border-default`，比 `--divider` 更亮、在面板底上清晰可读）、竖线垂直居中于控件 24px 高度区（上下各 6px）、与相邻控件各留约 4px 边距；分隔条作为普通 toolbar item 参与布局，定制对话框中可拖拽/移除。不使用 JUCE 内置 `separatorBarId`——其亚像素宽度竖线在面板底上几乎不可见）。
 
-当前模块——**时间轴设置**（`TimeAxisModule`，`src/UI/Common/TimeAxisModule.h/cpp`；30Hz Timer 轮询引擎拍号、Follow 与编排视图时基状态，控件是引擎/视图状态的投影）：
+**文字与按钮一律左对齐**（模块内容从左端排列、无居中/右对齐）；**标签宽度随文字内容自适应**（文字自然宽度 + 标签边框，非固定宽度）——翻译文本在不同语言下长度不同，按内容定宽保证换语言时布局紧凑、无空隙、不截断，控件位置随语言自然变化。
 
-- Timebase：标签 70px + 下拉 64px（**Bars / Time**——编排视图标尺的固定时基，切换即改标尺显示，见 §8.1）
-- Time Sig：标签 70px + 分子下拉 40px + "/" 10px + 分母下拉 40px
-- Snap：标签 40px + 下拉 84px
+当前模块——**时间轴设置**（`TimeAxisModule`，`src/UI/Common/TimeAxisModule.h/cpp`；30Hz Timer 轮询引擎拍号、Follow 与编排视图时基状态，控件是引擎/视图状态的投影；语言切换后经 `refreshTexts` 重算模块宽度并请求工具栏重排）：
+
+- Timebase：标签（内容自适应宽度）+ 下拉 64px（**Bars / Time**——编排视图标尺的固定时基，切换即改标尺显示，见 §8.1）
+- Time Sig：标签（内容自适应宽度）+ 分子下拉 40px + "/"（内容自适应宽度）+ 分母下拉 40px
+- Snap：标签（内容自适应宽度）+ 下拉 84px
 - Follow：图示按钮 `→|`（右向箭头 + 竖线，画布 11×12 填充），**24×24px 方形 toggle**（激活 `--accent`、`--text-on-accent`），悬停提示 "Follow Playhead"
 
 **鼠标工具**（`ToolModule`，`src/UI/Common/ClipToolbarModule.h/cpp`）——**Select / Pan / Split Tool** 三个 **24×24px 方形互斥 toggle 按钮**（4px 间距，总宽 80px；图标源件 normal.svg/pan.svg，Split Tool 复用剪刀 cut.svg；悬停提示 "Select Tool"/"Pan Tool"/"Split Tool"）。激活态 `--accent` 底 + `--text-on-accent`；当前工具是编排视图状态的 **30Hz 投影**（三键互斥高亮），点击经 MainContent 写入 `ArrangementView::Tool`。工具语义（见 §8.1）：**Select = 默认交互**（选择/拖动/框选/菜单）；**Pan（漫游）= 标尺下方任意处左键拖拽二维平移视图**（水平 + 垂直滚动，手掌光标；ruler 保留跳转/循环交互，片段不参与任何交互——无选择/无拖动/无右键菜单）；**Split Tool = 左键点击片段在点击处分割**（受 Snap 吸附，一次撤销动作；不改变选择，右键仍走正常菜单）。
 
-**片段编辑**（`ClipEditModule`，同文件）——**Split / Mute** 两个 **24×24px 方形图标按钮**（4px 间距，总宽 52px；图标源件 split.svg/mute.svg；悬停提示 "Split at Playhead"/"Mute Clip"）。按钮风格同 Follow（surface 底 + `--text-secondary` 图标；hover/按下 `--hover`/`--active`；**Mute 为 toggle**——主选中片段已静音时 `--accent` 底 + `--text-on-accent` 图标）。**可用性由 30Hz 投影驱动**：无选中片段时全部禁用；禁用态 = surface 底 + `--text-tertiary` 45% 图标。
-
 **片段处理**（`ClipProcessModule`，同文件）——**Normalize / Reverse / Time Stretch / Pitch Shift / Crossfade** 五个同规格图标按钮（源件 normalize/reverse/stretch/pitch/crossfade.svg；悬停提示 "Normalize..."/"Reverse"/"Time Stretch..."/"Pitch Shift..."/"Create Crossfade"）。**Reverse 为 toggle**（主选中已反向时高亮）；无选中时全部禁用，**Crossfade 仅主选中片段同轨存在重叠片段时可用**；Normalize/Stretch/Pitch Shift 点击弹数值框（复用值编辑器，作用于整个多选，一次撤销动作）。模块总宽 136px（5×24 + 4×4）。
 
-两个模块的操作语义：作用于**整个多选集合**（与右键菜单一致），参数类操作批量应用、一个撤销动作；Mute/Reverse toggle 状态以主选中片段为准（30Hz 投影，RPC/撤销改状态后按钮即时跟随）。
+操作语义：作用于**整个多选集合**（与右键菜单一致），参数类操作批量应用、一个撤销动作；Reverse toggle 状态以主选中片段为准（30Hz 投影，RPC/撤销改状态后按钮即时跟随）。
 
-新模块接入：在 `ToolBarFactory::ItemIds` 注册 ID → `createItem` 补分支 → 模块为 `ToolbarItemComponent` 子类（固定宽度经 `getToolbarItemSizes` 返回，内容布局在 `contentAreaChanged` 中实现）。
+新模块接入：在 `ToolBarFactory::ItemIds` 注册 ID → `createItem` 补分支 → 模块为 `ToolbarItemComponent` 子类（宽度经 `getToolbarItemSizes` 返回，内容布局在 `contentAreaChanged` 中实现）；需要模块间竖线时在 `getAllToolbarItemIds`/`getDefaultItemSet` 中插入 `moduleSeparator`。
 
 ### 6.9 Transport Bar 内部
 
@@ -867,6 +867,7 @@ juce::Font getMenuBarFont(...)          // 等宽 15px
 // 工具栏（§6.8）
 void paintToolbarBackground(...)        // 面板底 + 底部 1px 分割线（与菜单栏同构）
 void paintToolbarButtonBackground(...)  // 空实现——模块整体非按钮（isBeingUsedAsAButton=false），控件各自绘制状态背景
+// 模块间分隔条为自绘 ToolbarModuleSeparator（8px item、1px --border-default 竖线、上下各 6px 内缩）
 
 // 字体（§3）
 juce::Font getTextButtonFont(...)       // 按文字分派 14/15px

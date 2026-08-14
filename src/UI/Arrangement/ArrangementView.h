@@ -214,16 +214,12 @@ public:
     // multi-selection (one undo step per invocation) and reuse the value
     // editor for parameter input.
     int getSelectedClipCount() const { return (int) selectedClips.size(); }
-    // The primary selection's mute state (the Mute button's toggle highlight).
-    bool isPrimaryClipMuted() const;
     // The primary selection's reversed state (the Reverse button's toggle
     // highlight).
     bool isPrimaryClipReversed() const;
     // Whether the primary selection overlaps another clip on its track (the
     // Crossfade button's enable state).
     bool hasCrossfadeCandidate() const;
-    void toolbarSplitAtPlayhead();
-    void toolbarToggleMuted();
     void toolbarToggleReversed();
     void toolbarNormalize();
     void toolbarStretch();

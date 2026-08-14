@@ -105,9 +105,9 @@ src/
 │   ├── UiHelpers.h               # 共享 UI 辅助：菜单跟随鼠标锚点、清整条自动化曲线、自动化参数 UI 显示名翻译（translateAutomationParamName）
 │   ├── TextRefreshable.h         # 语言切换刷新接口（refreshTexts 虚接口 + refreshAllTexts 全窗口走查；长驻组件实现接口重设静态文本，见 I18n.md）
 │   ├── Common/                   # 公用控件（跨域通用组件放此处）
-│   │   ├── ToolBarFactory.h/cpp  # 工具栏模块工厂（juce::ToolbarItemFactory 子类：模块注册表 + createItem，见 §1.1）
+│   │   ├── ToolBarFactory.h/cpp  # 工具栏模块工厂（juce::ToolbarItemFactory 子类：模块注册表 + createItem + 自绘模块分隔条 ToolbarModuleSeparator，见 §1.1）
 │   │   ├── TimeAxisModule.h/cpp  # 时间轴设置模块（juce::ToolbarItemComponent 子类：拍号/Snap/Follow，30Hz 轮询引擎）
-│   │   └── ClipToolbarModule.h/cpp  # 片段工具栏模块（ToolModule 三键鼠标工具切换 Select/Pan/Split；ClipEditModule：分割/静音；ClipProcessModule 五按钮：归一化/反向/伸缩/移调/交叉淡化；图标按钮 24×24、30Hz 投影状态）
+│   │   └── ClipToolbarModule.h/cpp  # 片段工具栏模块（ToolModule 三键鼠标工具切换 Select/Pan/Split；ClipProcessModule 五按钮：归一化/反向/伸缩/移调/交叉淡化；图标按钮 24×24、30Hz 投影状态）
 │   ├── Windows/                  # 独立窗体
 │   │   ├── ChromeWindowBase.h/cpp # 自定义风格窗体共享行为基类：非原生标题栏 DocumentWindow（标题栏拖动协调 + 关闭按钮常驻可用 + 自绘 1px 边框；纯 JUCE，规格 UiDesign.md §5.13）
 │   │   ├── ChromeWindow.h/cpp    # 自定义风格窗体：26px 细标题栏 + 产品图标 + 品牌字 + 关闭按钮（ChromeWindowBase 子类，规格 UiDesign.md §5.13）

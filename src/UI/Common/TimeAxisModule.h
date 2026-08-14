@@ -56,6 +56,11 @@ public:
     void refreshTexts() override;
 
 private:
+    // Current total module width: fixed control widths + the labels' natural
+    // widths (which follow the translated texts), so the module adapts to the
+    // active language while staying left-aligned.
+    int currentModuleWidth() const;
+
     Engine& engine;
     ProjectManager& projectManager;
     std::function<void(int)> onSnapChanged;

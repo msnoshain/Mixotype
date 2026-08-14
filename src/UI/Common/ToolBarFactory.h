@@ -18,10 +18,10 @@ public:
     // separator/spacer/flexible-spacer)
     enum ItemIds
     {
-        timeAxisModule = 1,      // timeline settings (Time Sig / Snap / Follow, TimeAxisModule)
-        toolModule = 2,          // mouse tool switch (Normal / Roam / Split, ToolModule)
-        clipEditModule = 3,      // clip split + mute (ClipEditModule)
-        clipProcessModule = 4,   // clip offline processing (ClipProcessModule)
+        timeAxisModule = 1,     // timeline settings (Time Sig / Snap / Follow, TimeAxisModule)
+        toolModule = 2,         // mouse tool switch (Normal / Roam / Split, ToolModule)
+        clipProcessModule = 3,  // clip offline processing (ClipProcessModule)
+        moduleSeparator = 4,    // 1px divider line between modules (ToolbarModuleSeparator)
         // append further modules here
     };
 
@@ -46,11 +46,8 @@ public:
     // Clip toolbar modules: selection queries + action callbacks (all
     // forwarded to ArrangementView, UiDesign.md §6.8).
     std::function<int()> queryClipSelectionCount;
-    std::function<bool()> queryClipPrimaryMuted;
     std::function<bool()> queryClipPrimaryReversed;
     std::function<bool()> queryClipCanCrossfade;
-    std::function<void()> onClipSplit;
-    std::function<void()> onClipToggleMuted;
     std::function<void()> onClipNormalize;
     std::function<void()> onClipToggleReverse;
     std::function<void()> onClipStretch;

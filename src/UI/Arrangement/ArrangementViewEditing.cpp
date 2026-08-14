@@ -1,4 +1,4 @@
-﻿// Editing half of the arrangement view: mouse/keyboard/file-drop interaction
+// Editing half of the arrangement view: mouse/keyboard/file-drop interaction
 // dispatch, clip editing (drag/trim/menu/value editors) and audio import.
 // Split out of ArrangementView.cpp so the view's core file stays focused on
 // state, layout and rendering.
@@ -1067,14 +1067,6 @@ void ArrangementView::pasteClipboard()
 // Clip toolbar actions (UiDesign.md 搂6.8): the toolbar modules' queries and
 // batch operations. All of them act on the whole multi-selection.
 
-bool ArrangementView::isPrimaryClipMuted() const
-{
-    if (selectedClip.trackId < 0)
-        return false;
-    Clip c;
-    return getClip(selectedClip.trackId, selectedClip.clipIndex, c) && c.muted;
-}
-
 bool ArrangementView::isPrimaryClipReversed() const
 {
     if (selectedClip.trackId < 0)
@@ -1103,22 +1095,6 @@ bool ArrangementView::hasCrossfadeCandidate() const
             found = true;
     });
     return found;
-}
-
-void ArrangementView::toolbarSplitAtPlayhead()
-{
-    if (selectedClips.empty())
-        return;
-    splitSelectedAtPlayhead(selectedClip.trackId, selectedClip.clipIndex,
-                            selectedClips.size() > 1);
-}
-
-void ArrangementView::toolbarToggleMuted()
-{
-    if (selectedClips.empty())
-        return;
-    toggleMutedForSelection(selectedClip.trackId, selectedClip.clipIndex,
-                            selectedClips.size() > 1);
 }
 
 void ArrangementView::toolbarToggleReversed()

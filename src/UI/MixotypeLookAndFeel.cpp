@@ -230,11 +230,12 @@ MixotypeLookAndFeel::MixotypeLookAndFeel()
     setColour(juce::ComboBox::backgroundColourId, surfaceColour);
     setColour(juce::ComboBox::outlineColourId, borderColour);
 
-    // Toolbar (§6.8): panel background + divider colour (paintToolbarBackground does the
-    // actual drawing; the colour IDs are there for built-in components like the
-    // customisation dialog to look up)
+    // Toolbar (§6.8): panel background (paintToolbarBackground does the actual
+    // drawing; the colour ID is there for built-in components like the
+    // customisation dialog to look up). Module separators are drawn by
+    // ToolbarModuleSeparator directly in --border-default (not via JUCE's
+    // separatorBarId — that one is sub-pixel and barely visible).
     setColour(juce::Toolbar::backgroundColourId, panelColour);
-    setColour(juce::Toolbar::separatorColourId, dividerColour);
 
     // Popups (§5.3 drop-down menus): elevated background, selected item accent-muted
     setColour(juce::PopupMenu::backgroundColourId, elevatedColour);

@@ -4,15 +4,10 @@
 
 namespace
 {
-    // Module width = sum of control widths + group spacings (UiDesign.md §6.8 sizes; JUCE
-    // Toolbar lays items out adjacent without gaps, so the total width is what
-    // getToolbarItemSizes returns)
-    constexpr int labelTimebaseW = 70; // "Timebase" (scales with the enlarged font sizes)
+    // Fixed control widths (UiDesign.md §6.8 sizes; JUCE Toolbar lays items out adjacent
+    // without gaps, so the total module width is what getToolbarItemSizes returns)
     constexpr int comboTimebaseW = 64; // Bars/Time drop-down
-    constexpr int labelSigW = 70;    // "Time Sig" (scales with the enlarged font sizes)
     constexpr int comboSmallW = 40;  // numerator/denominator drop-downs
-    constexpr int slashW = 10;       // "/"
-    constexpr int labelSnapW = 40;   // "Snap"
     constexpr int comboSnapW = 84;   // Snap drop-down
     constexpr int snapNoneItemId = -1; // "<None>" item id (0 is dropped by JUCE ComboBox)
     constexpr int controlH = 24;     // controls uniformly 24px tall, vertically centred (6px padding top and bottom)
@@ -20,13 +15,15 @@ namespace
     constexpr int barsItemId = 1;    // timebase combo: bars mode
     constexpr int timeItemId = 2;    // timebase combo: time mode
 
-    constexpr int moduleWidth = labelTimebaseW + comboTimebaseW
-                                + MixotypeLookAndFeel::space6
-                                + labelSigW + comboSmallW + slashW + comboSmallW
-                                + MixotypeLookAndFeel::space6
-                                + labelSnapW + comboSnapW
-                                + MixotypeLookAndFeel::space6
-                                + followW; // 70+64+24+70+40+10+40+24+40+84+24+24 = 514
+    // Natural label width: the text at the label's own font plus the label's left/right
+    // border. Labels are sized by their content instead of fixed widths — translated texts
+    // have different lengths per language, and sizing the box to the text keeps every
+    // control packed and left-aligned with no dead gap or truncation (UiDesign.md §6.8).
+    int labelWidth(const juce::Label& label)
+    {
+        return juce::GlyphArrangement::getStringWidthInt(label.getFont(), label.getText())
+               + label.getBorderSize().getLeftAndRight();
+    }
 }
 
 TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
@@ -184,15 +181,22 @@ void TimeAxisModule::refreshTexts()
     snapCombo.addItem("1/2", 2);
     snapCombo.addItem(juce::translate("Bar"), 1);
     snapCombo.setSelectedId(snapId, juce::dontSendNotification);
+
+    // The label widths follow the translated texts, so the module's total
+    // width (and the toolbar layout) changed — ask the toolbar to re-query
+    // the item sizes (Toolbar::resized re-runs the layout).
+    if (auto* parent = getParentComponent())
+        parent->resized();
 }
 
 bool TimeAxisModule::getToolbarItemSizes(int, bool, int& preferredSize, int& minSize, int& maxSize)
 {
-    // Fixed-width module (contents are a row of ordered controls; not compressible or
-    // stretchable)
-    preferredSize = moduleWidth;
-    minSize = moduleWidth;
-    maxSize = moduleWidth;
+    // Not compressible or stretchable: the module takes exactly the width its
+    // contents need. The width is re-computed from the current label texts,
+    // so a language switch changes it — the toolbar re-queries on resized().
+    preferredSize = currentModuleWidth();
+    minSize = currentModuleWidth();
+    maxSize = currentModuleWidth();
     return true;
 }
 
@@ -217,19 +221,32 @@ void TimeAxisModule::contentAreaChanged(const juce::Rectangle<int>&)
         return rect;
     };
 
-    // Timebase | Time Sig | Snap | Follow
-    timebaseLabel.setBounds(r2.removeFromLeft(labelTimebaseW)); // "Timebase" (scales with the enlarged font sizes)
+    // Timebase | Time Sig | Snap | Follow — labels take their natural width
+    // (text + border), so every group hugs the left with no dead gap
+    // (UiDesign.md §6.8).
+    timebaseLabel.setBounds(r2.removeFromLeft(labelWidth(timebaseLabel))); // "Timebase" (scales with the enlarged font sizes)
     timebaseCombo.setBounds(ctrlRect(comboTimebaseW));
     r2.removeFromLeft(MixotypeLookAndFeel::space6);
-    sigNumLabel.setBounds(r2.removeFromLeft(labelSigW)); // "Time Sig" at 14px ≈ 67px (scales with the enlarged font sizes)
-    sigNumCombo.setBounds(ctrlRect(comboSmallW));        // prototype .sig-select 36px
-    sigDenLabel.setBounds(r2.removeFromLeft(slashW));
+    sigNumLabel.setBounds(r2.removeFromLeft(labelWidth(sigNumLabel))); // "Time Sig" (scales with the enlarged font sizes)
+    sigNumCombo.setBounds(ctrlRect(comboSmallW));                      // prototype .sig-select 36px
+    sigDenLabel.setBounds(r2.removeFromLeft(labelWidth(sigDenLabel)));
     sigDenCombo.setBounds(ctrlRect(comboSmallW));
     r2.removeFromLeft(MixotypeLookAndFeel::space6);
-    snapLabel.setBounds(r2.removeFromLeft(labelSnapW)); // "Snap" (scales with the enlarged font sizes)
+    snapLabel.setBounds(r2.removeFromLeft(labelWidth(snapLabel))); // "Snap" (scales with the enlarged font sizes)
     snapCombo.setBounds(ctrlRect(comboSnapW));
     r2.removeFromLeft(MixotypeLookAndFeel::space6);
     followBtn.setBounds(ctrlRect(followW)); // square (1:1)
+}
+
+int TimeAxisModule::currentModuleWidth() const
+{
+    return labelWidth(timebaseLabel) + comboTimebaseW
+           + MixotypeLookAndFeel::space6
+           + labelWidth(sigNumLabel) + comboSmallW + labelWidth(sigDenLabel) + comboSmallW
+           + MixotypeLookAndFeel::space6
+           + labelWidth(snapLabel) + comboSnapW
+           + MixotypeLookAndFeel::space6
+           + followW;
 }
 
 void TimeAxisModule::timerCallback()

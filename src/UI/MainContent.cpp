@@ -231,14 +231,10 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
     // for the parameter-carrying ones).
     toolBarFactory.queryClipSelectionCount =
         [this] { return arrangementView.getSelectedClipCount(); };
-    toolBarFactory.queryClipPrimaryMuted =
-        [this] { return arrangementView.isPrimaryClipMuted(); };
     toolBarFactory.queryClipPrimaryReversed =
         [this] { return arrangementView.isPrimaryClipReversed(); };
     toolBarFactory.queryClipCanCrossfade =
         [this] { return arrangementView.hasCrossfadeCandidate(); };
-    toolBarFactory.onClipSplit = [this] { arrangementView.toolbarSplitAtPlayhead(); };
-    toolBarFactory.onClipToggleMuted = [this] { arrangementView.toolbarToggleMuted(); };
     toolBarFactory.onClipNormalize = [this] { arrangementView.toolbarNormalize(); };
     toolBarFactory.onClipToggleReverse = [this] { arrangementView.toolbarToggleReversed(); };
     toolBarFactory.onClipStretch = [this] { arrangementView.toolbarStretch(); };

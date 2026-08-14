@@ -9,7 +9,6 @@ namespace
     constexpr int buttonGap = 4;  // inter-button gap inside a module
 
     // Module width = n buttons + (n-1) gaps.
-    constexpr int editModuleWidth = 2 * buttonW + 1 * buttonGap;    // 52
     constexpr int processModuleWidth = 5 * buttonW + 4 * buttonGap; // 136
     constexpr int toolModuleWidth = 3 * buttonW + 2 * buttonGap;    // 80
 
@@ -26,67 +25,6 @@ namespace
             x += buttonW + buttonGap;
         }
     }
-}
-
-//==============================================================================
-// ClipEditModule
-
-ClipEditModule::ClipEditModule(int itemId,
-                               std::function<int()> querySelectionCount_,
-                               std::function<bool()> queryPrimaryMuted_,
-                               std::function<void()> onSplit,
-                               std::function<void()> onToggleMuted)
-    : juce::ToolbarItemComponent(itemId, juce::translate("Clip Edit"), false),
-      querySelectionCount(std::move(querySelectionCount_)),
-      queryPrimaryMuted(std::move(queryPrimaryMuted_))
-{
-    splitBtn.setTooltip(juce::translate("Split at Playhead"));
-    muteBtn.setTooltip(juce::translate("Mute Clip"));
-
-    splitBtn.onClick = std::move(onSplit);
-    muteBtn.onClick = std::move(onToggleMuted);
-
-    addAndMakeVisible(splitBtn);
-    addAndMakeVisible(muteBtn);
-
-    startTimerHz(30);
-}
-
-ClipEditModule::~ClipEditModule() { stopTimer(); }
-
-bool ClipEditModule::getToolbarItemSizes(int, bool, int& preferredSize, int& minSize, int& maxSize)
-{
-    preferredSize = editModuleWidth;
-    minSize = editModuleWidth;
-    maxSize = editModuleWidth;
-    return true;
-}
-
-void ClipEditModule::paintButtonArea(juce::Graphics&, int, int, bool, bool)
-{
-    // All visuals come from the inner buttons.
-}
-
-void ClipEditModule::contentAreaChanged(const juce::Rectangle<int>&)
-{
-    // Layout from the full module area (the content-area inset only affects
-    // paintButtonArea's clipping; same convention as TimeAxisModule).
-    juce::Component* const buttons[] = { &splitBtn, &muteBtn };
-    layoutButtons(*this, buttons, 2, getLocalBounds());
-}
-
-void ClipEditModule::timerCallback()
-{
-    // Skip the per-tick sync while a window drag runs in the message loop
-    // (same policy as TimeAxisModule).
-    if (ChromeWindow::isAnyWindowBeingDragged())
-        return;
-
-    const bool hasSelection = querySelectionCount && querySelectionCount() > 0;
-    splitBtn.setEnabled(hasSelection);
-    muteBtn.setEnabled(hasSelection);
-    if (queryPrimaryMuted)
-        muteBtn.setToggleState(queryPrimaryMuted(), juce::dontSendNotification);
 }
 
 //==============================================================================

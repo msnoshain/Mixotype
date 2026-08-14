@@ -50,41 +50,6 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ClipIconButton)
 };
 
-// Clip edit toolbar module (UiDesign.md §6.8): split / copy / cut / paste /
-// delete / mute — the arrangement's clipboard and selection operations on
-// icon buttons. The module is a ToolbarItemComponent (not a button itself);
-// drag-reorder / show-hide come from the standard JUCE toolbar mechanism.
-// A 30 Hz Timer projects the selection / clipboard state onto the buttons'
-// enable flags and the mute toggle (control state = engine/view state, not
-// a local copy).
-class ClipEditModule : public juce::ToolbarItemComponent,
-                       public juce::Timer
-{
-public:
-    ClipEditModule(int itemId,
-                   std::function<int()> querySelectionCount,
-                   std::function<bool()> queryPrimaryMuted,
-                   std::function<void()> onSplit,
-                   std::function<void()> onToggleMuted);
-    ~ClipEditModule() override;
-
-    bool getToolbarItemSizes(int toolbarThickness, bool isToolbarVertical,
-                             int& preferredSize, int& minSize, int& maxSize) override;
-    void paintButtonArea(juce::Graphics& g, int width, int height,
-                         bool isMouseOver, bool isMouseDown) override;
-    void contentAreaChanged(const juce::Rectangle<int>& newBounds) override;
-    void timerCallback() override;
-
-private:
-    std::function<int()> querySelectionCount;
-    std::function<bool()> queryPrimaryMuted;
-
-    ClipIconButton splitBtn{UiHelpers::ClipToolIcon::Split, {}};
-    ClipIconButton muteBtn{UiHelpers::ClipToolIcon::Mute, {}};
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ClipEditModule)
-};
-
 // Mouse tool module (UiDesign.md §6.8): Normal / Roam / Split — three
 // mutually-exclusive toggle buttons. The active tool is a 30 Hz projection
 // of the arrangement view's tool state; clicking forwards the tool change
