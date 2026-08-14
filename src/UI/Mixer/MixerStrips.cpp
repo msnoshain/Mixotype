@@ -12,6 +12,135 @@
 
 namespace
 {
+    // ---- Fader/meter dB scale (UiDesign.md §8.2) ----
+
+    // One mark on the fader's or the meter's scale: its position in the
+    // travel (0 bottom .. 1 top) plus an optional number label (nullptr
+    // draws a bare tick).
+    struct ScaleMark
+    {
+        float position;
+        const char* label;
+    };
+
+    // Scale tick position (0 bottom .. 1 top) for a dBFS value: the inverse
+    // of peakToMeterLevel's segments (same breakpoints -6/-12/-30/-60 dBFS
+    // at 0.90/0.80/0.25/0.0), so a tick sits exactly where the bar's fill
+    // tops out for that dBFS value.
+    constexpr float meterScalePosition(float dBfs)
+    {
+        constexpr float neg6Pos  = 0.90f;
+        constexpr float neg12Pos = 0.80f;
+        constexpr float neg30Pos = 0.25f;
+        if (dBfs >= -6.0f)
+            return neg6Pos + (dBfs + 6.0f) / 6.0f * (1.0f - neg6Pos);
+        if (dBfs >= -12.0f)
+            return neg12Pos + (dBfs + 12.0f) / 6.0f * (neg6Pos - neg12Pos);
+        if (dBfs >= -30.0f)
+            return neg30Pos + (dBfs + 30.0f) / 18.0f * (neg12Pos - neg30Pos);
+        return neg30Pos + (dBfs + 30.0f) / 30.0f * neg30Pos;
+    }
+
+    // Draws the marks top-down, hiding any that sits closer than minGapPx
+    // (of actual travel) to the previously DRAWN mark — a 13px label is
+    // ~17px tall, so adjacent labels would overlap at smaller gaps. A short
+    // travel therefore keeps only the spread-out values (0/-12/-24); a tall
+    // one shows all five. drawMark receives the pixel y relative to the
+    // travel's top.
+    template <typename MarkFn>
+    void drawAdaptiveMarks(juce::Graphics& g, float travelHeight, float minGapPx,
+                           const ScaleMark* marks, int count, MarkFn&& drawMark)
+    {
+        float lastY = -minGapPx; // guarantees the first mark (y grows downward)
+        for (int i = 0; i < count; ++i)
+        {
+            const float y = travelHeight * (1.0f - marks[i].position);
+            if (y - lastY < minGapPx)
+                continue; // too close to the previous kept mark: drop it
+            lastY = y;
+            drawMark(g, y, marks[i]);
+        }
+    }
+
+    // The fader's scale marks: 0/-3/-6/-12/-24 dB on the fader's own taper
+    // (gainToNormalized, GainConversions) — 0 dB at 3/4 of the travel, -12
+    // at 1/2, -24 at 1/4 (UiDesign.md §8.2).
+    const ScaleMark* faderScaleMarks(int& count)
+    {
+        static const ScaleMark marks[] =
+        {
+            { gainToNormalized(std::pow(10.0f, 0.0f / 20.0f)),    "0"   },
+            { gainToNormalized(std::pow(10.0f, -3.0f / 20.0f)),   "-3"  },
+            { gainToNormalized(std::pow(10.0f, -6.0f / 20.0f)),   "-6"  },
+            { gainToNormalized(std::pow(10.0f, -12.0f / 20.0f)),  "-12" },
+            { gainToNormalized(std::pow(10.0f, -24.0f / 20.0f)),  "-24" },
+        };
+        count = (int) juce::numElementsInArray(marks);
+        return marks;
+    }
+
+    // The meter's scale ticks: 0/-3/-6/-12/-24 dBFS (bare ticks, the
+    // numbers live on the fader side), positions from the meter's own
+    // mapping (UiDesign.md §8.2).
+    constexpr ScaleMark meterScaleMarks[] =
+    {
+        { meterScalePosition(0.0f),   nullptr },
+        { meterScalePosition(-3.0f),  nullptr },
+        { meterScalePosition(-6.0f),  nullptr },
+        { meterScalePosition(-12.0f), nullptr },
+        { meterScalePosition(-24.0f), nullptr },
+    };
+
+    // The fader's dB scale, drawn in the fader column left of the track
+    // line: numbers right-aligned 2px clear of the thumb's sweep, with a
+    // short tick pointing at the track line. Drawn UNDER the thumb in
+    // drawLinearSlider so a passing thumb covers the tick like a real
+    // console cap while the number stays visible beside it.
+    void drawFaderScale(juce::Graphics& g, juce::Rectangle<int> travel, float trackX)
+    {
+        // The scale sits RIGHT of the track line: numbers start 2px past
+        // the thumb's sweep (never occluded), a short tick spans from the
+        // line towards the number, drawn under the thumb so a passing thumb
+        // covers it like a real console cap.
+        const float thumbRight = trackX + MixotypeLookAndFeel::faderThumbWidth * 0.5f;
+        // Numbers are right-aligned into a column flush against the strip's
+        // right edge (2px margin), clear of the thumb's sweep; the tick
+        // keeps a fixed length pointing from the line towards the numbers.
+        const float labelLeft  = thumbRight + 2.0f;
+        const float labelRight = (float) travel.getRight() - 2.0f;
+        const float tickLeft   = trackX + 2.0f;
+        const float tickRight  = thumbRight + 2.0f;
+
+        // 12px mono (one step below the 13px auxiliary text; same size as
+        // the "Height" strip label, UiDesign.md §8.1) and the tertiary
+        // colour, dimmer than the readouts — the scale reads as quiet
+        // background furniture next to the fader.
+        g.setFont(MixotypeLookAndFeel::monoFont(12.0f));
+        // Resolve the marks array and its count as separate statements:
+        // argument evaluation order is unspecified in C++, so passing
+        // faderScaleMarks(markCount) and markCount in the same call could
+        // hand over the pre-call value (0) as the count.
+        int markCount = 0;
+        const ScaleMark* marks = faderScaleMarks(markCount);
+        drawAdaptiveMarks(g, (float) travel.getHeight(), MixotypeLookAndFeel::faderScaleMinGap,
+                          marks, markCount,
+                          [travel, tickLeft, tickRight, labelLeft, labelRight](juce::Graphics& gg,
+                                                                               float y, const ScaleMark& mark)
+                          {
+                              const float cy = (float) travel.getY() + y - 0.5f;
+                              gg.setColour(MixotypeLookAndFeel::textTertiary);
+                              gg.fillRect(tickLeft, cy, tickRight - tickLeft, 1.0f);
+                              if (mark.label != nullptr)
+                              {
+                                  gg.setColour(MixotypeLookAndFeel::textTertiary);
+                                  gg.drawText(mark.label,
+                                              juce::Rectangle<float>(labelLeft, cy - 8.0f,
+                                                                     labelRight - labelLeft, 16.0f),
+                                              juce::Justification::centredRight);
+                              }
+                          });
+    }
+
     // Shared peak-meter drawing for the track strips and the master strip.
     // meterRect is the full desired bar area (the strips pass the meter
     // column left of the fader - UiDesign.md §6.6). The meter is a vertical
@@ -72,6 +201,21 @@ namespace
             }
             g.fillRoundedRectangle(led, 1.0f);
         }
+
+        // Scale ticks at the meter's own dBFS positions (0/-3/-6/-12/-24,
+        // UiDesign.md §8.2): 1px lines across the bar, hidden top-down while
+        // they would visually merge (meterScaleMinGap). For a split stereo
+        // bar the halves are drawn back to back, so the two half-width ticks
+        // line up as one continuous line across the column.
+        g.setColour(MixotypeLookAndFeel::textTertiary);
+        drawAdaptiveMarks(g, (float) meterRect.getHeight(), MixotypeLookAndFeel::meterScaleMinGap,
+                          meterScaleMarks, (int) juce::numElementsInArray(meterScaleMarks),
+                          [meterRect](juce::Graphics& gg, float y, const ScaleMark&)
+                          {
+                              gg.fillRect((float) meterRect.getX(),
+                                          (float) meterRect.getY() + y - 0.5f,
+                                          (float) meterRect.getWidth(), 1.0f);
+                          });
     }
 
     // Peak hold with exponential decay; shared by both strip types.
@@ -169,6 +313,14 @@ namespace
                                          (float) y, faderLineWidth, (float) height);
             g.setColour(juce::Colours::white.withAlpha(0.9f));
             g.fillRoundedRectangle(track, 1.0f);
+
+            // dB scale (UiDesign.md §8.2): numbers at 0/-3/-6/-12/-24 dB on
+            // the fader's taper, drawn UNDER the thumb — a passing thumb
+            // covers the tick like a real console cap while the number stays
+            // visible left of it. Marks closer than faderScaleMinGap are
+            // hidden, so a short fader travel shows only the spread-out
+            // values (0/-12/-24).
+            drawFaderScale(g, juce::Rectangle<int>(x, y, width, height), track.getX());
 
             // Thumb: wide/low, real-fader proportions (§6.6).
             juce::Rectangle<float> thumb((float) x + (width - faderThumbWidth) * 0.5f,

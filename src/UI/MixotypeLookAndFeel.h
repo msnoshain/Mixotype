@@ -163,6 +163,13 @@ public:
     // §8.2). With the dB scale's reference points (-6 dB at 0.90 from the
     // bottom), 3.0 turns the strip red only from roughly -6 dBFS up.
     static constexpr float mixerMeterGradientPower = 3.0f;
+    // Fader/meter dB scale (UiDesign.md §8.2): a mark closer to the previous
+    // kept mark than these pixel gaps is hidden (a 13px label is ~17px tall,
+    // so adjacent labels would overlap; 1px ticks visually merge below
+    // ~10px). The travel adapts the shown set: short travel keeps only the
+    // spread-out values (0/-12/-24), tall travel shows all five.
+    static constexpr float faderScaleMinGap = 16.0f; // labels
+    static constexpr float meterScaleMinGap = 10.0f; // bare ticks
 
     // Track-type icon (UiDesign.md §7.5): 16px square glyph above the mixer
     // strips' name bars (16px also makes the strip's icon row height, §6.6).
