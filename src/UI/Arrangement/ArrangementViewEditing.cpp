@@ -239,10 +239,21 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
 
     // Empty lane area: select the lane's track and clear the clip selection
     // (no transport seek - seeking happens on the ruler, see the ruler
-    // branch above).
+    // branch above). The press also arms the marquee: dragging on empty
+    // space rubber-bands a box that selects every clip it touches; a plain
+    // click without a drag just leaves the cleared state.
     clickTrack(track->getId(), false);
     selectedClip = ClipSelection{};
     selectedClips.clear();
+    if (!e.mods.isRightButtonDown())
+    {
+        marquee = std::make_unique<MarqueeState>();
+        marquee->startSample = xToSample((float) e.position.x);
+        marquee->startLane = laneForY((float) e.position.y);
+        marquee->currentSample = marquee->startSample;
+        marquee->currentLane = marquee->startLane;
+        dragMode = DragMode::MarqueeSelect;
+    }
 }
 
 void ArrangementView::mouseDrag(const juce::MouseEvent& e)
@@ -297,6 +308,18 @@ void ArrangementView::mouseDrag(const juce::MouseEvent& e)
             updateAutomationDrag(e);
             return;
 
+        case DragMode::MarqueeSelect:
+            if (marquee != nullptr)
+            {
+                marquee->currentSample = xToSample((float) e.position.x);
+                marquee->currentLane = laneForY((float) e.position.y);
+                if (std::abs(e.position.x - sampleToX(marquee->startSample)) > 4
+                    || std::abs(e.position.y - laneTopY(marquee->startLane)) > 4)
+                    marquee->moved = true;
+                repaint();
+            }
+            return;
+
         default:
             return;
     }
@@ -324,6 +347,40 @@ void ArrangementView::mouseUp(const juce::MouseEvent& e)
     if (dragMode == DragMode::LoopResize)
     {
         loopDrag.reset();
+        dragMode = DragMode::None;
+        return;
+    }
+
+    if (dragMode == DragMode::MarqueeSelect && marquee != nullptr)
+    {
+        // A dragged box selects every clip it intersects, across all tracks
+        // (replaces the clip selection; the track selection from mouseDown
+        // stays). A click without a drag keeps the cleared selection.
+        if (marquee->moved)
+        {
+            const juce::int64 s1 = juce::jmin(marquee->startSample, marquee->currentSample);
+            const juce::int64 s2 = juce::jmax(marquee->startSample, marquee->currentSample);
+            const int lane1 = juce::jmin(marquee->startLane, marquee->currentLane);
+            const int lane2 = juce::jmax(marquee->startLane, marquee->currentLane);
+            const auto tracks = engine.getAllTracks();
+            selectedClips.clear();
+            for (int lane = lane1; lane <= lane2 && lane < (int) tracks.size(); ++lane)
+            {
+                auto* track = tracks[(size_t) lane];
+                if (track->getType() == Track::Type::Group
+                    || track->getType() == Track::Type::FX)
+                    continue; // no clips on buses
+                track->forEachClip([&](int i, const Clip& clip)
+                {
+                    if (clip.startTime + clip.length >= s1 && clip.startTime <= s2)
+                        selectedClips.push_back(ClipSelection{ track->getId(), i });
+                });
+            }
+            if (!selectedClips.empty())
+                selectedClip = selectedClips.back();
+            repaint();
+        }
+        marquee.reset();
         dragMode = DragMode::None;
         return;
     }
@@ -955,6 +1012,53 @@ void ArrangementView::showClipMenu(const juce::MouseEvent& e, int trackId, int c
         });
         addFadeMenuItem(menu, juce::translate("Fade In"), trackId, clipIndex, clip, true);
         addFadeMenuItem(menu, juce::translate("Fade Out"), trackId, clipIndex, clip, false);
+
+        // Fade shape submenu: applies to both fades of the clip (the
+        // drag handles keep the same shape; checked = current shape).
+        juce::PopupMenu shapeMenu;
+        const char* shapeNames[] = { "Linear", "Logarithmic", "Exponential", "Cosine" };
+        for (int s = 0; s < 4; ++s)
+        {
+            shapeMenu.addItem(juce::translate(shapeNames[s]), true, clip.fadeCurve == s,
+                              [this, trackId, clipIndex, s]
+                              { engine.setClipFadeCurveOnTrack(trackId, clipIndex, s); });
+        }
+        menu.addSubMenu(juce::translate("Fade Shape"), shapeMenu);
+
+        // Normalize: scale the clip so its peak reaches the target (the
+        // editor opens with -1 dBFS, the common loudness-safe default).
+        menu.addItem(juce::translate("Normalize..."), [this, trackId, clipIndex]
+        {
+            openClipValueEditor(juce::translate("Normalize (dBFS)"), -60.0, 0.0, -1.0,
+                [this, trackId, clipIndex](double v)
+                { engine.normalizeClipOnTrack(trackId, clipIndex, (float) v); });
+        });
+
+        // Crossfade: an overlapping clip on the same track makes the item
+        // appear; the pair fades out / in across the overlap.
+        auto* track = engine.getTrack(trackId);
+        if (track != nullptr)
+        {
+            const auto clipEnd = clip.startTime + clip.length;
+            int overlapIndex = -1;
+            track->forEachClip([&](int i, const Clip& other)
+            {
+                if (overlapIndex >= 0 || i == clipIndex)
+                    return;
+                if (other.startTime < clipEnd
+                    && other.startTime + other.length > clip.startTime)
+                    overlapIndex = i;
+            });
+            if (overlapIndex >= 0)
+            {
+                menu.addItem(juce::translate("Create Crossfade"),
+                             [this, trackId, clipIndex, overlapIndex]
+                             {
+                                 ProjectManager::UndoScope scope(projectManager);
+                                 engine.createCrossfadeOnTrack(trackId, clipIndex, overlapIndex);
+                             });
+            }
+        }
     }
     menu.addItem(juce::translate("Clear Fades"), [this, trackId, clipIndex]
     {

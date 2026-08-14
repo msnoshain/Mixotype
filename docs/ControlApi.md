@@ -75,7 +75,7 @@ Mixotype 面向 AI 自动混音：AI agent 通过实时控制接口像专业混�
 | `audio.*` | 主输出监听与电平 | ⑤ |
 | `system.*` | 环境：插件列表、音频设备、延迟 | ⑧ |
 
-**全方法速查**（✅ 已实现 **83 个**；△ 预留 2 个）：
+**全方法速查**（✅ 已实现 **86 个**；△ 预留 2 个）：
 
 | 域 | 方法 |
 |----|------|
@@ -83,7 +83,7 @@ Mixotype 面向 AI 自动混音：AI agent 通过实时控制接口像专业混�
 | `history.*` | ✅ undo / redo / canUndo / canRedo |
 | `transport.*` | ✅ play / stop / pause / setPosition / getPosition / setBPM / getBPM / setLoopRegion / setLoopEnabled / getLoopInfo / setTimeSignature / getTimeSignature / getInfo |
 | `track.*` | ✅ create / delete / getInfo / rename / setVolume / setPan / setMute / setSolo / setMode / setColor / getColors / setOutput / getLevels / list / addSend / removeSend / setSendTarget / getSends（含 volume/muted）/ setSendVolume / setSendPan / setSendMute / addPlugin / removePlugin |
-| `clip.*` | ✅ list / import / remove / move / resize / setLevel / setFades / setMuted / setReversed / split |
+| `clip.*` | ✅ list / import / remove / move / resize / setLevel / setFades / setMuted / setReversed / setFadeCurve / normalize / crossfade / split |
 | `plugin.*` | ✅ getParameters / setParameter / bypass / unbypass / list / setIndex |
 | `automation.*` | ✅ setPoint / getCurve / removePoint / clear / getParams / clearTrack |
 | `audio.*` | ✅ startMonitor / stopMonitor / getBufferStats / getMonitorInfo / getLevels　△ readBuffer |
@@ -376,7 +376,7 @@ def call(s, method, params=None, next_id=[0]):
 
 | 方法 | 参数 | 返回 | 状态 |
 |------|------|------|------|
-| `clip.list` | **`trackId`** | `[{index, filePath, start, length, level, fadeIn, fadeOut, muted, reversed}]`（`filePath` 为**工程内相对路径**（工程目录模式）或绝对路径（外部引用），与 `.mxp` 中保存一致） | ✅ |
+| `clip.list` | **`trackId`** | `[{index, filePath, start, length, level, fadeIn, fadeOut, muted, reversed, fadeCurve}]`（`filePath` 为**工程内相对路径**（工程目录模式）或绝对路径（外部引用），与 `.mxp` 中保存一致） | ✅ |
 | `clip.import` | **`trackId`**, **`filePath`** string, `startTime?` int64 默认 0, `level?` double 默认 1.0 | 新片段索引 | ✅ |
 | `clip.remove` | **`trackId`**, **`clipIndex`** | `true` | ✅ |
 | `clip.move` | **`trackId`**, **`clipIndex`**, **`startTime`** int64 | `true`（仅移动起点，长度不变） | ✅ |
@@ -385,6 +385,9 @@ def call(s, method, params=None, next_id=[0]):
 | `clip.setFades` | **`trackId`**, **`clipIndex`**, `fadeIn?` int64 默认 0, `fadeOut?` int64 默认 0 | `true`（线性淡化，采样点） | ✅ |
 | `clip.setMuted` | **`trackId`**, **`clipIndex`**, `muted?` bool 默认 true | `true`（片段静音，独立于轨道静音） | ✅ |
 | `clip.setReversed` | **`trackId`**, **`clipIndex`**, `reversed?` bool 默认 true | `true`（反向播放源音频） | ✅ |
+| `clip.setFadeCurve` | **`trackId`**, **`clipIndex`**, `curve?` int 默认 0 | `true`（淡化曲线形状：0=线性 1=对数 2=指数 3=余弦，作用于片段两个淡化；越界值钳制为线性） | ✅ |
+| `clip.normalize` | **`trackId`**, **`clipIndex`**, `targetDb?` double 默认 -1.0 | `true`（把片段峰值缩放到 `targetDb` dBFS——复制并缩放音频缓冲（源缓冲可能被其他片段共享，绝不原地修改），重建波形峰值缓存；骨架片段（音频未加载）返回 `-32003`） | ✅ |
+| `clip.crossfade` | **`trackId`**, **`clipIndexA`**, **`clipIndexB`** | `true`（两片段须在同一轨道且**重叠**：较早者淡出、较晚者淡入，各钳制到片段半长；不重叠返回 `-32003`） | ✅ |
 | `clip.split` | **`trackId`**, **`clipIndex`**, **`splitTime`** int64 | `{newClipIndex}`（`splitTime` 为时间轴采样位置，须严格位于片段内部；两段共享同一音频数据，新片段（后半段）索引 = 原索引 + 1） | ✅ |
 
 ```json

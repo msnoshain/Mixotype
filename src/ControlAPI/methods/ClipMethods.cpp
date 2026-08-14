@@ -39,6 +39,7 @@ namespace
                 c->setProperty("fadeOut", static_cast<juce::int64>(clip.fadeOutSamples));
                 c->setProperty("muted", clip.muted);
                 c->setProperty("reversed", clip.reversed);
+                c->setProperty("fadeCurve", clip.fadeCurve);
                 clipList.add(c.get());
             }
             return clipList;
@@ -253,6 +254,77 @@ namespace
         }
     };
 
+    class ClipSetFadeCurveMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            ctx.requireTrack(trackId);
+            if (!ctx.engine.setClipFadeCurveOnTrack(trackId, p.getInt("clipIndex", 0),
+                                                    p.getInt("curve", 0)))
+                throw RpcError(RpcErrorCode::clipNotFound, "Clip index out of range");
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",   ParamSchema::Type::Int, true},
+                {"clipIndex", ParamSchema::Type::Int, true},
+                {"curve",     ParamSchema::Type::Int, false}
+            };
+            return s;
+        }
+    };
+
+    class ClipNormalizeMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            ctx.requireTrack(trackId);
+            if (!ctx.engine.normalizeClipOnTrack(trackId, p.getInt("clipIndex", 0),
+                                                 static_cast<float>(p.getDouble("targetDb", -1.0))))
+                throw RpcError(RpcErrorCode::clipNotFound,
+                               "Clip not found or has no loaded audio");
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",   ParamSchema::Type::Int,    true},
+                {"clipIndex", ParamSchema::Type::Int,    true},
+                {"targetDb",  ParamSchema::Type::Double, false}
+            };
+            return s;
+        }
+    };
+
+    class ClipCrossfadeMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            ctx.requireTrack(trackId);
+            if (!ctx.engine.createCrossfadeOnTrack(trackId, p.getInt("clipIndexA", -1),
+                                                   p.getInt("clipIndexB", -1)))
+                throw RpcError(RpcErrorCode::clipNotFound,
+                               "Clips must overlap to crossfade");
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",    ParamSchema::Type::Int, true},
+                {"clipIndexA", ParamSchema::Type::Int, true},
+                {"clipIndexB", ParamSchema::Type::Int, true}
+            };
+            return s;
+        }
+    };
+
     class ClipSplitMethod final : public RpcMethod
     {
         juce::var execute(ExecutionContext& ctx, const Params& p) override
@@ -293,5 +365,8 @@ void registerClipMethods(MethodRegistry& registry)
     registry.add<ClipSetFadesMethod>("clip.setFades");
     registry.add<ClipSetMutedMethod>("clip.setMuted");
     registry.add<ClipSetReversedMethod>("clip.setReversed");
+    registry.add<ClipSetFadeCurveMethod>("clip.setFadeCurve");
+    registry.add<ClipNormalizeMethod>("clip.normalize");
+    registry.add<ClipCrossfadeMethod>("clip.crossfade");
     registry.add<ClipSplitMethod>("clip.split");
 }

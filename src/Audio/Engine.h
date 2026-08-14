@@ -168,6 +168,9 @@ public:
     bool setClipFadesOnTrack(int trackId, int index, int fadeInSamples, int fadeOutSamples);
     bool setClipMutedOnTrack(int trackId, int index, bool muted);
     bool setClipReversedOnTrack(int trackId, int index, bool reversed);
+    bool setClipFadeCurveOnTrack(int trackId, int index, int curve);
+    bool normalizeClipOnTrack(int trackId, int index, float targetDb);
+    bool createCrossfadeOnTrack(int trackId, int indexA, int indexB);
     // Splits the clip at splitTime (timeline sample position); returns the
     // new (second-half) clip's index, or -1 when the split is invalid.
     int splitClipOnTrack(int trackId, int index, juce::int64 splitTime);

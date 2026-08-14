@@ -332,6 +332,79 @@ bool Track::setClipReversed(int index, bool reversed, juce::int64 currentBlockCo
     }, currentBlockCount);
 }
 
+bool Track::setClipFadeCurve(int index, int curve, juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [curve](Clip& clip) -> bool
+    {
+        clip.fadeCurve = juce::jlimit(0, 3, curve);
+        return true;
+    }, currentBlockCount);
+}
+
+bool Track::normalizeClip(int index, float targetDb, juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [targetDb](Clip& clip) -> bool
+    {
+        if (clip.samples == nullptr)
+            return false; // skeleton: no audio to normalize yet
+
+        // Peak scan across every channel of the clip's own buffer.
+        float peak = 0.0f;
+        for (int ch = 0; ch < clip.samples->getNumChannels(); ++ch)
+            peak = juce::jmax(peak, clip.samples->getMagnitude(ch, 0,
+                                                               clip.samples->getNumSamples()));
+        if (peak <= 0.0f)
+            return false; // digital silence: nothing to scale
+
+        const float gain = juce::Decibels::decibelsToGain(targetDb) / peak;
+        if (std::abs(gain - 1.0f) < 1e-4f)
+            return true; // already at the target
+
+        // Copy + scale: the source buffer may be shared with other clips
+        // (duplicate / split / paste), so it must never be modified in
+        // place. The peak cache reflects the OLD amplitude: recompute it
+        // from the scaled buffer so the waveform shows the new level.
+        auto scaled = std::make_shared<juce::AudioBuffer<float>>(
+            clip.samples->getNumChannels(), clip.samples->getNumSamples());
+        for (int ch = 0; ch < clip.samples->getNumChannels(); ++ch)
+            scaled->copyFrom(ch, 0, *clip.samples, ch, 0, clip.samples->getNumSamples());
+        scaled->applyGain(gain);
+        clip.samples = scaled;
+        clip.peaks = ClipPeaks::fromBuffer(*scaled);
+        return true;
+    }, currentBlockCount);
+}
+
+bool Track::createCrossfade(int indexA, int indexB, juce::int64 currentBlockCount)
+{
+    const juce::ScopedLock lock(controlLock);
+
+    if (!isValidIndex(indexA, controlClips->clips.size())
+        || !isValidIndex(indexB, controlClips->clips.size()) || indexA == indexB)
+        return false;
+
+    auto* newList = new ClipList(*controlClips);
+    auto& a = newList->clips[indexA];
+    auto& b = newList->clips[indexB];
+    const auto overlapStart = juce::jmax(a.startTime, b.startTime);
+    const auto overlapEnd = juce::jmin(a.startTime + a.length, b.startTime + b.length);
+    const auto overlap = overlapEnd - overlapStart;
+    if (overlap <= 0)
+    {
+        delete newList;
+        return false; // the clips must overlap
+    }
+
+    // The earlier clip fades out across the whole overlap, the later fades
+    // in (each clamped to half its length, matching setClipFades).
+    auto& first = a.startTime <= b.startTime ? a : b;
+    auto& second = a.startTime <= b.startTime ? b : a;
+    first.fadeOutSamples = juce::jmin((int) overlap, static_cast<int>(first.length / 2));
+    second.fadeInSamples = juce::jmin((int) overlap, static_cast<int>(second.length / 2));
+    swapClipList(newList, currentBlockCount);
+    return true;
+}
+
 int Track::splitClip(int index, juce::int64 splitTime, juce::int64 currentBlockCount)
 {
     const juce::ScopedLock lock(controlLock);
@@ -1100,10 +1173,25 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
             if (midLen > 0)
                 addRange(0, midStart, midLen, clip.level);
 
+            // Fade curve shape: linear / logarithmic (fast start) /
+            // exponential (slow start) / cosine (equal-power). Both fades
+            // share the clip's shape; the curve maps t∈[0,1] to the fade
+            // gain at that position (allocation-free, audio thread safe).
+            const auto fadeGain = [curve = clip.fadeCurve](float t) -> float
+            {
+                switch (curve)
+                {
+                    case 1:  return t * t; // log: rises fast, tails off
+                    case 2:  return t * (2.0f - t); // exp: rises slowly
+                    case 3:  return 0.5f - 0.5f * std::cos(juce::MathConstants<float>::pi * t);
+                    default: return t; // linear
+                }
+            };
+
             if (fadeIn > 0)
             {
                 for (int i = 0; i < fadeIn; ++i)
-                    addRange(i, i, 1, clip.level * (float) (i + 1) / (float) fadeIn);
+                    addRange(i, i, 1, clip.level * fadeGain((float) (i + 1) / (float) fadeIn));
             }
 
             if (fadeOut > 0)
@@ -1111,7 +1199,7 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
                 const int fadeStart = frames - fadeOut;
                 for (int i = 0; i < fadeOut; ++i)
                     addRange(fadeStart + i, fadeStart + i, 1,
-                             clip.level * (float) (fadeOut - i) / (float) fadeOut);
+                             clip.level * fadeGain((float) (fadeOut - i) / (float) fadeOut));
             }
         }
     }

@@ -975,6 +975,47 @@ bool Engine::setClipReversedOnTrack(int trackId, int index, bool reversed)
                                   audioBlockCount.load(std::memory_order_relaxed));
 }
 
+bool Engine::setClipFadeCurveOnTrack(int trackId, int index, int curve)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    return track->setClipFadeCurve(index, curve,
+                                   audioBlockCount.load(std::memory_order_relaxed));
+}
+
+bool Engine::normalizeClipOnTrack(int trackId, int index, float targetDb)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    const bool ok = track->normalizeClip(index, targetDb,
+                                         audioBlockCount.load(std::memory_order_relaxed));
+    if (ok)
+        MIXO_LOG("engine: clip " << index << " on track " << trackId
+                << " normalized to " << targetDb << " dBFS");
+    return ok;
+}
+
+bool Engine::createCrossfadeOnTrack(int trackId, int indexA, int indexB)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    const bool ok = track->createCrossfade(indexA, indexB,
+                                           audioBlockCount.load(std::memory_order_relaxed));
+    if (ok)
+        MIXO_LOG("engine: crossfade on track " << trackId
+                << " between clips " << indexA << " and " << indexB);
+    return ok;
+}
+
 int Engine::splitClipOnTrack(int trackId, int index, juce::int64 splitTime)
 {
     const juce::ScopedLock lock(engineLock);

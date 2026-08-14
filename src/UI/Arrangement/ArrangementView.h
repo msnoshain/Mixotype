@@ -233,6 +233,7 @@ private:
     static constexpr float pointHitTolerance = 7.0f; // automation point / clip-edge grab radius
     static constexpr float clipEdgeHitTolerance = 3.0f; // clip body hit zone beyond the edges
     static constexpr float fadeHandleHitSize = 14.0f; // corner fade-handle grab zone (draw + hit)
+    static constexpr double edgeSnapPixels = 8.0;     // snap-to-edge pixel tolerance (playhead / clip edges)
     static constexpr float automationMargin = 8.0f;  // envelope inset inside a lane
     static constexpr float clipInset = 4.0f;         // clip top/bottom inset inside a lane (UiDesign.md §8.1)
     static constexpr float followMargin = 0.8f;      // auto-follow: playhead must stay left of this
@@ -308,7 +309,7 @@ private:
     std::vector<ClipSelection> selectedClips;
     bool isClipSelected(int trackId, int clipIndex) const;
 
-    enum class DragMode { None, MoveClip, TrimLeft, TrimRight, FadeIn, FadeOut, AutomationPoint, LoopSelect, LoopResize };
+    enum class DragMode { None, MoveClip, TrimLeft, TrimRight, FadeIn, FadeOut, AutomationPoint, LoopSelect, LoopResize, MarqueeSelect };
     DragMode dragMode = DragMode::None;
 
     // One clip in a multi-clip drag: original geometry, so every clip moves
@@ -370,6 +371,19 @@ private:
     // valid region): the hit test shared by mouseDown (start an edge drag)
     // and mouseMove (resize cursor affordance).
     LoopDragState::Edge loopEdgeAt(float x) const;
+
+    // Marquee (rubber-band) selection: dragging on empty lane space selects
+    // every clip intersecting the box. Content coordinates (samples / lanes),
+    // converted to screen space by drawMarquee.
+    struct MarqueeState
+    {
+        juce::int64 startSample = 0;
+        int startLane = -1;
+        juce::int64 currentSample = 0;
+        int currentLane = -1;
+        bool moved = false;
+    };
+    std::unique_ptr<MarqueeState> marquee;
 
     struct HoverPoint
     {
@@ -602,6 +616,7 @@ private:
                                  int channel = -1);
     void drawAutomation(juce::Graphics& g, Track& track, int lane, juce::Rectangle<int> content);
     void drawLoopRegion(juce::Graphics& g, juce::Rectangle<int> content);
+    void drawMarquee(juce::Graphics& g, juce::Rectangle<int> content);
 
     void enqueueAutomationSetPoint(int trackId, const juce::String& paramId, double time, float value);
     void enqueueAutomationRemovePoint(int trackId, const juce::String& paramId, int pointIndex);

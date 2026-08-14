@@ -98,15 +98,48 @@ double ArrangementView::samplesPerBeat() const
 
 juce::int64 ArrangementView::snapTime(juce::int64 sample) const
 {
-    if (snapDivisor <= 0)
-        return sample;
+    // Snap candidates: the grid first (unchanged when the grid is off), then
+    // the playhead and every clip edge within a pixel-based tolerance — the
+    // nearest candidate wins, so a position far from any edge still lands on
+    // the grid (or stays raw when the grid is off too).
+    juce::int64 best = sample;
+    juce::int64 bestDist = std::numeric_limits<juce::int64>::max();
 
-    // Grid in quarter-note beats: 16 -> beat/4, 8 -> beat/2, 4 -> beat,
-    // 2 -> 2 beats, 1 -> whole bar (4 beats).
-    const double gridSamples = samplesPerBeat() * 4.0 / snapDivisor;
-    if (gridSamples <= 0.0)
-        return sample;
-    return (juce::int64) std::round(sample / gridSamples) * (juce::int64) gridSamples;
+    if (snapDivisor > 0)
+    {
+        // Grid in quarter-note beats: 16 -> beat/4, 8 -> beat/2, 4 -> beat,
+        // 2 -> 2 beats, 1 -> whole bar (4 beats).
+        const double gridSamples = samplesPerBeat() * 4.0 / snapDivisor;
+        if (gridSamples > 0.0)
+        {
+            best = (juce::int64) std::round(sample / gridSamples) * (juce::int64) gridSamples;
+            bestDist = std::abs(best - sample);
+        }
+    }
+
+    // Edge snapping: playhead + clip boundaries (start and end) within the
+    // tolerance. Dragging a clip snaps to its own edges too — they coincide
+    // with the grab offset, so the snap is a no-op there.
+    const juce::int64 tolerance = (juce::int64) (edgeSnapPixels * samplesPerPixel);
+    const auto consider = [&](juce::int64 candidate)
+    {
+        const auto dist = std::abs(candidate - sample);
+        if (dist <= tolerance && dist < bestDist)
+        {
+            best = candidate;
+            bestDist = dist;
+        }
+    };
+    consider(engine.getPosition());
+    for (auto* track : engine.getAllTracks())
+    {
+        track->forEachClip([&](int, const Clip& clip)
+        {
+            consider(clip.startTime);
+            consider(clip.startTime + clip.length);
+        });
+    }
+    return best;
 }
 
 juce::int64 ArrangementView::projectEnd() const
@@ -463,6 +496,9 @@ void ArrangementView::paint(juce::Graphics& g)
 
     // Loop region shading over the lanes
     drawLoopRegion(g, content);
+
+    // Marquee (rubber-band) selection box over everything
+    drawMarquee(g, content);
 
     // OS drag & drop preview: one skeleton clip per dragged file, at the
     // exact lanes/position the drop will use (dropTargetLanes is shared with

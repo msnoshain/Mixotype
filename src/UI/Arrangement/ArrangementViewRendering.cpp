@@ -266,20 +266,34 @@ void ArrangementView::drawLane(juce::Graphics& g, int lane, Track& track, juce::
 namespace
 {
     // The fade shading: a triangle from the clip edge down to the fade end.
-    void drawFadeTriangle(juce::Graphics& g, juce::Rectangle<float> clipRect, float fadeX, bool fromLeft)
+    // The hypotenuse follows the clip's fade curve (0 = linear, 1 = log,
+    // 2 = exp, 3 = cosine), so the shaded area reads as the audible ramp.
+    void drawFadeTriangle(juce::Graphics& g, juce::Rectangle<float> clipRect, float fadeX,
+                          bool fromLeft, int curve)
     {
+        const auto fadeGain = [curve](float t) -> float
+        {
+            switch (curve)
+            {
+                case 1:  return t * t; // log: rises fast, tails off
+                case 2:  return t * (2.0f - t); // exp: rises slowly
+                case 3:  return 0.5f - 0.5f * std::cos(juce::MathConstants<float>::pi * t);
+                default: return t; // linear
+            }
+        };
+        const float x0 = fromLeft ? clipRect.getX() : fadeX;
+        const float x1 = fromLeft ? fadeX : clipRect.getRight();
+        const float h = clipRect.getHeight();
+
         juce::Path p;
-        if (fromLeft)
+        p.startNewSubPath(x0, clipRect.getBottom());
+        p.lineTo(x1, clipRect.getBottom());
+        constexpr int steps = 12;
+        for (int i = steps; i >= 0; --i)
         {
-            p.startNewSubPath(clipRect.getX(), clipRect.getBottom());
-            p.lineTo(fadeX, clipRect.getBottom());
-            p.lineTo(clipRect.getX(), clipRect.getY());
-        }
-        else
-        {
-            p.startNewSubPath(clipRect.getRight(), clipRect.getY());
-            p.lineTo(clipRect.getRight(), clipRect.getBottom());
-            p.lineTo(fadeX, clipRect.getBottom());
+            const float t = (float) i / (float) steps;
+            const float g = fromLeft ? fadeGain(t) : fadeGain(1.0f - t);
+            p.lineTo(x0 + (x1 - x0) * t, clipRect.getBottom() - (1.0f - g) * h);
         }
         p.closeSubPath();
         g.setColour(juce::Colours::black.withAlpha(0.4f));
@@ -369,9 +383,11 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
     if (!automationGhost)
     {
         if (clip.fadeInSamples > 0 && clipRect.getWidth() > 4.0f)
-            drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.fadeInSamples), true);
+            drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.fadeInSamples),
+                             true, clip.fadeCurve);
         if (clip.fadeOutSamples > 0 && clipRect.getWidth() > 4.0f)
-            drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.length - clip.fadeOutSamples), false);
+            drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.length - clip.fadeOutSamples),
+                             false, clip.fadeCurve);
 
         // Corner fade-handle grab triangles: drag the top-left / top-right
         // corner to create or adjust a fade (the hit zone is the same
@@ -814,6 +830,27 @@ std::optional<juce::Range<float>> ArrangementView::loopRegionXRange() const
     if (engine.getLoopEnd() <= engine.getLoopStart())
         return std::nullopt;
     return juce::Range<float>(sampleToX(engine.getLoopStart()), sampleToX(engine.getLoopEnd()));
+}
+
+void ArrangementView::drawMarquee(juce::Graphics& g, juce::Rectangle<int> content)
+{
+    if (marquee == nullptr || !marquee->moved)
+        return;
+
+    // Content-space box (samples x lanes) to screen pixels.
+    const float x1 = sampleToX(juce::jmin(marquee->startSample, marquee->currentSample));
+    const float x2 = sampleToX(juce::jmax(marquee->startSample, marquee->currentSample));
+    const float y1 = laneTopY(marquee->startLane);
+    const float y2 = laneTopY(marquee->currentLane)
+                     + (float) laneHeightAt(marquee->currentLane);
+    const float top = juce::jmin(y1, y2);
+    const float bottom = juce::jmax(y1, y2);
+    const auto box = juce::Rectangle<float>(x1, top, x2 - x1, bottom - top);
+
+    g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.08f));
+    g.fillRect(box);
+    g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.7f));
+    g.drawRect(box, 1.0f);
 }
 
 juce::Colour ArrangementView::loopRegionColour() const

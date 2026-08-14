@@ -19,6 +19,9 @@ struct Clip
     int fadeOutSamples = 0;         // linear fade-out at the clip tail
     bool muted = false;             // clip-level mute (independent of the track mute)
     bool reversed = false;          // plays the source backwards
+    // Fade curve shape applied to BOTH fades: 0 = linear, 1 = logarithmic
+    // (fast start), 2 = exponential (slow start), 3 = cosine (equal-power).
+    int fadeCurve = 0;
     std::shared_ptr<juce::AudioBuffer<float>> samples; // channel-major PCM
     // Precomputed waveform min/max pyramid for the arrangement view (Peak/
     // cache, loaded alongside the samples; UI-only, the audio thread never
@@ -265,6 +268,19 @@ public:
                       juce::int64 currentBlockCount);
     bool setClipMuted(int index, bool muted, juce::int64 currentBlockCount);
     bool setClipReversed(int index, bool reversed, juce::int64 currentBlockCount);
+    // Sets the fade curve shape (0-3, see Clip::fadeCurve); clamps invalid
+    // values to linear.
+    bool setClipFadeCurve(int index, int curve, juce::int64 currentBlockCount);
+    // Scales the clip so its peak reaches targetDb (e.g. -1). The source
+    // buffer may be shared with other clips (duplicate/split/paste), so it
+    // is COPIED and scaled — the original is never modified; the peak cache
+    // is rebuilt from the scaled buffer. Fails on skeleton clips (no audio).
+    bool normalizeClip(int index, float targetDb, juce::int64 currentBlockCount);
+    // Creates a crossfade between two overlapping clips on this track: the
+    // earlier clip fades out across the overlap, the later fades in (both
+    // clamped to half their length). False when the clips do not overlap or
+    // the indices are invalid.
+    bool createCrossfade(int indexA, int indexB, juce::int64 currentBlockCount);
     // Splits the clip at splitTime (a timeline sample position strictly
     // inside the clip). Both halves share the source's samples/peaks
     // (shared_ptr - no audio copy) and keep its level/mute/reverse; the
