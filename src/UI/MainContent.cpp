@@ -206,6 +206,10 @@ MainContent::MainContent(juce::AudioDeviceManager& dm,
     {
         arrangementView.setSnap(snap);
     };
+    toolBarFactory.onSnapModesChanged = [this](bool grid, bool clips)
+    {
+        arrangementView.setSnapModes(grid, clips);
+    };
     toolBarFactory.onFollowChanged = [this](bool follow)
     {
         arrangementView.setFollowPlayhead(follow);

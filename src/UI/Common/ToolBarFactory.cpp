@@ -78,7 +78,8 @@ juce::ToolbarItemComponent* ToolBarFactory::createItem(int itemId)
     {
         case timeAxisModule:
             return new TimeAxisModule(itemId, engine, projectManager,
-                                      onSnapChanged, onFollowChanged, queryFollowPlayhead,
+                                      onSnapChanged, onSnapModesChanged,
+                                      onFollowChanged, queryFollowPlayhead,
                                       onTimebaseChanged, queryTimebase);
         case toolModule:
             return new ToolModule(itemId, onToolChanged, queryTool);

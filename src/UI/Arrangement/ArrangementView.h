@@ -89,8 +89,20 @@ public:
     void clickTrack(int trackId, bool add);
 
     // Snap grid: note divisor. 16 = 1/16 note, 8 = 1/8, 4 = 1/4, 2 = 1/2,
-    // 1 = whole bar, 0 = off.
+    // 1 = whole bar. 0 = off is kept only as a defensive value — the toolbar
+    // no longer offers it (snapping off is now "no snap mode enabled").
     void setSnap(int noteDivisor) { snapDivisor = juce::jlimit(0, 16, noteDivisor); repaint(); }
+
+    // Snap modes (toolbar's multi-select dropdown, UiDesign.md §6.8): Grid =
+    // snap to bar/beat lines at the current precision, Clips = snap to audio
+    // clip start/end edges within the pixel tolerance. Both on by default
+    // (the toolbar defaults match); both off = snapping disabled.
+    void setSnapModes(bool grid, bool clips)
+    {
+        snapModeGrid = grid;
+        snapModeClips = clips;
+        repaint();
+    }
 
     // Mouse tool (UiDesign.md §6.8): Normal = the default interactions
     // (select / drag / marquee / context menus); Roam = drag the view in 2D,
@@ -200,7 +212,8 @@ public:
     void setFollowPlayhead(bool follow) { followPlayhead = follow; }
     bool isFollowingPlayhead() const { return followPlayhead; }
 
-    // Snaps a sample position to the current grid (identity when snap is off).
+    // Snaps a sample position to the enabled snap targets (grid lines and/or
+    // audio-clip edges; identity when no snap mode is enabled).
     juce::int64 snapTime(juce::int64 sample) const;
 
     // End of the project: max(project duration, clip start + length), used
@@ -317,7 +330,11 @@ private:
     std::vector<double> laneTops;
     std::vector<int> cachedTrackIds;   // last-synced track order (rebuild-on-change)
     double verticalScroll = 0.0;
-    int snapDivisor = 4; // note divisor (0 = off); default 1/4, matching the transport bar
+    int snapDivisor = 4; // note divisor (0 = off); default 1/4, matching the toolbar
+    // Snap modes (see setSnapModes): whether the grid lines (bar/beat at
+    // snapDivisor) and/or the audio-clip edges participate in snapping.
+    bool snapModeGrid = true;
+    bool snapModeClips = true;
     bool followPlayhead = false;
     Timebase timebase = Timebase::Bars; // ruler timebase (toolbar dropdown)
 

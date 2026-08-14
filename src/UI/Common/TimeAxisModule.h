@@ -7,8 +7,9 @@
 #include <functional>
 
 // Timeline settings module (one of the modules loadable into the toolbar, registered with
-// juce::Toolbar via ToolBarFactory): four control groups — Timebase (bars/time)
-// + Time Sig (numerator/denominator) + Snap + Follow; layout spec see UiDesign.md §6.8.
+// juce::Toolbar via ToolBarFactory): five control groups — Timebase (bars/time)
+// + Time Sig (numerator/denominator) + Snap Precision + Snap Mode + Follow; layout spec
+// see UiDesign.md §6.8.
 //
 // The module is a ToolbarItemComponent subclass with `isBeingUsedAsAButton = false` — as a
 // whole it is not a button and does not respond to clicks; its inner controls interact on
@@ -31,10 +32,46 @@ public:
         void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
     };
 
+    // Multi-select snap-mode dropdown (UiDesign.md §6.8): the popup lists the
+    // two snap targets (grid lines / audio-clip edges) with tick marks; a
+    // click toggles that mode and re-opens the popup, so both can be switched
+    // in one interaction (dismissal via outside click / Esc). The box shows
+    // the enabled modes as its text. ComboBox::showPopup is overridden — the
+    // stock single-select popup cannot represent multiple enabled items.
+    class SnapModeCombo : public juce::ComboBox
+    {
+    public:
+        enum ItemIds
+        {
+            gridItemId = 1,  // grid lines (bar/beat at the chosen precision)
+            clipsItemId = 2, // audio-clip start/end edges
+        };
+
+        SnapModeCombo();
+
+        // Enabled-mode state (the combo is the source of truth; the
+        // arrangement view mirrors it via onModesChanged, like the snap
+        // precision). Default both on — matching the arrangement view.
+        bool gridEnabled = true;
+        bool clipsEnabled = true;
+        std::function<void(bool, bool)> onModesChanged;
+
+        // Rebuilds the box text from the enabled modes (also called on a
+        // language switch — the translated names have different lengths, and
+        // the toolbar re-queries the module width).
+        void refreshSummary();
+
+        void showPopup() override;
+
+    private:
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SnapModeCombo)
+    };
+
     // itemId comes from ToolBarFactory's registry; callbacks are injected by MainContent
     // via the factory
     TimeAxisModule(int itemId, Engine& engine, ProjectManager& projectManager,
                    std::function<void(int)> onSnapChanged,
+                   std::function<void(bool, bool)> onSnapModesChanged,
                    std::function<void(bool)> onFollowChanged,
                    std::function<bool()> queryFollowPlayhead,
                    std::function<void(ArrangementView::Timebase)> onTimebaseChanged,
@@ -60,10 +97,14 @@ private:
     // widths (which follow the translated texts), so the module adapts to the
     // active language while staying left-aligned.
     int currentModuleWidth() const;
+    // The snap-mode dropdown's width: follows its summary text (translated
+    // mode names) + the arrow zone — same natural-width rule as the labels.
+    int snapModeComboWidth() const;
 
     Engine& engine;
     ProjectManager& projectManager;
     std::function<void(int)> onSnapChanged;
+    std::function<void(bool, bool)> onSnapModesChanged;
     std::function<void(bool)> onFollowChanged;
     std::function<bool()> queryFollowPlayhead;
     std::function<void(ArrangementView::Timebase)> onTimebaseChanged;
@@ -76,8 +117,10 @@ private:
     juce::Label sigDenLabel{"Den"};
     juce::ComboBox sigNumCombo;
     juce::ComboBox sigDenCombo;
-    juce::Label snapLabel{"Snap"};
+    juce::Label snapPrecisionLabel{"Snap Precision"};
     juce::ComboBox snapCombo;
+    juce::Label snapModeLabel{"Snap Mode"};
+    SnapModeCombo snapModeCombo;
     FollowButton followBtn;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TimeAxisModule)

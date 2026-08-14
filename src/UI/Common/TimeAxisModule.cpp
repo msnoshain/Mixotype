@@ -8,8 +8,7 @@ namespace
     // without gaps, so the total module width is what getToolbarItemSizes returns)
     constexpr int comboTimebaseW = 64; // Bars/Time drop-down
     constexpr int comboSmallW = 40;  // numerator/denominator drop-downs
-    constexpr int comboSnapW = 84;   // Snap drop-down
-    constexpr int snapNoneItemId = -1; // "<None>" item id (0 is dropped by JUCE ComboBox)
+    constexpr int comboSnapW = 84;   // Snap precision drop-down
     constexpr int controlH = 24;     // controls uniformly 24px tall, vertically centred (6px padding top and bottom)
     constexpr int followW = 24;      // Follow square button 1:1
     constexpr int barsItemId = 1;    // timebase combo: bars mode
@@ -28,6 +27,7 @@ namespace
 
 TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
                                std::function<void(int)> onSnap,
+                               std::function<void(bool, bool)> onSnapModes,
                                std::function<void(bool)> onFollow,
                                std::function<bool()> queryFollow,
                                std::function<void(ArrangementView::Timebase)> onTimebase,
@@ -35,6 +35,7 @@ TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
     : juce::ToolbarItemComponent(itemId, juce::translate("Time Axis"), false),
       engine(e), projectManager(pm),
       onSnapChanged(std::move(onSnap)),
+      onSnapModesChanged(std::move(onSnapModes)),
       onFollowChanged(std::move(onFollow)),
       queryFollowPlayhead(std::move(queryFollow)),
       onTimebaseChanged(std::move(onTimebase)),
@@ -90,10 +91,10 @@ TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
     sigDenLabel.setJustificationType(juce::Justification::centred);
     addAndMakeVisible(sigDenLabel);
 
-    // Snap grid: <None> / 1/16 / 1/8 / 1/4 / 1/2 / bar. JUCE ComboBox silently
-    // drops items with id 0, so the no-snap item uses id -1 and is translated
-    // back to snapDivisor 0 in the handler below.
-    snapCombo.addItem(juce::translate("<None>"), snapNoneItemId);
+    // Snap precision: 1/16 / 1/8 / 1/4 / 1/2 / bar. There is no "<None>"
+    // item — turning snapping off is the snap-mode dropdown's job (uncheck
+    // every mode). JUCE ComboBox silently drops items with id 0, so ids are
+    // the divisors themselves (16/8/4/2/1).
     snapCombo.addItem("1/16", 16);
     snapCombo.addItem("1/8", 8);
     snapCombo.addItem("1/4", 4);
@@ -103,14 +104,29 @@ TimeAxisModule::TimeAxisModule(int itemId, Engine& e, ProjectManager& pm,
     snapCombo.onChange = [this]
     {
         if (onSnapChanged)
-            onSnapChanged(snapCombo.getSelectedId() == snapNoneItemId ? 0 : snapCombo.getSelectedId());
+            onSnapChanged(snapCombo.getSelectedId());
     };
     addAndMakeVisible(snapCombo);
-    snapLabel.setText(juce::translate("Snap"), juce::dontSendNotification);
-    snapLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .snap-label
-    snapLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
-    snapLabel.setJustificationType(juce::Justification::centredLeft);
-    addAndMakeVisible(snapLabel);
+    snapPrecisionLabel.setText(juce::translate("Snap Precision"), juce::dontSendNotification);
+    snapPrecisionLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // prototype .snap-label
+    snapPrecisionLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
+    snapPrecisionLabel.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(snapPrecisionLabel);
+
+    // Snap modes (multi-select): which snap targets participate — grid lines
+    // (bar/beat at the precision above) and/or audio-clip start/end edges.
+    snapModeLabel.setText(juce::translate("Snap Mode"), juce::dontSendNotification);
+    snapModeLabel.setFont(MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontSm, juce::Font::bold)); // same style as the other group labels
+    snapModeLabel.setColour(juce::Label::textColourId, MixotypeLookAndFeel::textSecondary);
+    snapModeLabel.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(snapModeLabel);
+    snapModeCombo.refreshSummary();
+    snapModeCombo.onModesChanged = [this](bool grid, bool clips)
+    {
+        if (onSnapModesChanged)
+            onSnapModesChanged(grid, clips);
+    };
+    addAndMakeVisible(snapModeCombo);
 
     // Auto-follow toggle: while on, the arrangement view pans to keep the
     // playhead in view during playback.
@@ -158,11 +174,78 @@ void TimeAxisModule::FollowButton::paintButton(juce::Graphics& g, bool highlight
     g.fillPath(icon, juce::AffineTransform::translation(x, y));
 }
 
+TimeAxisModule::SnapModeCombo::SnapModeCombo()
+{
+    // The box text is built from the enabled modes (both on by default).
+    refreshSummary();
+}
+
+void TimeAxisModule::SnapModeCombo::refreshSummary()
+{
+    juce::StringArray parts;
+    if (gridEnabled)
+        parts.add(juce::translate("Grid Lines"));
+    if (clipsEnabled)
+        parts.add(juce::translate("Audio Clips"));
+    setText(parts.isEmpty() ? juce::translate("Off") : parts.joinIntoString(", "),
+            juce::dontSendNotification);
+}
+
+void TimeAxisModule::SnapModeCombo::showPopup()
+{
+    if (! isEnabled())
+        return;
+
+    // Multi-select popup: ticked items mirror the enabled modes; picking one
+    // toggles it and re-opens the popup, so several modes can be switched in
+    // a single interaction (outside click / Esc dismisses).
+    juce::PopupMenu menu;
+    menu.addItem(juce::PopupMenu::Item(juce::translate("Grid Lines")).setID(gridItemId)
+                     .setTicked(gridEnabled));
+    menu.addItem(juce::PopupMenu::Item(juce::translate("Audio Clips")).setID(clipsItemId)
+                     .setTicked(clipsEnabled));
+    menu.setLookAndFeel(&getLookAndFeel());
+    menu.showMenuAsync(juce::PopupMenu::Options()
+                           .withTargetComponent(this)
+                           .withMinimumWidth(getWidth()),
+                       [safeThis = juce::Component::SafePointer<SnapModeCombo>(this)](int result)
+    {
+        if (safeThis == nullptr)
+            return;
+        auto& combo = *safeThis;
+        // Clears the internal popup-active flag (the stock callback does the
+        // same) — without it the combo would stop opening on later clicks.
+        combo.hidePopup();
+
+        if (result == gridItemId)
+            combo.gridEnabled = !combo.gridEnabled;
+        else if (result == clipsItemId)
+            combo.clipsEnabled = !combo.clipsEnabled;
+        else
+            return; // dismissed (outside click / Esc)
+
+        combo.refreshSummary();
+        if (combo.onModesChanged)
+            combo.onModesChanged(combo.gridEnabled, combo.clipsEnabled);
+        if (auto* parent = combo.getParentComponent())
+            parent->resized(); // the summary text changed width — re-lay out the toolbar
+
+        // Re-open the popup (asynchronously — the previous menu's modal state
+        // is still unwinding inside this callback) for the next toggle.
+        juce::MessageManager::callAsync([safeThis]
+        {
+            if (safeThis != nullptr)
+                safeThis->showPopup();
+        });
+    });
+}
+
 void TimeAxisModule::refreshTexts()
 {
     timebaseLabel.setText(juce::translate("Timebase"), juce::dontSendNotification);
     sigNumLabel.setText(juce::translate("Time Sig"), juce::dontSendNotification);
-    snapLabel.setText(juce::translate("Snap"), juce::dontSendNotification);
+    snapPrecisionLabel.setText(juce::translate("Snap Precision"), juce::dontSendNotification);
+    snapModeLabel.setText(juce::translate("Snap Mode"), juce::dontSendNotification);
     followBtn.setTooltip(juce::translate("Follow Playhead"));
 
     // Combo items are added once in the constructor, so a language switch
@@ -174,13 +257,13 @@ void TimeAxisModule::refreshTexts()
     timebaseCombo.addItem(juce::translate("Bars"), barsItemId);
     timebaseCombo.addItem(juce::translate("Time"), timeItemId);
     snapCombo.clear(juce::dontSendNotification);
-    snapCombo.addItem(juce::translate("<None>"), snapNoneItemId);
     snapCombo.addItem("1/16", 16);
     snapCombo.addItem("1/8", 8);
     snapCombo.addItem("1/4", 4);
     snapCombo.addItem("1/2", 2);
     snapCombo.addItem(juce::translate("Bar"), 1);
     snapCombo.setSelectedId(snapId, juce::dontSendNotification);
+    snapModeCombo.refreshSummary(); // translated mode names — width changes too
 
     // The label widths follow the translated texts, so the module's total
     // width (and the toolbar layout) changed — ask the toolbar to re-query
@@ -221,9 +304,9 @@ void TimeAxisModule::contentAreaChanged(const juce::Rectangle<int>&)
         return rect;
     };
 
-    // Timebase | Time Sig | Snap | Follow — labels take their natural width
-    // (text + border), so every group hugs the left with no dead gap
-    // (UiDesign.md §6.8).
+    // Timebase | Time Sig | Snap Precision | Snap Mode | Follow — labels
+    // take their natural width (text + border), so every group hugs the left
+    // with no dead gap; groups are separated by --space-6 (UiDesign.md §6.8).
     timebaseLabel.setBounds(r2.removeFromLeft(labelWidth(timebaseLabel))); // "Timebase" (scales with the enlarged font sizes)
     timebaseCombo.setBounds(ctrlRect(comboTimebaseW));
     r2.removeFromLeft(MixotypeLookAndFeel::space6);
@@ -232,10 +315,24 @@ void TimeAxisModule::contentAreaChanged(const juce::Rectangle<int>&)
     sigDenLabel.setBounds(r2.removeFromLeft(labelWidth(sigDenLabel)));
     sigDenCombo.setBounds(ctrlRect(comboSmallW));
     r2.removeFromLeft(MixotypeLookAndFeel::space6);
-    snapLabel.setBounds(r2.removeFromLeft(labelWidth(snapLabel))); // "Snap" (scales with the enlarged font sizes)
+    snapPrecisionLabel.setBounds(r2.removeFromLeft(labelWidth(snapPrecisionLabel))); // "Snap Precision" (scales with the enlarged font sizes)
     snapCombo.setBounds(ctrlRect(comboSnapW));
     r2.removeFromLeft(MixotypeLookAndFeel::space6);
+    snapModeLabel.setBounds(r2.removeFromLeft(labelWidth(snapModeLabel))); // "Snap Mode" (scales with the enlarged font sizes)
+    snapModeCombo.setBounds(ctrlRect(snapModeComboWidth()));
+    r2.removeFromLeft(MixotypeLookAndFeel::space6);
     followBtn.setBounds(ctrlRect(followW)); // square (1:1)
+}
+
+int TimeAxisModule::snapModeComboWidth() const
+{
+    // The snap-mode box width follows its summary text (the translated mode
+    // names, joined) — the same natural-width rule as the labels — plus the
+    // arrow zone and a small padding, so the chevron never overlaps the text.
+    return juce::GlyphArrangement::getStringWidthInt(
+               MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontBase),
+               snapModeCombo.getText())
+           + 22;
 }
 
 int TimeAxisModule::currentModuleWidth() const
@@ -244,7 +341,9 @@ int TimeAxisModule::currentModuleWidth() const
            + MixotypeLookAndFeel::space6
            + labelWidth(sigNumLabel) + comboSmallW + labelWidth(sigDenLabel) + comboSmallW
            + MixotypeLookAndFeel::space6
-           + labelWidth(snapLabel) + comboSnapW
+           + labelWidth(snapPrecisionLabel) + comboSnapW
+           + MixotypeLookAndFeel::space6
+           + labelWidth(snapModeLabel) + snapModeComboWidth()
            + MixotypeLookAndFeel::space6
            + followW;
 }

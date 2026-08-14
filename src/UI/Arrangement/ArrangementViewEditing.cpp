@@ -132,7 +132,9 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
         loopDrag->currentX = e.position.x;
         loopDrag->moved = false;
         dragMode = DragMode::LoopSelect;
-        engine.setPosition(xToSample((float) e.position.x));
+        // Seek the playhead to the click, snapped like every other timeline
+        // edit (grid lines / clip edges per the enabled snap modes).
+        engine.setPosition(snapTime(xToSample((float) e.position.x)));
         return;
     }
 

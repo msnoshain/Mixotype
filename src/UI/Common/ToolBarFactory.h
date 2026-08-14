@@ -18,7 +18,7 @@ public:
     // separator/spacer/flexible-spacer)
     enum ItemIds
     {
-        timeAxisModule = 1,     // timeline settings (Time Sig / Snap / Follow, TimeAxisModule)
+        timeAxisModule = 1,     // timeline settings (Time Sig / Snap Precision / Snap Mode / Follow, TimeAxisModule)
         toolModule = 2,         // mouse tool switch (Normal / Roam / Split, ToolModule)
         clipProcessModule = 3,  // clip offline processing (ClipProcessModule)
         moduleSeparator = 4,    // 1px divider line between modules (ToolbarModuleSeparator)
@@ -34,6 +34,8 @@ public:
 
     // Module callbacks (injected by MainContent, forwarded to the modules in createItem)
     std::function<void(int)> onSnapChanged;
+    // Snap modes (multi-select): grid lines (bar/beat) and/or audio-clip edges
+    std::function<void(bool, bool)> onSnapModesChanged;
     std::function<void(bool)> onFollowChanged;
     std::function<bool()> queryFollowPlayhead;
     std::function<void(ArrangementView::Timebase)> onTimebaseChanged;
