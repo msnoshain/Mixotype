@@ -307,9 +307,9 @@ namespace
 
     // The mixer volume fader (UiDesign.md §8.2): the
     // level meter sits in a column LEFT of the fader, so this LAF draws no
-    // background at all - just a thin bright white track line and a solid
-    // wide/low thumb with real-fader proportions. No accent fill: the thumb
-    // position itself carries the value.
+    // background at all - just a thin dim white track line and a solid
+    // tall/narrow thumb with real-fader proportions. No accent fill: the
+    // thumb position itself carries the value.
     class FaderMeterLookAndFeel : public MixotypeLookAndFeel
     {
     public:
@@ -325,10 +325,10 @@ namespace
                 return;
             }
 
-            // Track: a thin bright white line, centred in the fader column.
+            // Track: a thin dim white line, centred in the fader column.
             juce::Rectangle<float> track((float) x + (width - faderLineWidth) * 0.5f,
                                          (float) y, faderLineWidth, (float) height);
-            g.setColour(juce::Colours::white.withAlpha(0.9f));
+            g.setColour(faderLineColour);
             g.fillRoundedRectangle(track, 1.0f);
 
             // dB scale (UiDesign.md §8.2): numbers at 0/-3/-6/-12/-24 dB on
@@ -339,11 +339,11 @@ namespace
             // values (0/-12/-24).
             drawFaderScale(g, juce::Rectangle<int>(x, y, width, height), track.getX());
 
-            // Thumb: wide/low, real-fader proportions (§6.6).
+            // Thumb: tall/narrow, real-fader proportions (§6.6).
             juce::Rectangle<float> thumb((float) x + (width - faderThumbWidth) * 0.5f,
                                          sliderPos - faderThumbHeight * 0.5f,
                                          faderThumbWidth, faderThumbHeight);
-            g.setColour(textColour);
+            g.setColour(faderThumbColour);
             g.fillRoundedRectangle(thumb, cornerRadius);
         }
     };

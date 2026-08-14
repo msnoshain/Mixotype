@@ -76,6 +76,14 @@ public:
     // Backwards-compatible alias: fader/slider track background = --bg-surface (UiDesign.md §5.4)
     static const juce::Colour faderTrackColour;
 
+    // Mixer volume fader (UiDesign.md §8.2): full-brightness white/primary
+    // glared on the dark panel, so the line and thumb are dimmed variants —
+    // clearly visible, but reading as quiet hardware next to the meter. The
+    // thumb is solid (a dimmed primary interpolated toward the panel), not
+    // translucent — translucency would show the meter through the cap.
+    static const juce::Colour faderLineColour;  // dim white track line
+    static const juce::Colour faderThumbColour; // solid dimmed primary thumb fill
+
     // ---- UiDesign.md §3 font system ----
     // Global font sizes: seven steps (13/14/15/16/18/20/40px; UiDesign.md §3.2)
     static constexpr float fontXs = 13.0f;   // --text-xs  smallest auxiliary text (level scale)
@@ -143,11 +151,11 @@ public:
     static constexpr float sliderThumbSize = 12.0f; // thumb 12×12
 
     // Mixer volume fader (UiDesign.md §8.2): the track is
-    // a thin bright white line (no accent fill while dragging) and the thumb
-    // is wide/low with real-fader proportions.
+    // a thin dim white line (no accent fill while dragging) and the thumb
+    // is tall/narrow with real-fader proportions.
     static constexpr float faderLineWidth = 2.0f;
-    static constexpr float faderThumbWidth = 20.0f;
-    static constexpr float faderThumbHeight = 14.0f;
+    static constexpr float faderThumbWidth = 14.0f;
+    static constexpr float faderThumbHeight = 20.0f;
     // Fixed-width level-meter column LEFT of the fader (same height as the
     // fader area; UiDesign.md §6.6). The gap keeps breathing room between
     // the strip's left edge and the meter. The meter is a vertical LED strip:

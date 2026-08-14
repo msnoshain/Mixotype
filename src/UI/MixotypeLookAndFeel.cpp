@@ -30,6 +30,13 @@ const juce::Colour MixotypeLookAndFeel::dividerColour(0xFF282838);    // --divid
 // panelColour due to static initialisation order)
 const juce::Colour MixotypeLookAndFeel::transportBarColour = panelColour.brighter(0.08f);
 const juce::Colour MixotypeLookAndFeel::faderTrackColour = surfaceColour; // fader track = --bg-surface
+// Mixer fader line/thumb (UiDesign.md §8.2): white and primary dimmed — full
+// brightness glared on the dark panel (must be defined after textColour and
+// panelColour). The thumb is a SOLID dimmed primary (interpolated toward the
+// panel), not a translucent overlay — translucency would show the meter
+// through the cap.
+const juce::Colour MixotypeLookAndFeel::faderLineColour = juce::Colours::white.withAlpha(0.45f);
+const juce::Colour MixotypeLookAndFeel::faderThumbColour = textColour.interpolatedWith(panelColour, 0.25f);
 
 namespace
 {
