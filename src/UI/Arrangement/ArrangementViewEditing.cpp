@@ -714,8 +714,13 @@ void ArrangementView::updateClipDrag(const juce::MouseEvent& e)
         return;
 
     auto& d = *clipDrag;
-    const juce::int64 mouseSample = snapTime(
-        juce::jmax<juce::int64>(0, xToSample((float) e.position.x)));
+    // The raw mouse position; the trim / fade modes snap it directly, since
+    // there the mouse IS the dragged edge. A body move instead snaps the
+    // clip's resulting start (below): snapping the mouse alone would keep
+    // the clip's left edge off every snap target by the grab offset.
+    const juce::int64 rawMouse = juce::jmax<juce::int64>(
+        0, xToSample((float) e.position.x));
+    const juce::int64 mouseSample = snapTime(rawMouse);
 
     switch (dragMode)
     {
@@ -726,13 +731,15 @@ void ArrangementView::updateClipDrag(const juce::MouseEvent& e)
                 // The whole selection follows the mouse by one shared offset
                 // (the grab offset was measured against the anchor clip).
                 // No clip may move below zero: the offset clamps so the
-                // earliest clip's start stays >= 0.
-                const juce::int64 rawOffset = (mouseSample - d.grabOffsetSamples)
-                                              - d.anchorOriginalStart;
+                // earliest clip's start stays >= 0. The anchor clip's start
+                // snaps (grid / clip edges), so the whole selection lands on
+                // the snap targets instead of the raw grab point.
+                const juce::int64 anchorStart = snapTime(rawMouse - d.grabOffsetSamples);
                 juce::int64 minStart = d.anchorOriginalStart;
                 for (const auto& c : d.batch)
                     minStart = juce::jmin(minStart, c.start);
-                const juce::int64 offset = juce::jmax<juce::int64>(rawOffset, -minStart);
+                const juce::int64 offset = juce::jmax<juce::int64>(
+                    anchorStart - d.anchorOriginalStart, -minStart);
                 for (const auto& c : d.batch)
                     engine.resizeClipOnTrack(c.trackId, c.clipIndex, c.start + offset, c.length);
                 d.currentStart = d.anchorOriginalStart + offset;
@@ -742,8 +749,11 @@ void ArrangementView::updateClipDrag(const juce::MouseEvent& e)
                 return;
             }
             // Clips can be moved anywhere on the timeline (not just within
-            // the source file: past the end the clip plays silence).
-            const juce::int64 newStart = juce::jmax<juce::int64>(0, mouseSample - d.grabOffsetSamples);
+            // the source file: past the end the clip plays silence). The new
+            // start snaps like every other timeline edit — the clip's left
+            // edge lands on the grid / other clips' edges.
+            const juce::int64 newStart = juce::jmax<juce::int64>(
+                0, snapTime(rawMouse - d.grabOffsetSamples));
             d.currentStart = newStart;
             engine.resizeClipOnTrack(d.trackId, d.clipIndex, newStart, d.currentLength);
             return;
