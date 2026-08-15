@@ -29,13 +29,14 @@ Mixotype answers both at the root: AI gets a real, observable, real-time workspa
 
 ## ✨ Highlights
 
-- 🎛️ **Multi-track mixing engine** — tracks, clips with gain and fades, grouping and flexible routing, send effects, full automation of every parameter
+- 🎛️ **Multi-track mixing engine** — tracks, grouping and flexible routing, send effects, full automation of every parameter, and a full clip-editing toolkit: split, crossfade, normalize, reverse, gain envelopes, offline time-stretch & pitch shift
 - 🧩 **VST3 plugin hosting** — load your favorite effects, tweak parameters, bypass, reorder, float their editors
 - 🔌 **Live AI control interface** — any AI program in any language can drive the entire mixer in real time, no need to touch the internals
 - 🔊 **Real-time audio monitoring** — the AI hears what it did and iterates, closing the perception–action loop
 - 🧑‍🎤 **Human–AI collaboration** — one project, one undo history, two ways of working; nothing overwrites each other
 - 📦 **Project management** — portable project folders, snapshot undo/redo, offline export to WAV
-- 🎨 **Complete human UI** — a dark-themed interface: arrangement view, mixer with dB-scale faders and meters, plugin browser, transport bar
+- 🎨 **Complete human UI** — a dark-themed interface: arrangement view, mixer with adaptive dB-scale faders and meters, plugin browser, transport bar
+- 🌐 **Localized UI** — English and Chinese (Simplified), switchable live at runtime
 
 ## 📸 Screenshots
 
@@ -74,7 +75,6 @@ To bring an AI agent in, simply connect it to the app's live control server — 
 
 - Recording from audio inputs
 - Automation curve shapes (beyond linear interpolation)
-- Clip crossfades and splitting
 - MIDI recording and synthesis
 - Cross-process shared-memory audio monitoring
 - Event push notifications
