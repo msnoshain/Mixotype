@@ -47,7 +47,7 @@ src/UI/
 ├── Mixer/                    # 混音台
 │   ├── MixerPanel.h/cpp      # 面板级：布局（轨道条水平滚动视口 + master 固定右侧）、timer 同步、插件编辑器窗口、发送菜单、插件拖放、标题行弹出/关闭按钮（关闭与走带栏开关同路径，UiDesign.md §6.6）
 │   ├── MixerStrips.cpp       # TrackStrip/MasterStrip：构建、布局、引擎状态同步、FX 菜单
-│   └── MixerStripComponents.cpp # 槽位组件：insert/send 槽、加号按钮、分割条与拖拽
+│   └── MixerStripComponents.cpp # 槽位组件：insert/send 槽、加号按钮、分割条与拖拽；链列表插件拖放区（InsertSlotList 为 DragAndDropTarget，普通条 INSERT 与 master PRE/POST 共用，见 UiDesign.md §5.9）
 ├── TrackList/                # 左侧轨道列表
 │   ├── TrackPanel.h/cpp      # 轨道列表（悬浮表头：行与 lane 对齐、垂直滚动同步、rowsHost 容器裁剪滑出行；分级显示轨道头：名称 + 类型图标凹槽永远显示 / M-S toggle（与混音台绑定引擎 mute/solo）行高 <68px 隐藏 / 自动化下拉框 + 加号按钮行高 <100px 隐藏；行间 border 拖拽逐轨调高）
 │   └── ColorPicker.h/cpp     # 轨道颜色选择

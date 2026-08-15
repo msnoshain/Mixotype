@@ -12,6 +12,7 @@
 #include "../Windows/MessageDialog.h"
 #include "../MainContent.h"
 #include "../UiHelpers.h"
+#include "../../Utils/AppLogger.h"
 #include "../../Utils/TrackListSync.h"
 #include <algorithm>
 
@@ -700,13 +701,22 @@ void MixerPanel::itemDropped(const juce::DragAndDropTarget::SourceDetails& dragS
 {
     const auto& dropPosition = dragSourceDetails.localPosition;
 
-    // Drops land on a track strip or the master strip; dropped plugins go to
-    // the pre-fader chain (the post-fader chain is only reachable through the
-    // master strip's POST "+" button for now).
+    // Drops land on a track strip or the master strip. The chain lists
+    // (INSERT on track strips, PRE/POST on the master) handle drops on their
+    // own slots and blank space through InsertSlotList; this handler covers
+    // the strips' remaining areas (section label rows, M/S, fader, name
+    // area) and routes them to the pre-fader chain — except on the master
+    // strip, where a drop on the POST-FADER section goes to the post-fader
+    // chain.
     int targetTrackId = -1;
+    bool postFader = false;
     for (auto& strip : strips)
     {
-        if (strip->getBounds().contains(dropPosition.x, dropPosition.y))
+        // The strips live inside the scrolled viewport: map each strip's
+        // bounds into this panel's coordinates before the hit test.
+        const auto stripPanelBounds = strip->getBounds().withPosition(
+            getLocalPoint(strip.get(), juce::Point<int>(0, 0)));
+        if (stripPanelBounds.contains(dropPosition.x, dropPosition.y))
         {
             targetTrackId = strip->trackId;
             break;
@@ -714,7 +724,11 @@ void MixerPanel::itemDropped(const juce::DragAndDropTarget::SourceDetails& dragS
     }
     if (targetTrackId < 0 && masterStrip != nullptr
         && masterStrip->getBounds().contains(dropPosition.x, dropPosition.y))
+    {
         targetTrackId = Engine::masterTrackId;
+        const auto localInMaster = masterStrip->getLocalPoint(this, dropPosition);
+        postFader = masterStrip->getPostFaderArea().contains(localInMaster);
+    }
     if (targetTrackId < 0)
         return;
 
@@ -729,5 +743,10 @@ void MixerPanel::itemDropped(const juce::DragAndDropTarget::SourceDetails& dragS
     if (plugin == nullptr)
         return;
 
-    engine.addPluginInstanceToTrack(targetTrackId, std::move(plugin), pluginId);
+    MIXO_LOG("mixer: plugin dropped on track " << targetTrackId
+             << (postFader ? " post-fader" : " pre-fader") << ": " << pluginId);
+    if (postFader)
+        engine.addPostFaderPluginToTrack(targetTrackId, std::move(plugin), pluginId);
+    else
+        engine.addPluginInstanceToTrack(targetTrackId, std::move(plugin), pluginId);
 }

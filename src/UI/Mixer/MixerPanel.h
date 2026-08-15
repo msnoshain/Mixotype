@@ -223,10 +223,26 @@ private:
     // drag-to-reorder state for its list and paints the accent insertion line
     // over the slots, so the indicator stays scoped to the list being dragged
     // (and survives slot rebuilds: the container is a strip member, recreated
-    // only with the strip itself).
-    class InsertSlotList : public juce::Component
+    // only with the strip itself). Also the drop zone for plugin-browser
+    // drags ("PLUGIN:<id>", same payload as the mixer panel and the send
+    // section's SendSlotList): a dropped effect is added to the owning
+    // track's chain — pre-fader on the track strips' INSERT column and the
+    // master's PRE list, post-fader on the master's POST list. Handling the
+    // drop in the container itself keeps the drop position container-local
+    // (no panel-level coordinate mapping) and gives the master's PRE/POST
+    // sections the same drag behaviour as the track strips (UiDesign.md
+    // §5.9).
+    class InsertSlotList : public juce::Component, public juce::DragAndDropTarget
     {
     public:
+        InsertSlotList(int parentTrackId, bool isPostFader, MixerPanel& panelOwner);
+
+        // DragAndDropTarget: plugins dragged from the side panel's browser
+        // are added to the owning track's chain.
+        bool isInterestedInDragSource(
+            const juce::DragAndDropTarget::SourceDetails& details) override;
+        void itemDropped(const juce::DragAndDropTarget::SourceDetails& details) override;
+
         // Drag-to-reorder state (same pattern as TrackPanel::ReorderDrag,
         // UiDesign.md §6.4): armed by a slot's plain left-click, promoted to
         // a real drag past the 6px move threshold, committed on release.
@@ -239,6 +255,13 @@ private:
             int insertY = -1;     // insertion line y, container-local
         };
         std::unique_ptr<ReorderDrag> reorderDrag;
+
+        // The track the list belongs to (Engine::masterTrackId on the master
+        // strip) and which chain a dropped plugin goes to (post-fader only
+        // on the master's POST list).
+        int trackId;
+        bool postFader;
+        MixerPanel& owner;
 
         void paintOverChildren(juce::Graphics& g) override;
         // Recomputes the drag's target slot / insertion line from a
@@ -601,6 +624,13 @@ private:
         // TextRefreshable: re-applies the "Master" name (the "INSERT" /
         // "POST-FADER" section headers are drawn in paint()).
         void refreshTexts() override;
+        // The POST-FADER list's area in the strip's own coordinates: the
+        // panel's drop handler (MixerPanel::itemDropped) uses it to route a
+        // drop on the master strip's POST-FADER section to the post-fader
+        // chain (the section's slots and blank space are handled by the
+        // postContainer's own drop target; this covers the label row /
+        // splitter / scrollbar around it).
+        juce::Rectangle<int> getPostFaderArea() const { return postViewport.getBounds(); }
 
     private:
         void drawMeter(juce::Graphics& g);

@@ -10,6 +10,50 @@
 #include "../MixotypeLookAndFeel.h"
 #include "../UiHelpers.h"
 
+MixerPanel::InsertSlotList::InsertSlotList(int parentTrackId, bool isPostFader,
+                                           MixerPanel& panelOwner)
+    : trackId(parentTrackId), postFader(isPostFader), owner(panelOwner)
+{
+}
+
+//==============================================================================
+// InsertSlotList: the plugin drop zone of a chain's slot list (see the class
+// comment in MixerPanel.h) — the track strips' INSERT column and the master
+// strip's PRE/POST columns.
+
+bool MixerPanel::InsertSlotList::isInterestedInDragSource(
+    const juce::DragAndDropTarget::SourceDetails& details)
+{
+    // Same drag payload as the mixer panel: plugins dragged from the side
+    // panel's browser ("PLUGIN:<id>"). The list handles drops on its slots
+    // and blank space (container-local coordinates, no panel-level mapping);
+    // the panel still handles drops elsewhere on the strip.
+    return UiHelpers::isPluginDrag(details);
+}
+
+void MixerPanel::InsertSlotList::itemDropped(
+    const juce::DragAndDropTarget::SourceDetails& details)
+{
+    const auto pluginId = UiHelpers::pluginIdFromDrag(details);
+    if (pluginId.isEmpty())
+        return;
+
+    // Drop callbacks run on the message thread, where VST3 creation is
+    // valid (same precondition as the "+" button path).
+    ProjectManager::UndoScope scope(owner.projectManager); // one undo step
+    auto plugin = owner.pluginFactory.createPlugin(pluginId);
+    if (plugin == nullptr)
+        return;
+
+    // The drop target's chain: post-fader on the master's POST list,
+    // pre-fader everywhere else (track strips' INSERT and the master's PRE
+    // list). The new slot appears through the panel's 30 Hz sync.
+    if (postFader)
+        owner.engine.addPostFaderPluginToTrack(trackId, std::move(plugin), pluginId);
+    else
+        owner.engine.addPluginInstanceToTrack(trackId, std::move(plugin), pluginId);
+}
+
 void MixerPanel::InsertSlotList::paintOverChildren(juce::Graphics& g)
 {
     // Drag-to-reorder indicator (same pattern as the track list rows,

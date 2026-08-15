@@ -747,7 +747,8 @@ void MixerPanel::showSendControlPopup(int trackId, int sendIndex,
 }
 
 MixerPanel::TrackStrip::TrackStrip(int trackId_, MixerPanel& panelOwner)
-    : trackId(trackId_), owner(panelOwner), sendContainer(*this)
+    : trackId(trackId_), owner(panelOwner), insertContainer(trackId_, false, panelOwner),
+      sendContainer(*this)
 {
     nameLabel.setText(juce::translate("Track"), juce::dontSendNotification);
     nameLabel.setJustificationType(juce::Justification::centred);
@@ -1150,9 +1151,14 @@ void MixerPanel::TrackStrip::resized()
     }
 
     const int insertContentH = insertSlots.size() * rowPitch;
+    // The container fills the visible viewport height even with few slots:
+    // its blank space is the drop zone for plugin-browser drags (a
+    // zero-height container would not be hit-testable — same rule as the
+    // send section's SendSlotList).
+    const int insertListH = juce::jmax(insertContentH, insertViewport.getHeight());
     // The bar is always shown, so the content must stay clear of its track.
     const int insertListW = juce::jmax(0, insertViewport.getWidth() - MixerPanel::scrollBarThickness);
-    insertContainer.setBounds(0, 0, insertListW, insertContentH);
+    insertContainer.setBounds(0, 0, insertListW, insertListH);
     layoutSlotList(insertSlots, insertListW, rowPitch, slotHeight);
 
     // --- sends list content (one slot per configured send) ---
@@ -1277,7 +1283,8 @@ void MixerPanel::TrackStrip::showFxMenu()
 //==============================================================================
 
 MixerPanel::MasterStrip::MasterStrip(MixerPanel& panelOwner)
-    : owner(panelOwner)
+    : owner(panelOwner), preContainer(Engine::masterTrackId, false, panelOwner),
+      postContainer(Engine::masterTrackId, true, panelOwner)
 {
     nameLabel.setText(juce::translate("Master"), juce::dontSendNotification);
     nameLabel.setJustificationType(juce::Justification::centred);
@@ -1448,14 +1455,18 @@ void MixerPanel::MasterStrip::resized()
     rebuildPreSlots();
     const int preContentH = preSlots.size() * rowPitch;
     const int preListW = juce::jmax(0, preViewport.getWidth() - MixerPanel::scrollBarThickness);
-    preContainer.setBounds(0, 0, preListW, preContentH);
+    // The container fills the visible viewport height even with few slots:
+    // its blank space is the drop zone for plugin-browser drags (a
+    // zero-height container would not be hit-testable — same rule as the
+    // send section's SendSlotList).
+    preContainer.setBounds(0, 0, preListW, juce::jmax(preContentH, preViewport.getHeight()));
     layoutSlotList(preSlots, preListW, rowPitch, slotHeight);
 
     // --- post-fader slot list ---
     rebuildPostSlots();
     const int postContentH = postSlots.size() * rowPitch;
     const int postListW = juce::jmax(0, postViewport.getWidth() - MixerPanel::scrollBarThickness);
-    postContainer.setBounds(0, 0, postListW, postContentH);
+    postContainer.setBounds(0, 0, postListW, juce::jmax(postContentH, postViewport.getHeight()));
     layoutSlotList(postSlots, postListW, rowPitch, slotHeight);
 
     // Force the bars to redraw after a layout pass (their visibility/range

@@ -311,6 +311,8 @@
 | 右键菜单 | **Bypass**（旁路切换）/ **Open Editor**（打开插件编辑器）/ **Copy Parameters**（复制该效果器全部参数值至混音台剪贴板，不改工程状态、不进撤销栈）/ **Paste Parameters**（把剪贴板参数应用到目标效果器——**仅当目标与剪贴板为同一效果器（相同插件 id，任一次插入链、任意轨道）时可用**，应用全部参数为一次撤销动作）/ **Move Up** / **Move Down**（链内重排）/ **Remove**（移除，同时关闭其编辑器）；pre/post 链、普通条与 master 条共用同一菜单 |
 | 拖拽重排 | 插槽主体左键按住后垂直拖动超过阈值进入重排（压暗/插入线/落点判定同轨道列表行拖拽，§6.4）；松手提交——引擎一次拓扑更新（`Engine::reorderPluginOnTrack`/`reorderPostFaderPluginOnTrack` 冒泡移动、自动化参数与曲线跟随实例）、撤销栈记录，链序变化经 30Hz 引擎同步重建；普通点击（未超过阈值）打开插件编辑器（`showPluginWindow`）。Ctrl+点击不触发拖拽；Bypass LED 点击仍为旁路切换。普通条 INSERT 与 master 的 PRE/POST 列表同规则 |
 
+**链列表插件拖放（INSERT / PRE / POST 列表 = 效果器拖放区）**：链列表容器（`InsertSlotList`，普通条 INSERT 与 master 的 PRE/POST 共用）是**效果器拖放区**——容器高度铺满可视区保证空白可命中（同 SendSlotList 规则），从插件浏览器拖效果器到列表的**槽位或空白处**均添加到该链**末尾**：普通条 INSERT 与 master PRE 走推子前链、master POST 走推子后链，一次撤销动作（30Hz 引擎同步重建显示）。拖到列表之外（标签行/M/S/推子/名称区）由面板兜底（`MixerPanel::itemDropped`）：普通条路由到该轨推子前链；master 上落点在 POST-FADER 区域（`getPostFaderArea`）路由到推子后链，其余区域路由到推子前链
+
 **SendSlot（发送条目，与 insert 条目同构）**：
 
 | 属性 | 值 |
