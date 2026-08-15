@@ -15,11 +15,12 @@ public:
     explicit MixoGainAudioProcessorEditor (MixoGainAudioProcessor&);
     ~MixoGainAudioProcessorEditor() override;
 
+    void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
     MixoGainAudioProcessor& audioProcessor;
-    MixoKnob gainSlider;
+    MixoKnob gainSlider { 46.0f }; // 固定旋钮半径 46px（原自适应约 92px，减半；半径参数见 MixoKnob）
     juce::Label gainLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> gainAttachment;
 

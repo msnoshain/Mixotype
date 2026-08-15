@@ -6,8 +6,9 @@
 plugins/common/
 ├── AGENTS.md            # 本指南
 └── ui/
-    ├── MixoKnob.h/cpp   # Mixotype 系列标准旋钮控件（灰色 3D 圆形 + 主题色指针 +
-                         # 圆形拖拽 + 拖拽悬浮数值气泡，基于 juce::Slider）
+    ├── MixoKnob.h/cpp   # Mixotype 系列标准旋钮控件（微蓝灰半透明圆形 + 品牌紫提亮指针 +
+                         # 圆形拖拽 + 拖拽悬浮数值气泡，半径实例化时可配（0 = 自适应），
+                         # 基于 juce::Slider）
 ```
 
 - `ui/` —— 跨插件 UI 控件（基于 JUCE 原生组件，不依赖 DAW 的 MixotypeLookAndFeel——

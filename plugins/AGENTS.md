@@ -87,8 +87,8 @@ Copy-Item -Recurse "plugins/build/MixoGain_artefacts/Debug/VST3/MixoGain.vst3" $
 
 ## 5. 开发状态
 
-- **MixoKnob**（common/ui/，系列标准旋钮控件，已实现）：灰色 3D 圆形旋钮 + 主题色指针（默认品牌紫 #6C5CE7）+ 圆形拖拽（值跟随鼠标绕旋钮中心的角位移，指针在任意半区旋转方向都与鼠标移动一致）+ 拖拽悬浮数值气泡（松手后短暂停留）；基于 `juce::Slider`，数值框/键盘/附件能力保留。规范见 common/AGENTS.md
-- **MixoGain**（示例，已实现）：增益旋钮（-20..+20 dB，0 dB 位于 12 点方向）、50ms 平滑斜坡、APVTS 状态存取、VST3 + Standalone 构建验证通过
+- **MixoKnob**（common/ui/，系列标准旋钮控件，已实现）：微蓝灰半透明圆形旋钮 + 指针（品牌紫 #6C5CE7 压暗、略降饱和变体 #5342D7，旋钮本体为浅灰故压暗保证对比）+ 圆形拖拽（值跟随鼠标绕旋钮中心的角位移，指针在任意半区旋转方向都与鼠标移动一致）+ 拖拽悬浮数值气泡（松手后短暂停留）；半径实例化时可传入（0 = 自适应，超出可用空间时收缩），各实例可用不同半径；基于 `juce::Slider`，数值框/键盘/附件能力保留。规范见 common/AGENTS.md
+- **MixoGain**（示例，已实现）：增益旋钮（-20..+20 dB，0 dB 位于 12 点方向，半径 46px）、编辑器背景取调音台面板色 `--bg-panel #1A1A24`（UiDesign.md §2.1 同源）、50ms 平滑斜坡、APVTS 状态存取、VST3 + Standalone 构建验证通过
 - **MixoEQ / MixoCompressor / MixoLimiter**：目录预留，未实现（规划见各目录 README.md）
 
 ## 6. 相关文档
