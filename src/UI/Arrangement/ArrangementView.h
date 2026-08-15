@@ -603,7 +603,7 @@ private:
         return isVolumeAutomationParam(paramId) ? normalizedToGain(norm) / 2.0f : norm;
     }
     // Envelope y coordinate for a value (mirrors drawAutomation's mapping).
-    // dB-tapered for volume params: v=0.5 (0dB) sits ~2/3 down the usable
+    // dB-tapered for volume params: v=0.5 (0dB) sits 15% down the usable
     // lane, v=1.0 (+6dB) at the top, v=0.0 (silence) at the bottom; linear
     // for every other param.
     float yForValue(int lane, float v, const juce::String& paramId) const

@@ -44,8 +44,8 @@ namespace
     // Draws the marks top-down, hiding any that sits closer than minGapPx
     // (of actual travel) to the previously DRAWN mark — a 13px label is
     // ~17px tall, so adjacent labels would overlap at smaller gaps. A short
-    // travel therefore keeps only the spread-out values (0/-12/-24); a tall
-    // one shows all five. drawMark receives the pixel y relative to the
+    // travel therefore keeps only the spread-out values (+6/0/-12/-24); a
+    // tall one shows all six. drawMark receives the pixel y relative to the
     // travel's top.
     template <typename MarkFn>
     void drawAdaptiveMarks(juce::Graphics& g, float travelHeight, float minGapPx,
@@ -62,13 +62,15 @@ namespace
         }
     }
 
-    // The fader's scale marks: 0/-3/-6/-12/-24 dB on the fader's own taper
-    // (gainToNormalized, GainConversions) — 0 dB at 3/4 of the travel, -12
-    // at 1/2, -24 at 1/4 (UiDesign.md §8.2).
+    // The fader's scale marks: +6/0/-3/-6/-12/-24 dB on the fader's own
+    // taper (gainToNormalized, GainConversions) — +6 dB at the top, 0 dB at
+    // 85% of the travel, -3 at 72%, -6 at 60%, -12 at 40%, -24 at 20%
+    // (UiDesign.md §8.2).
     const ScaleMark* faderScaleMarks(int& count)
     {
         static const ScaleMark marks[] =
         {
+            { gainToNormalized(std::pow(10.0f, 6.0f / 20.0f)),    "+6"  },
             { gainToNormalized(std::pow(10.0f, 0.0f / 20.0f)),    "0"   },
             { gainToNormalized(std::pow(10.0f, -3.0f / 20.0f)),   "-3"  },
             { gainToNormalized(std::pow(10.0f, -6.0f / 20.0f)),   "-6"  },
@@ -90,6 +92,22 @@ namespace
         { meterScalePosition(-12.0f), "-12" },
         { meterScalePosition(-24.0f), "-24" },
     };
+
+    // Right edge of the meter labels' right-aligned column: the meter
+    // column's right edge + 2px margin + the widest label. Right-aligning
+    // INTO the bar would let the labels overlap the meter, and a fixed
+    // column width keeps every label's right edge on the same line
+    // (UiDesign.md §8.2).
+    float meterLabelColumnRight(juce::Rectangle<int> meterArea)
+    {
+        const auto font = MixotypeLookAndFeel::monoFont(12.0f);
+        float maxLabelW = 0.0f;
+        for (const auto& mark : meterScaleMarks)
+            if (mark.label != nullptr)
+                maxLabelW = juce::jmax(maxLabelW,
+                                       juce::GlyphArrangement::getStringWidth(font, mark.label));
+        return (float) meterArea.getRight() + 2.0f + maxLabelW;
+    }
 
     // The fader's dB scale, drawn in the fader column left of the track
     // line: numbers right-aligned 2px clear of the thumb's sweep, with a
@@ -158,7 +176,7 @@ namespace
     // halves - reduced() would otherwise inset each half on BOTH sides and
     // leave a 2px gap between the two channels' bars.
     void drawPeakMeter(juce::Graphics& g, float level, juce::Rectangle<int> meterRect,
-                       int hInset = 1, float labelLeftX = -1.0f)
+                       int hInset = 1, float labelRightX = -1.0f)
     {
         meterRect = meterRect.reduced(hInset, 4);
 
@@ -208,29 +226,32 @@ namespace
         // (meterScaleMinGap). For a split stereo bar the halves are drawn
         // back to back, so the two half-width ticks line up as one
         // continuous line across the column; both halves draw the same label
-        // at the full column's right edge (labelLeftX), so it appears once.
+        // right-aligned into the shared label column (labelRightX, see
+        // meterLabelColumnRight), so it appears once.
         g.setColour(MixotypeLookAndFeel::textTertiary);
         g.setFont(MixotypeLookAndFeel::monoFont(12.0f));
         drawAdaptiveMarks(g, (float) meterRect.getHeight(), MixotypeLookAndFeel::meterScaleMinGap,
                           meterScaleMarks, (int) juce::numElementsInArray(meterScaleMarks),
-                          [meterRect, labelLeftX](juce::Graphics& gg, float y, const ScaleMark& mark)
+                          [meterRect, labelRightX](juce::Graphics& gg, float y, const ScaleMark& mark)
                           {
                               const float cy = (float) meterRect.getY() + y - 0.5f;
                               gg.fillRect((float) meterRect.getX(), cy,
                                           (float) meterRect.getWidth(), 1.0f);
-                              if (labelLeftX >= 0.0f && mark.label != nullptr)
+                              if (labelRightX >= 0.0f && mark.label != nullptr)
                               {
                                   // Label right of the tick, vertically
-                                  // centred on it, the same quiet furniture
-                                  // style as the fader's scale numbers
-                                  // (12px mono, tertiary).
+                                  // centred on it, right-aligned into a
+                                  // column flush against the strip's right
+                                  // edge (2px margin) — the same quiet
+                                  // furniture style as the fader's scale
+                                  // numbers (12px mono, tertiary).
                                   gg.setColour(MixotypeLookAndFeel::textTertiary);
+                                  const float labelW = juce::GlyphArrangement::getStringWidth(
+                                      gg.getCurrentFont(), mark.label);
                                   gg.drawText(mark.label,
-                                              juce::Rectangle<float>(labelLeftX, cy - 8.0f,
-                                                                     juce::GlyphArrangement::getStringWidth(
-                                                                         gg.getCurrentFont(), mark.label),
-                                                                     16.0f),
-                                              juce::Justification::centredLeft);
+                                              juce::Rectangle<float>(labelRightX - labelW,
+                                                                     cy - 8.0f, labelW, 16.0f),
+                                              juce::Justification::centredRight);
                               }
                           });
     }
@@ -331,12 +352,12 @@ namespace
             g.setColour(faderLineColour);
             g.fillRoundedRectangle(track, 1.0f);
 
-            // dB scale (UiDesign.md §8.2): numbers at 0/-3/-6/-12/-24 dB on
-            // the fader's taper, drawn UNDER the thumb — a passing thumb
+            // dB scale (UiDesign.md §8.2): numbers at +6/0/-3/-6/-12/-24 dB
+            // on the fader's taper, drawn UNDER the thumb — a passing thumb
             // covers the tick like a real console cap while the number stays
             // visible left of it. Marks closer than faderScaleMinGap are
             // hidden, so a short fader travel shows only the spread-out
-            // values (0/-12/-24).
+            // values (+6/0/-12/-24).
             drawFaderScale(g, juce::Rectangle<int>(x, y, width, height), track.getX());
 
             // Thumb: tall/narrow, real-fader proportions (§6.6).
@@ -1022,14 +1043,14 @@ void MixerPanel::TrackStrip::drawMeter(juce::Graphics& g)
             // Both halves anchor their scale labels at the FULL column's
             // right edge — the halves' own right edges differ, and a label
             // there would drift onto the other half's bar.
-            const float labelLeftX = (float) meterArea.getRight() + 2.0f;
-            drawPeakMeter(g, meterLevelL, leftBar, 0, labelLeftX);
-            drawPeakMeter(g, meterLevelR, rightBar, 0, labelLeftX);
+            const float labelRightX = meterLabelColumnRight(meterArea);
+            drawPeakMeter(g, meterLevelL, leftBar, 0, labelRightX);
+            drawPeakMeter(g, meterLevelR, rightBar, 0, labelRightX);
             return;
         }
     }
     drawPeakMeter(g, juce::jmax(meterLevelL, meterLevelR), meterArea, 1,
-                  (float) meterArea.getRight() + 2.0f);
+                  meterLabelColumnRight(meterArea));
 }
 
 void MixerPanel::TrackStrip::resized()
@@ -1356,9 +1377,9 @@ void MixerPanel::MasterStrip::drawMeter(juce::Graphics& g)
                                    .withRight(meterArea.getRight());
     // Both halves anchor their scale labels at the FULL column's right edge
     // (see TrackStrip::drawMeter for why).
-    const float labelLeftX = (float) meterArea.getRight() + 2.0f;
-    drawPeakMeter(g, meterLevelL, leftBar, 0, labelLeftX);
-    drawPeakMeter(g, meterLevelR, rightBar, 0, labelLeftX);
+    const float labelRightX = meterLabelColumnRight(meterArea);
+    drawPeakMeter(g, meterLevelL, leftBar, 0, labelRightX);
+    drawPeakMeter(g, meterLevelR, rightBar, 0, labelRightX);
 }
 
 void MixerPanel::MasterStrip::resized()
