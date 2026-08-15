@@ -203,10 +203,16 @@ bool ArrangementView::findClipAt(juce::Point<float> pos, int& clipIndexOut,
             if (pos.y >= laneTopY(laneForY(pos.y)) + clipInset
                 && pos.y <= laneTopY(laneForY(pos.y)) + clipInset + fadeHandleHitSize)
             {
-                onFadeIn = pos.x >= xRange.getStart()
-                           && pos.x <= xRange.getStart() + fadeHandleHitSize;
-                onFadeOut = pos.x <= xRange.getEnd()
-                            && pos.x >= xRange.getEnd() - fadeHandleHitSize;
+                // The grab zones follow the handles: a square from the fade
+                // curve's top end inward (the fade end for the fade-in, the
+                // fade start for the fade-out), so the handle stays grabbable
+                // wherever the fade length puts it.
+                const float fadeInX = sampleToX(clip.startTime + clip.fadeInSamples);
+                const float fadeOutX = sampleToX(clip.startTime + clip.length - clip.fadeOutSamples);
+                onFadeIn = pos.x >= fadeInX
+                           && pos.x <= fadeInX + fadeHandleHitSize;
+                onFadeOut = pos.x <= fadeOutX
+                            && pos.x >= fadeOutX - fadeHandleHitSize;
             }
             found = true;
         }

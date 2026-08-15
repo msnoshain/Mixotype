@@ -279,7 +279,8 @@ private:
     static constexpr double minClipLength = 64;       // clips never trim below this
     static constexpr float pointHitTolerance = 7.0f; // automation point / clip-edge grab radius
     static constexpr float clipEdgeHitTolerance = 3.0f; // clip body hit zone beyond the edges
-    static constexpr float fadeHandleHitSize = 14.0f; // corner fade-handle grab zone (draw + hit)
+    static constexpr float fadeHandleHitSize = 14.0f;  // corner fade-handle grab zone (hit only)
+    static constexpr float fadeHandleDrawSize = 10.0f; // corner fade-handle triangle size (draw)
     static constexpr double edgeSnapPixels = 8.0;     // snap-to-edge pixel tolerance (playhead / clip edges)
     static constexpr float automationMargin = 8.0f;  // envelope inset inside a lane
     static constexpr float clipInset = 4.0f;         // clip top/bottom inset inside a lane (UiDesign.md §8.1)

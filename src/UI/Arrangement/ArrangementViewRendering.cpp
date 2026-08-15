@@ -265,35 +265,58 @@ void ArrangementView::drawLane(juce::Graphics& g, int lane, Track& track, juce::
 
 namespace
 {
-    // The fade shading: a triangle from the clip edge down to the fade end.
-    // The hypotenuse follows the clip's fade curve (0 = linear, 1 = log,
-    // 2 = exp, 3 = cosine), so the shaded area reads as the audible ramp.
+    // Fade curve shape: maps t∈[0,1] to the fade gain — linear /
+    // logarithmic (fast start) / exponential (slow start) / cosine
+    // (equal-power). The same shapes the engine's render ramp applies
+    // (Track.cpp), shared by the shading hypotenuse and the waveform
+    // amplitude scale below.
+    float clipFadeShape(float t, int curve)
+    {
+        switch (curve)
+        {
+            case 1:  return t * t; // log: rises fast, tails off
+            case 2:  return t * (2.0f - t); // exp: rises slowly
+            case 3:  return 0.5f - 0.5f * std::cos(juce::MathConstants<float>::pi * t);
+            default: return t; // linear
+        }
+    }
+
+    // Fade gain at a clip-relative position (0..clip.length): 1 outside the
+    // fade regions, the curve shape inside — so the waveform amplitude
+    // shrinks toward the clip edges exactly like the audible fade.
+    float clipFadeGainAt(const Clip& clip, juce::int64 clipPos)
+    {
+        clipPos = juce::jlimit<juce::int64>(0, clip.length, clipPos);
+        if (clip.fadeInSamples > 0 && clipPos < clip.fadeInSamples)
+            return clipFadeShape((float) clipPos / (float) clip.fadeInSamples, clip.fadeCurve);
+        const juce::int64 fadeOutStart = clip.length - clip.fadeOutSamples;
+        if (clip.fadeOutSamples > 0 && clipPos >= fadeOutStart)
+            return clipFadeShape((float) (clip.length - clipPos) / (float) clip.fadeOutSamples,
+                                 clip.fadeCurve);
+        return 1.0f;
+    }
+
+    // The fade shading: a triangle from the clip edge to the fade end,
+    // anchored at the clip's TOP edge — gain reads bottom (silence) to top
+    // (full), so the curve end that follows the drag sits at the top corner
+    // where the handle is. The hypotenuse follows the clip's fade curve, so
+    // the shaded area reads as the audible ramp.
     void drawFadeTriangle(juce::Graphics& g, juce::Rectangle<float> clipRect, float fadeX,
                           bool fromLeft, int curve)
     {
-        const auto fadeGain = [curve](float t) -> float
-        {
-            switch (curve)
-            {
-                case 1:  return t * t; // log: rises fast, tails off
-                case 2:  return t * (2.0f - t); // exp: rises slowly
-                case 3:  return 0.5f - 0.5f * std::cos(juce::MathConstants<float>::pi * t);
-                default: return t; // linear
-            }
-        };
         const float x0 = fromLeft ? clipRect.getX() : fadeX;
         const float x1 = fromLeft ? fadeX : clipRect.getRight();
         const float h = clipRect.getHeight();
 
         juce::Path p;
-        p.startNewSubPath(x0, clipRect.getBottom());
-        p.lineTo(x1, clipRect.getBottom());
+        p.startNewSubPath(x0, clipRect.getY());
+        p.lineTo(x1, clipRect.getY());
         constexpr int steps = 12;
         for (int i = steps; i >= 0; --i)
         {
             const float t = (float) i / (float) steps;
-            const float g = fromLeft ? fadeGain(t) : fadeGain(1.0f - t);
-            p.lineTo(x0 + (x1 - x0) * t, clipRect.getBottom() - (1.0f - g) * h);
+            const float g = fromLeft ? clipFadeShape(t, curve) : clipFadeShape(1.0f - t, curve);
+            p.lineTo(x0 + (x1 - x0) * t, clipRect.getY() + (1.0f - g) * h);
         }
         p.closeSubPath();
         g.setColour(juce::Colours::black.withAlpha(0.4f));
@@ -389,28 +412,39 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
             drawFadeTriangle(g, clipRect, sampleToX(clip.startTime + clip.length - clip.fadeOutSamples),
                              false, clip.fadeCurve);
 
-        // Corner fade-handle grab triangles: drag the top-left / top-right
-        // corner to create or adjust a fade (the hit zone is the same
-        // corner square, fadeHandleHitSize). Highlighted while hovered.
+        // Fade-handle grab triangles: drag the handle to create or adjust a
+        // fade (the hit zone follows it, fadeHandleHitSize). Each handle
+        // sits at the TOP end of its fade curve — the fade end for the
+        // fade-in, the fade start for the fade-out — so it slides along the
+        // clip's top edge with the fade length, landing on the clip's corner
+        // when the fade is zero. A small right triangle with its right angle
+        // at the curve's top end, pointing into the clip. Highlighted while
+        // hovered.
         const bool handleHovered = fadeHoverTrack == track.getId()
                                    && fadeHoverClip == clipIndex;
         if (clipRect.getWidth() > fadeHandleHitSize * 2.0f)
         {
+            const float fadeInX = sampleToX(clip.startTime + clip.fadeInSamples);
+            const float fadeOutX = sampleToX(clip.startTime + clip.length - clip.fadeOutSamples);
             const auto drawFadeHandle = [&](bool left)
             {
-                const float s = fadeHandleHitSize;
+                // Drawn smaller than the grab zone (fadeHandleDrawSize vs
+                // fadeHandleHitSize): an invisible margin keeps the handle
+                // easy to grab without a bulky visual.
+                const float s = fadeHandleDrawSize;
+                const float anchorX = left ? fadeInX : fadeOutX;
                 juce::Path p;
                 if (left)
                 {
-                    p.startNewSubPath(clipRect.getX() + s, clipRect.getY());
-                    p.lineTo(clipRect.getX() + s, clipRect.getY() + s);
-                    p.lineTo(clipRect.getX(), clipRect.getY() + s);
+                    p.startNewSubPath(anchorX, clipRect.getY());
+                    p.lineTo(anchorX + s, clipRect.getY());
+                    p.lineTo(anchorX, clipRect.getY() + s);
                 }
                 else
                 {
-                    p.startNewSubPath(clipRect.getRight() - s, clipRect.getY());
-                    p.lineTo(clipRect.getRight() - s, clipRect.getY() + s);
-                    p.lineTo(clipRect.getRight(), clipRect.getY() + s);
+                    p.startNewSubPath(anchorX - s, clipRect.getY());
+                    p.lineTo(anchorX, clipRect.getY());
+                    p.lineTo(anchorX, clipRect.getY() + s);
                 }
                 p.closeSubPath();
                 const bool hovered = handleHovered
@@ -573,8 +607,16 @@ bool ArrangementView::drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& 
         if (maxVal < minVal)
             continue;
 
-        const float y1 = juce::jmax(clipRect.getY(), centreY - maxVal * halfH);
-        const float y2 = juce::jmin(clipRect.getBottom(), centreY - minVal * halfH);
+        // Fades scale the displayed amplitude (UiDesign.md §8.1): the
+        // waveform shrinks toward the clip edges along the fade curve, like
+        // the audible ramp (clipPos - sourceOffset = position within the
+        // clip's timeline, the same space the engine ramps in).
+        const float ampGain = clipFadeGainAt(clip, clipPos - clip.sourceOffset);
+        if (ampGain <= 0.0f)
+            continue;
+
+        const float y1 = juce::jmax(clipRect.getY(), centreY - maxVal * ampGain * halfH);
+        const float y2 = juce::jmin(clipRect.getBottom(), centreY - minVal * ampGain * halfH);
         g.drawLine((float) col + 0.5f, y1, (float) col + 0.5f, y2, 1.0f);
     }
     return true;
@@ -662,8 +704,13 @@ void ArrangementView::drawWaveformFromSamples(juce::Graphics& g, const Clip& cli
         if (maxVal < minVal)
             continue;
 
-        const float y1 = juce::jmax(clipRect.getY(), centreY - maxVal * halfH);
-        const float y2 = juce::jmin(clipRect.getBottom(), centreY - minVal * halfH);
+        // Same fade amplitude scale as the peak path (see above).
+        const float ampGain = clipFadeGainAt(clip, clipPos - clip.sourceOffset);
+        if (ampGain <= 0.0f)
+            continue;
+
+        const float y1 = juce::jmax(clipRect.getY(), centreY - maxVal * ampGain * halfH);
+        const float y2 = juce::jmin(clipRect.getBottom(), centreY - minVal * ampGain * halfH);
         g.drawLine((float) col + 0.5f, y1, (float) col + 0.5f, y2, 1.0f);
     }
 }
