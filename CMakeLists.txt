@@ -40,7 +40,7 @@ add_custom_command(TARGET Mixotype POST_BUILD
 
 # UI translation tables (i18n): shipped as resource files next to the exe
 # like the fonts/logo, read at runtime by I18n from <exe>/lang/; English is
-# the built-in source language and needs no file (see docs/I18n.md).
+# the built-in source language and needs no file (see src/Utils/I18n.md).
 add_custom_command(TARGET Mixotype POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_CURRENT_SOURCE_DIR}/src/Assets/lang

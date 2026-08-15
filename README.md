@@ -73,7 +73,7 @@ cmake --build build
 
 Run `build/Mixotype_artefacts/Debug/Mixotype.exe`. On first launch the app scans your installed VST3 plugins — a one-time step. Then create a project, drag in your audio, and start mixing.
 
-To bring an AI agent in, simply connect it to the app's live control server — the full interface manual and a sample session are in [docs/ControlApi.md](docs/ControlApi.md).
+To bring an AI agent in, simply connect it to the app's live control server — the full interface manual and a sample session are in [src/ControlAPI/ControlApi.md](src/ControlAPI/ControlApi.md).
 
 ## 🔜 Roadmap
 
@@ -87,11 +87,12 @@ To bring an AI agent in, simply connect it to the app's live control server — 
 
 | Doc | Contents |
 |-----|----------|
+| [docs/Agents.md](docs/Agents.md) | Development manual — project map, threading model, red lines, doc decision table |
+| [src/Audio/AGENTS.md](src/Audio/AGENTS.md) | Audio engine — graph, graveyard, clip model, automation, render |
+| [src/ControlAPI/ControlApi.md](src/ControlAPI/ControlApi.md) | AI control interface — protocol, error codes, full method reference |
+| [src/App/ProjectFileFormat.md](src/App/ProjectFileFormat.md) | `.mxp` project file format |
+| [src/UI/UiDesign.md](src/UI/UiDesign.md) | UI design spec — the single authority for all UI work |
 | [docs/ProductIntroduction.md](docs/ProductIntroduction.md) | Product vision, pain points and use cases — non-technical |
-| [docs/Architecture.md](docs/Architecture.md) | Threading model, real-time mechanisms, design constraints |
-| [docs/ControlApi.md](docs/ControlApi.md) | AI control interface — protocol, error codes, full method reference |
-| [docs/ProjectFileFormat.md](docs/ProjectFileFormat.md) | `.mxp` project file format |
-| [docs/UiDesign.md](docs/UiDesign.md) | UI design spec — the single authority for all UI work |
 
 ## ⚖️ License
 

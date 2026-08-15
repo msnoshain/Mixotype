@@ -4,7 +4,7 @@
 >
 > 标记约定（贯穿全文）：**✅ 已实现**（可直接调用）；**➕ 设计定案、待实现**（调用返回 `-32601` Method not found）；**△ 未来预留**（仅设计意图）。
 >
-> 实现位置：`src/ControlAPI/JsonRpcServer.cpp`（传输层）、`src/ControlAPI/CommandDispatcher.cpp`（注册表分发）、`src/ControlAPI/methods/`（各域方法实现）。底层机制见 [Architecture.md](Architecture.md)；工程文件格式见 [ProjectFileFormat.md](ProjectFileFormat.md)。
+> 实现位置：`src/ControlAPI/JsonRpcServer.cpp`（传输层）、`src/ControlAPI/CommandDispatcher.cpp`（注册表分发）、`src/ControlAPI/methods/`（各域方法实现）。底层机制见 [AGENTS.md](AGENTS.md)（本模块指南）与 [../Audio/AGENTS.md](../Audio/AGENTS.md)；工程文件格式见 [../App/ProjectFileFormat.md](../App/ProjectFileFormat.md)。
 
 ---
 
@@ -249,7 +249,7 @@ def call(s, method, params=None, next_id=[0]):
 
 ### 6.1 `project.*` — 工程生命周期
 
-新建、保存、加载、离线导出。保存不要求传输停止；加载/导出要求停止。工程文件为 XML 格式，见 [ProjectFileFormat.md](ProjectFileFormat.md)。
+新建、保存、加载、离线导出。保存不要求传输停止；加载/导出要求停止。工程文件为 XML 格式，见 [../App/ProjectFileFormat.md](../App/ProjectFileFormat.md)。
 
 | 方法 | 参数 | 返回 | 状态 |
 |------|------|------|------|
@@ -259,7 +259,7 @@ def call(s, method, params=None, next_id=[0]):
 | `project.export` | **`path`** string, `duration?` int64（默认 = 工程长度 + 2s 尾音）, `range?` string `"project"`/`"loop"`（默认 `"project"`；`"loop"` 要求已启用循环区）, `bitDepth?` int 16/24/32（默认 = 工程位深）, `sampleRate?` double（默认 = 工程采样率；与工程不同时导出后重采样）, `realTime?` bool（默认 false；true = 实时导出——播放走带同时录制 master 输出，时长 = 实际播放时长，**同步调用将阻塞该客户端线程数分钟**）, `mute?` bool（默认 false；仅实时导出有效——录制时设备静音） | `true`（要求停止；离线渲染时自动化生效） | ✅ |
 | `project.getInfo` | — | `{name, path, length, sampleRate, bitDepth, trackCount, dirty}`（`name` 为工程显示名，可经 `project.rename` 修改；`path` 未保存过为空串；`length` 为 `max(clip.start+length)` + 2s 尾音；`sampleRate`/`bitDepth` 为工程元数据，新建时设置、加载时恢复） | ✅ |
 | `project.rename` | **`name`** string | `true`（随 `project.save` 持久化到 `.mxp` 根元素，加载时恢复） | ✅ |
-| `project.getLoadStatus` | — | `{fullyLoaded, pendingClips, pendingPlugins}`（`pendingClips` = 音频尚未后台加载完成的片段数；`pendingPlugins` = 尚未实例化的插件数（打开时骨架恢复，消息线程逐个实例化，见 Architecture.md §4.4）；`fullyLoaded` = 两者均为 0；无工程打开时 `{fullyLoaded:true, pendingClips:0, pendingPlugins:0}`） | ✅ `project.load` 返回时界面即可操作，片段音频在后台并行加载、插件延迟实例化；AI 工作流轮询此方法，待 `fullyLoaded` 后再开始混音 |
+| `project.getLoadStatus` | — | `{fullyLoaded, pendingClips, pendingPlugins}`（`pendingClips` = 音频尚未后台加载完成的片段数；`pendingPlugins` = 尚未实例化的插件数（打开时骨架恢复，消息线程逐个实例化，见 ../Audio/AGENTS.md §3.4）；`fullyLoaded` = 两者均为 0；无工程打开时 `{fullyLoaded:true, pendingClips:0, pendingPlugins:0}`） | ✅ `project.load` 返回时界面即可操作，片段音频在后台并行加载、插件延迟实例化；AI 工作流轮询此方法，待 `fullyLoaded` 后再开始混音 |
 
 ```json
 → {"jsonrpc":"2.0","id":1,"method":"project.save","params":{"path":"C:\\projects\\mix1\\mix1.mxp"}}
@@ -347,7 +347,7 @@ def call(s, method, params=None, next_id=[0]):
 
 > **master 总线注**：master 是引擎内固定轨道（`id = -1`，Group 型，名称 "Master"）。`track.list` 不返回它，但全部 `track.*`/`plugin.*` 方法可用 `trackId:-1` 直接寻址（读音量/峰值、设 M/S/Pan、挂载双链插件等）；`track.delete` 拒绝删除它。master 独奏标志不参与全局独奏逻辑（编组轨语义）。
 
-> **FX 轨道注**：FX 轨（`type="fx"`）是纯效果总线——不承载片段（`clip.import` 返回 `-32009`）、不可手动独奏（`track.setSolo` 对 FX 轨静默忽略、`soloed` 恒为 `false`）：其输入全部来自其他轨道的发送，独奏它会静音其来源而失去信号。发送语义与路由语义同样适用于 FX 轨（发送/输出目标可以是 FX 轨，FX 轨也可作为发送源）。A 独奏时，A 发送到的 FX 轨 B 跟随独奏（保持可听），见 Architecture.md §4.1。
+> **FX 轨道注**：FX 轨（`type="fx"`）是纯效果总线——不承载片段（`clip.import` 返回 `-32009`）、不可手动独奏（`track.setSolo` 对 FX 轨静默忽略、`soloed` 恒为 `false`）：其输入全部来自其他轨道的发送，独奏它会静音其来源而失去信号。发送语义与路由语义同样适用于 FX 轨（发送/输出目标可以是 FX 轨，FX 轨也可作为发送源）。A 独奏时，A 发送到的 FX 轨 B 跟随独奏（保持可听），见 ../Audio/AGENTS.md §3.1。
 
 > **工作模式注**：`track.setMode` 把轨道的**工作模式**切为 `"mono"`/`"stereo"`——只对 audio 轨有效（group/FX/midi 是恒立体声的总线，`mode` 恒为 `"stereo"`，调用返回 `-32016`）；未知模式字符串同样返回 `-32016`。模式决定片段输出如何进入效果链与发送（立体声轨把单声道片段复制到双声道；单声道轨把立体声片段 `(L+R)/2` 下混后复制到双声道——原始音频永不修改），也决定电平表显示（立体声轨左右分条、单声道轨单条，见 UiDesign.md §8.2）；**片段波形显示与模式无关**——只看片段自身声道数（立体声片段恒上下分声道，见 UiDesign.md §8.1）。右键菜单/拖放创建的轨道默认立体声；拖入音频新建的轨道跟随文件的声道数（单声道文件 → mono 轨）。
 
@@ -370,9 +370,9 @@ def call(s, method, params=None, next_id=[0]):
 
 ### 6.5 `clip.*` — 片段
 
-**域定位**：片段是时间轴上**独立于轨道的对象**；当前实现模型中片段由宿主轨道持有（不可变快照 + 原子交换，见 Architecture.md §4.3），因此所有方法以 `trackId + clipIndex` 定位——与 `automation.*` 的 `trackId + paramId` 同构。未来片段提升为独立对象（跨轨引用/共享片段）时方法签名不变。
+**域定位**：片段是时间轴上**独立于轨道的对象**；当前实现模型中片段由宿主轨道持有（不可变快照 + 原子交换，见 ../Audio/AGENTS.md §3.3），因此所有方法以 `trackId + clipIndex` 定位——与 `automation.*` 的 `trackId + paramId` 同构。未来片段提升为独立对象（跨轨引用/共享片段）时方法签名不变。
 
-音频数据在导入时读入内存（控制线程）：源文件先按需**拷贝原始音频**到工程 `Audio/` 目录（若工程已保存为工程目录模式且文件不在目录内），再 **SRC 到工程采样率**（源采样率与工程不一致时；重采样缓存见 Architecture.md §4.11，缓存命中时免转换），片段时间轴坐标以工程采样率为准。片段可放在时间轴任意位置，`start + length` 允许超过源文件长度（超出部分播放为静音）。**编组轨道不能持有片段**（`clip.import` 返回 `-32009`）。
+音频数据在导入时读入内存（控制线程）：源文件先按需**拷贝原始音频**到工程 `Audio/` 目录（若工程已保存为工程目录模式且文件不在目录内），再 **SRC 到工程采样率**（源采样率与工程不一致时；重采样缓存见 ../App/AGENTS.md §3.5，缓存命中时免转换），片段时间轴坐标以工程采样率为准。片段可放在时间轴任意位置，`start + length` 允许超过源文件长度（超出部分播放为静音）。**编组轨道不能持有片段**（`clip.import` 返回 `-32009`）。
 
 | 方法 | 参数 | 返回 | 状态 |
 |------|------|------|------|
@@ -413,7 +413,7 @@ def call(s, method, params=None, next_id=[0]):
 
 **双链（推子前/推子后）**：每条轨道有两条插件链——推子前链（图内位于推子 `TrackBaseNode` 之前，`chain:"pre"`，默认）与推子后链（图内位于推子之后，`chain:"post"`）。除 `plugin.list` 外全部方法接受可选 `chain` 参数（`"pre"`/`"post"`，缺省 `"pre"`），`pluginIndex` 在所选链内寻址。**master 总线是 id `-1` 的轨道**（Group 型，见 §6.4 注），`plugin.list` 传 `trackId:-1` 可枚举 master 的双链插件。
 
-**旁路联动**：`plugin.bypass`/`plugin.unbypass` 置 host 旁路标志的同时置插件自身的旁路参数（VST3 `kIsBypass`，与插件编辑器内的旁路按钮是**同一属性**）——`plugin.list` 的 `bypassed` 字段始终反映联动后的实际状态（插件编辑器内切换旁路后 ≤100ms 镜像回标志，见 Architecture.md §4.4）。旁路翻转经有效延迟变化触发图重建，延迟补偿 ≤100ms 内追平，被旁路轨不会相对其他轨提前或滞后。
+**旁路联动**：`plugin.bypass`/`plugin.unbypass` 置 host 旁路标志的同时置插件自身的旁路参数（VST3 `kIsBypass`，与插件编辑器内的旁路按钮是**同一属性**）——`plugin.list` 的 `bypassed` 字段始终反映联动后的实际状态（插件编辑器内切换旁路后 ≤100ms 镜像回标志，见 ../Audio/AGENTS.md §3.4）。旁路翻转经有效延迟变化触发图重建，延迟补偿 ≤100ms 内追平，被旁路轨不会相对其他轨提前或滞后。
 
 | 方法 | 参数 | 返回 | 状态 |
 |------|------|------|------|
@@ -421,7 +421,7 @@ def call(s, method, params=None, next_id=[0]):
 | `plugin.setParameter` | **`trackId`**, **`pluginIndex`**, **`paramIndex`**, **`value`** double 0–1, `chain?` | `true` | ✅ |
 | `plugin.bypass` | **`trackId`**, **`pluginIndex`**, `bypass?` bool 默认 true, `chain?` | `true` | ✅ |
 | `plugin.unbypass` | **`trackId`**, **`pluginIndex`**, `chain?` | `true` | ✅（等价 `plugin.bypass {bypass:false}`，保留兼容） |
-| `plugin.list` | **`trackId`** | `[{index, chain, name, id, manufacturer, bypassed, loading, numInputChannels, numOutputChannels}]`——**两条链合并返回**（先全部 `"pre"` 再全部 `"post"`）；`index` 为链内序号；manufacturer/channels 来自扫描描述，文件缺失时为空/0；`loading` = 工程打开后尚未实例化的骨架（`name` 为空，就绪后变为 false，见 Architecture.md §4.4） | ✅ 枚举——`plugin.setIndex` 的前置：AI 必须先知道链上插件与各自 (chain, index) |
+| `plugin.list` | **`trackId`** | `[{index, chain, name, id, manufacturer, bypassed, loading, numInputChannels, numOutputChannels}]`——**两条链合并返回**（先全部 `"pre"` 再全部 `"post"`）；`index` 为链内序号；manufacturer/channels 来自扫描描述，文件缺失时为空/0；`loading` = 工程打开后尚未实例化的骨架（`name` 为空，就绪后变为 false，见 ../Audio/AGENTS.md §3.4） | ✅ 枚举——`plugin.setIndex` 的前置：AI 必须先知道链上插件与各自 (chain, index) |
 | `plugin.setIndex` | **`trackId`**, **`pluginIndex`**, **`newIndex`**, `chain?` | `true` | ✅ 声明式目标位置：插件移动到链内 `newIndex`（越界返回 -32000 系错误），一次拓扑更新、自动化参数与曲线跟随实例 |
 
 ```json
@@ -602,11 +602,11 @@ call(s, "project.export", {"path": r"C:\projects\mix1.wav"})
 
 ### 9.1 目录结构
 
-`src/ControlAPI/` 的完整目录树（各文件职责注释）见 [Architecture.md](Architecture.md) §2.1。要点：方法实现按域分组于 `src/ControlAPI/methods/`（每文件一组注册函数，域见 §3）。
+`src/ControlAPI/` 的完整目录树（各文件职责注释）见 [AGENTS.md](AGENTS.md) §2。要点：方法实现按域分组于 `src/ControlAPI/methods/`（每文件一组注册函数，域见 §3）。
 
 ### 9.2 分发流程
 
-`dispatch()` 全程持 `commandLock` 串行化所有命令（多客户端不并发改引擎；UI 线程不取该锁）。固定流程——解析请求 → 注册表查找 → `validateParams` 按 `ParamSchema` 契约校验 → 执行 → `RpcError` 统一转错误信封（各步错误码见 §5，机制见 [Architecture.md](Architecture.md) §4.8）。
+`dispatch()` 全程持 `commandLock` 串行化所有命令（多客户端不并发改引擎；UI 线程不取该锁）。固定流程——解析请求 → 注册表查找 → `validateParams` 按 `ParamSchema` 契约校验 → 执行 → `RpcError` 统一转错误信封（各步错误码见 §5，机制见 [AGENTS.md](AGENTS.md) §3.1）。
 
 方法实现**不接触请求 id、不构建信封**——只返回 result 或抛 `RpcError(code, message)`。
 

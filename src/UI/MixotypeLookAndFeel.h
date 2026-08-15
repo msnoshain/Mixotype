@@ -1,7 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 
-// Mixotype dark theme — the JUCE mapping of docs/UiDesign.md.
+// Mixotype dark theme — the JUCE mapping of UiDesign.md.
 //
 // Design tokens are centralised here (UiDesign.md §2 colours / §3 fonts / §4
 // spacing & grid / §6 layout sizes); all widget drawing is reimplemented

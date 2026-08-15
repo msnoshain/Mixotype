@@ -832,7 +832,7 @@ namespace UiHelpers
 
     // The UI display name for an automation parameter, translated at display
     // time. The engine's automationParamDisplayName (Engine.h) also feeds the
-    // RPC layer — which intentionally stays English (docs/I18n.md) — so the
+    // RPC layer — which intentionally stays English (I18n.md) — so the
     // translation happens on the UI side only. Composed names (plugin / send
     // params) fall back to the English source, which is fine: only the
     // built-in "Volume" / "Pan" / "Mute" tokens have translations.

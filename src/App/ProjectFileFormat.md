@@ -1,8 +1,8 @@
 # Mixotype 工程文件格式规范 v1.2（.mxp）
 
 > 本规范定义 Mixotype DAW 的工程文件（`.mxp`）格式。工程文件为 UTF-8 XML，由 JUCE `ValueTree` 序列化生成；导出音频为 WAV。
-> 实现位置：`src/App/ProjectManager.cpp`；相关接口见 [ControlApi.md](ControlApi.md) 的 `project.*` 方法。
-> 相关文档：工程保存/加载的引擎侧语义、采样率模型与 SRC/Cache 机制见 [Architecture.md](Architecture.md) §4.11。
+> 实现位置：`src/App/ProjectManager.cpp`；相关接口见 [../ControlAPI/ControlApi.md](../ControlAPI/ControlApi.md) 的 `project.*` 方法。
+> 相关文档：工程保存/加载的引擎侧语义、采样率模型与 SRC/Cache 机制见 [AGENTS.md](AGENTS.md) §3（本目录模块指南）；片段/自动化/插件链的引擎机制见 [../Audio/AGENTS.md](../Audio/AGENTS.md)。
 
 ---
 
@@ -69,8 +69,8 @@
 | sampleRate | double | 否 | 工程采样率（元数据；新建时设置、加载时自动切换设备，缺省 = 当前设备采样率） |
 | bitDepth | int | 否 | 工程位深 16/24/32（导出默认值；缺省 32） |
 | copyAudioOnImport | 0/1 | 否 | 导入时是否拷贝原始音频到 `Audio/`（缺省 1） |
-| duration | int64 | 否 | **工程时长（采样数）**：时间轴最大显示范围的基准（编排视图横向滚动/缩放到底 = max(本属性, 片段末) + 1 分钟尾部；播放到达该边界自动停止，见 UiDesign.md §6.5）。新建工程默认 5 分钟；Preferences > Projects 页编辑当前工程的值（分钟或 M:SS 输入）；保存时恒为 max(本属性, 片段末)（片段被拖到时长之外 → 时长跟随增长）；加载时缺省 0 = 从片段末推导（旧文件向后兼容） |
-| laneHeight | double | 否 | **轨道统一基高（像素）**：编排视图/轨道列表 lane 高度的均匀分量（Ctrl+Shift+滚轮缩放、zoom-to-fit 与预设下拉框调整的基高，见 UiDesign.md §6.4/§6.5）。保存时由 UI 视图状态写入；加载时恢复，缺省 = 保持当前 UI 值 |
+| duration | int64 | 否 | **工程时长（采样数）**：时间轴最大显示范围的基准（编排视图横向滚动/缩放到底 = max(本属性, 片段末) + 1 分钟尾部；播放到达该边界自动停止，见 ../UI/UiDesign.md §6.5）。新建工程默认 5 分钟；Preferences > Projects 页编辑当前工程的值（分钟或 M:SS 输入）；保存时恒为 max(本属性, 片段末)（片段被拖到时长之外 → 时长跟随增长）；加载时缺省 0 = 从片段末推导（旧文件向后兼容） |
+| laneHeight | double | 否 | **轨道统一基高（像素）**：编排视图/轨道列表 lane 高度的均匀分量（Ctrl+Shift+滚轮缩放、zoom-to-fit 与预设下拉框调整的基高，见 ../UI/UiDesign.md §6.4/§6.5）。保存时由 UI 视图状态写入；加载时恢复，缺省 = 保持当前 UI 值 |
 | timelineZoom | double | 否 | **时间轴缩放尺度（采样点/像素）**：编排视图横向缩放的当前值（缩放滑块/滚轮/菜单 Zoom 的 `samplesPerPixel`）。保存时由 UI 视图状态写入；加载时恢复（钳制在缩放范围内），缺省 = 保持当前 UI 值 |
 
 子元素顺序固定：`Transport`、`Track`*。
@@ -92,7 +92,7 @@
 | id | int | 轨道 ID，加载时按此值重建（全局唯一） |
 | name | string | 轨道名 |
 | type | enum | `"audio"` / `"midi"` / `"group"` / `"fx"`（master 总线为 `"group"` + `id="-1"`） |
-| mode | enum | **工作模式** `"stereo"` / `"mono"`——仅 audio 轨可持久化为 `"mono"`；group/FX/midi 轨恒为 `"stereo"`。缺省 = `"stereo"`（旧工程文件无此属性按立体声加载，向后兼容）。模式决定片段输出进入效果链/发送前的格式转换（立体声轨复制单声道片段；单声道轨把立体声片段 `(L+R)/2` 下混），见 ControlApi.md §6.4 与 UiDesign.md §8.1/§8.2 |
+| mode | enum | **工作模式** `"stereo"` / `"mono"`——仅 audio 轨可持久化为 `"mono"`；group/FX/midi 轨恒为 `"stereo"`。缺省 = `"stereo"`（旧工程文件无此属性按立体声加载，向后兼容）。模式决定片段输出进入效果链/发送前的格式转换（立体声轨复制单声道片段；单声道轨把立体声片段 `(L+R)/2` 下混），见 ../ControlAPI/ControlApi.md §6.4 与 ../UI/UiDesign.md §8.1/§8.2 |
 | volume | float | 音量 0.0–2.0（>1 为增益补偿，与混音台推子一致） |
 | pan | float | 声像 -1.0–1.0 |
 | muted / soloed | 0/1 | 静音 / 独奏 |
@@ -101,7 +101,7 @@
 | outputTarget | int | 输出路由目标：编组/FX 轨道 ID，`-1` 表示 master（默认），`-2` 表示 `<None>`（不输出）。仅 group/FX 类型轨道可作为路由目标 |
 | automationParams | string | 已启用自动化参数列表，逗号分隔（UI 下拉框状态；曲线数据在 `Automation` 元素中）。缺省为空 |
 | automationSelected | string | 当前在编排视图显示的自动化 paramId；缺省/空 = `<None>`（不显示曲线） |
-| height | double | **轨道有效高度（像素，36–320）**：编排视图 lane/轨道列表行的实际高度（= 根属性 `laneHeight` 基高 × 单轨系数，border 拖拽调整值，见 UiDesign.md §6.4）。由 UI 视图状态写入；加载时恢复为基高的比例系数。缺省 = 基高（无单轨调整）。master 轨道（`id="-1"`）无 lane，不写此属性 |
+| height | double | **轨道有效高度（像素，36–320）**：编排视图 lane/轨道列表行的实际高度（= 根属性 `laneHeight` 基高 × 单轨系数，border 拖拽调整值，见 ../UI/UiDesign.md §6.4）。由 UI 视图状态写入；加载时恢复为基高的比例系数。缺省 = 基高（无单轨调整）。master 轨道（`id="-1"`）无 lane，不写此属性 |
 
 ### 4.1 Clip（音频片段）
 
@@ -122,7 +122,7 @@
 
 - `EnvelopePoint`：`time`（**片段内相对**采样位置 0..length）、`gain`（0–2，默认 1.0）——增益包络点，按 `time` 升序存储；无包络时无子元素。点列仅在 `envelopeEnabled=1` 时生效（关闭时保留但惰性）
 
-约定：片段可放在时间轴任意位置；`start + length` 允许超过源文件长度（超出部分播放为静音）；片段内容窗口为源音频 `[sourceOffset, sourceOffset + length)`——分割后半段与左边缘修剪用非 0 的 `sourceOffset` 保持音频与时间轴粘合（见 Architecture.md §4.3）；片段音频由**后台导入线程**读入内存（打开工程时先放骨架 clip，音频逐条就绪，见 §6）——**采样率与工程不一致时先 SRC 到播放采样率**（4 点 Lagrange，缓存于 `Cache/`，见 §6）。**编组/FX 轨道（type="group"/"fx"）不含 Clip 元素**——其音频仅由路由/发送到它的其他轨道提供。
+约定：片段可放在时间轴任意位置；`start + length` 允许超过源文件长度（超出部分播放为静音）；片段内容窗口为源音频 `[sourceOffset, sourceOffset + length)`——分割后半段与左边缘修剪用非 0 的 `sourceOffset` 保持音频与时间轴粘合（见 ../Audio/AGENTS.md §3.3）；片段音频由**后台导入线程**读入内存（打开工程时先放骨架 clip，音频逐条就绪，见 §6）——**采样率与工程不一致时先 SRC 到播放采样率**（4 点 Lagrange，缓存于 `Cache/`，见 §6）。**编组/FX 轨道（type="group"/"fx"）不含 Clip 元素**——其音频仅由路由/发送到它的其他轨道提供。
 
 ### 4.2 Plugin（效果器）
 
@@ -148,7 +148,7 @@
 | pan | double | 发送声像（-1–1，默认 0.0） |
 | muted | int | 发送静音（0/1，默认 0） |
 
-发送语义（取信号位置在效果器链之后、推子之前；目标约束）见 [ControlApi.md](ControlApi.md) §6.4。每条发送携带独立增益/声像/静音（随工程持久化与撤销快照）。加载时在**全部轨道创建之后**恢复（两遍加载）；旧版工程文件无后三属性 → 加载后使用默认值（增益 1.0、声像居中、未静音），向后兼容。
+发送语义（取信号位置在效果器链之后、推子之前；目标约束）见 [../ControlAPI/ControlApi.md](../ControlAPI/ControlApi.md) §6.4。每条发送携带独立增益/声像/静音（随工程持久化与撤销快照）。加载时在**全部轨道创建之后**恢复（两遍加载）；旧版工程文件无后三属性 → 加载后使用默认值（增益 1.0、声像居中、未静音），向后兼容。
 
 ### 4.4 Automation（自动化曲线）
 
@@ -194,11 +194,11 @@
 | 位深 | 16/24/32（默认 = 工程位深；16/24-bit 写出自带 dither） |
 | 采样率 | 默认 = 工程采样率；自定义时渲染后重采样 |
 
-渲染期间传输自动应用，完成后位置停在渲染终点；要求传输处于停止状态（见 ControlApi.md §4.7）。UI 默认输出路径见 UiDesign.md §8.5。
+渲染期间传输自动应用，完成后位置停在渲染终点；要求传输处于停止状态（见 ../ControlAPI/ControlApi.md §4.7）。UI 默认输出路径见 ../UI/UiDesign.md §8.5。
 
 ## 8. JSON-RPC 映射
 
-全部 RPC 方法的参数与返回见 [ControlApi.md](ControlApi.md) §6（`track.*`/`project.*`/`transport.*`）；本规范 §4 各元素与 RPC 方法的对应关系已在各节注明，不再重复列表。
+全部 RPC 方法的参数与返回见 [../ControlAPI/ControlApi.md](../ControlAPI/ControlApi.md) §6（`track.*`/`project.*`/`transport.*`）；本规范 §4 各元素与 RPC 方法的对应关系已在各节注明，不再重复列表。
 
 ## 9. 兼容性策略
 

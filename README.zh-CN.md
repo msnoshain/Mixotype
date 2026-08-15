@@ -73,7 +73,7 @@ cmake --build build
 
 运行 `build/Mixotype_artefacts/Debug/Mixotype.exe`。首次启动会自动扫描已安装的 VST3 插件，只需等待一次。随后新建工程、拖入音频，即可开始混音。
 
-接入 AI：让 agent 连接应用的实时控制服务器，即可像混音师一样操作混音台——完整接口手册与示例会话见 [docs/ControlApi.md](docs/ControlApi.md)。
+接入 AI：让 agent 连接应用的实时控制服务器，即可像混音师一样操作混音台——完整接口手册与示例会话见 [src/ControlAPI/ControlApi.md](src/ControlAPI/ControlApi.md)。
 
 ## 🔜 路线图
 
@@ -87,11 +87,12 @@ cmake --build build
 
 | 文档 | 内容 |
 |------|------|
+| [docs/Agents.md](docs/Agents.md) | 开发工作手册——项目地图、线程模型、红线、文档决策表 |
+| [src/Audio/AGENTS.md](src/Audio/AGENTS.md) | 音频引擎——图、延迟回收、片段模型、自动化、渲染 |
+| [src/ControlAPI/ControlApi.md](src/ControlAPI/ControlApi.md) | AI 控制接口——协议、错误码、全部方法参考 |
+| [src/App/ProjectFileFormat.md](src/App/ProjectFileFormat.md) | `.mxp` 工程文件格式 |
+| [src/UI/UiDesign.md](src/UI/UiDesign.md) | UI 设计规范——全部 UI 工作的唯一权威 |
 | [docs/ProductIntroduction.md](docs/ProductIntroduction.md) | 产品定位、痛点与价值——非技术视角 |
-| [docs/Architecture.md](docs/Architecture.md) | 线程模型、实时机制与设计约束 |
-| [docs/ControlApi.md](docs/ControlApi.md) | AI 控制接口——协议、错误码、全部方法参考 |
-| [docs/ProjectFileFormat.md](docs/ProjectFileFormat.md) | `.mxp` 工程文件格式 |
-| [docs/UiDesign.md](docs/UiDesign.md) | UI 设计规范——全部 UI 工作的唯一权威 |
 
 ## ⚖️ 许可
 

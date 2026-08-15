@@ -7,7 +7,7 @@
 
 // plugin.* - plugin parameters, bypass and chain order. Every method locates
 // the plugin via trackId + pluginIndex (trackId is required; see
-// docs/ControlApi.md §10 D6). For backward compatibility the legacy "pluginId"
+// ControlApi.md §10 D6). For backward compatibility the legacy "pluginId"
 // key is accepted as an alias of pluginIndex. The optional "chain" parameter
 // ("pre" / "post", default "pre") selects the track's pre-fader or post-fader
 // chain.

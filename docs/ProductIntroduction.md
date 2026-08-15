@@ -1,7 +1,7 @@
 # Mixotype 产品介绍
 
 > 本文档介绍 Mixotype 的产品定位、所要解决的痛点、核心解法、产品能力与应用价值，帮助读者在最短时间内完整理解"这是一个什么样的产品、为谁解决什么问题"。
-> 技术实现细节见 [Architecture.md](Architecture.md)，功能接口见 [ControlApi.md](ControlApi.md)。
+> 技术实现细节见 [Agents.md](Agents.md)（工作手册）与各源码目录的模块指南，功能接口见 [src/ControlAPI/ControlApi.md](../src/ControlAPI/ControlApi.md)。
 
 ---
 

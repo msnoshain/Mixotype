@@ -6,7 +6,7 @@
 // juce::translate(). English is the built-in source language — the strings
 // in the code — and needs no table; any other language is a table of
 // "source text" -> "translated text" lines (the JUCE .juce text format,
-// see docs/I18n.md). UI code wraps every user-visible string in
+// see I18n.md). UI code wraps every user-visible string in
 // juce::translate(); RPC error messages and logs intentionally stay
 // English. All access happens on the message thread.
 namespace I18n

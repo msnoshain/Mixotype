@@ -8,7 +8,7 @@
 
 // Project management: save / load the project as XML (ValueTree), bounce the
 // current state to a WAV file, and import audio clips. File format: see
-// docs/ProjectFileFormat.md.
+// ProjectFileFormat.md.
 //
 // Project directory layout (saved projects): the .mxp lives at the root of a
 // project directory together with an Audio/ folder holding copies of imported

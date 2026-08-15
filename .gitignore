@@ -6,5 +6,4 @@ build/
 *.user
 
 # Personal agent workflow (local only)
-AGENTS.md
 .dsh/
