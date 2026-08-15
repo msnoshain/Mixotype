@@ -44,13 +44,47 @@ void ArrangementView::mouseDoubleClick(const juce::MouseEvent& e)
             && !onLeft && !onRight && !onFadeIn && !onFadeOut)
         {
             Clip clip;
-            if (getClip(track->getId(), clipIndex, clip)
-                && envelopePointIndexAt(e.position, clip,
-                                        laneForY((float) e.position.y),
-                                        laneRectFor(laneForY((float) e.position.y),
-                                                    contentRect())) < 0)
-                addEnvelopePoint(track->getId(), clipIndex, e.position,
-                                 laneForY((float) e.position.y));
+            if (!getClip(track->getId(), clipIndex, clip))
+                return;
+            const int lane = laneForY((float) e.position.y);
+            // Double-clicking an existing point is a drag gesture (the
+            // second mouseDown already started it), not an insertion.
+            if (envelopePointIndexAt(e.position, clip, lane,
+                                     laneRectFor(lane, contentRect())) >= 0)
+                return;
+            // With gain adjustment ON, points only insert near the envelope
+            // polyline itself (same ±7px rule as the automation curves, so
+            // the insertable zone is exactly the painted line). While it is
+            // OFF, a double-click on the body enables the envelope and adds
+            // a point at the click — the "start shaping" gesture.
+            if (clip.gainEnvelopeEnabled)
+            {
+                const auto laneRect = laneRectFor(lane, contentRect());
+                const float top = (float) laneRect.getY() + clipInset;
+                const float h = (float) laneRect.getHeight() - 2.0f * clipInset;
+                const auto yOf = [top, h](float gain) { return top + h * (1.0f - gain / 2.0f); };
+                const auto& env = clip.gainEnvelope;
+                float minDist = std::numeric_limits<float>::max();
+                if (env.size() == 1)
+                {
+                    minDist = e.position.getDistanceFrom(juce::Point<float>(
+                        sampleToX(clip.startTime + env[0].time), yOf(env[0].gain)));
+                }
+                else
+                {
+                    for (size_t i = 0; i + 1 < env.size(); ++i)
+                    {
+                        const auto a = juce::Point<float>(
+                            sampleToX(clip.startTime + env[i].time), yOf(env[i].gain));
+                        const auto b = juce::Point<float>(
+                            sampleToX(clip.startTime + env[i + 1].time), yOf(env[i + 1].gain));
+                        minDist = juce::jmin(minDist, distanceToSegment(e.position, a, b));
+                    }
+                }
+                if (minDist > pointHitTolerance)
+                    return;
+            }
+            addEnvelopePoint(track->getId(), clipIndex, e.position, lane);
         }
         return;
     }

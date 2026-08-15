@@ -91,7 +91,7 @@ src/
 │   ├── MethodRegistry.h          # 方法名 → RpcMethod 注册表（构造时注册，重复注册断言）
 │   ├── ExecutionContext.h/cpp    # 依赖注入（Engine/PluginFactory/ProjectManager/设备/监听）+ requireTrack 等资源助手
 │   ├── Methods.h                 # 各域注册函数声明
-│   ├── methods/                  # 按域分组的方法实现（每方法一个 RpcMethod 子类 + 注册一行；9 域 91 方法）
+│   ├── methods/                  # 按域分组的方法实现（每方法一个 RpcMethod 子类 + 注册一行；9 域 92 方法）
 │   │   ├── ProjectMethods.cpp        ├── HistoryMethods.cpp
 │   │   ├── TransportMethods.cpp      ├── TrackMethods.cpp
 │   │   ├── ClipMethods.cpp           ├── PluginMethods.cpp
@@ -288,7 +288,7 @@ TrackProcessor(编组轨道G) → PreFaderPlugin₁ → ...                  │
 - **交叉淡化**（`Track::createCrossfade`）：同一轨道两个**重叠**片段——较早者把 `fadeOut` 设为重叠长度、较晚者把 `fadeIn` 设为重叠长度（各钳制到半长）。渲染天然支持重叠（每个 clip 独立混合进轨道缓冲，重叠区两段各自的淡化曲线叠加即交叉淡化）；UI 右键菜单在存在重叠片段时显示 "Create Crossfade"。
 - **归一化**（`Track::normalizeClip`）：峰值扫描（`AudioBuffer::getMagnitude`）→ 计算增益 → **复制并缩放**缓冲（源缓冲可能被 duplicate/split/paste 共享，原地修改会污染其他片段）→ 用 `ClipPeaks::fromBuffer` 重建波形峰值缓存。控制线程执行（持 controlLock），骨架片段（无音频）拒绝。
 - **淡化曲线形状**（`Clip::fadeCurve`，0=线性 1=对数 2=指数 3=余弦）：`renderClips` 的淡化斜坡按形状计算增益（`t²` / `t(2-t)` / `(1-cos πt)/2`，音频线程零分配 lambda），两段淡化共用同一形状；编排视图淡化阴影斜边同步按曲线绘制。
-- **增益包络**（`Clip::gainEnvelope`：按片段内相对时间升序的 `{time, gain}` 点列，0–2 增益）：`renderClips` 把片段窗口按包络点切成段，每段用 `addFromWithRamp`（JUCE 9 无 AudioBuffer 重载，传源指针）线性斜坡应用 `level × 包络`；淡化段逐样本叠加包络（保证经过斜坡时包络精确）。包络随快照交换发布，音频线程只读零分配（`envGainAt` 线性查找）。UI：片段内画 accent 包络折线 + 点，双击片段本体加点、拖点（时间钳制在邻居点间、不重排）、右键点删除、菜单 Clear Envelope。
+- **增益包络**（`Clip::gainEnvelope`：按片段内相对时间升序的 `{time, gain}` 点列，0–2 增益；**增益调整开关 `Clip::gainEnvelopeEnabled`**——包络仅在开启时生效，关闭时点列保留但惰性：无增益变化、无绘制曲线、波形复原）：`renderClips` 把片段窗口按包络点切成段，每段用 `addFromWithRamp`（JUCE 9 无 AudioBuffer 重载，传源指针）线性斜坡应用 `level × 包络`；淡化段逐样本叠加包络（保证经过斜坡时包络精确）。包络随快照交换发布，音频线程只读零分配（`clipEnvelopeGainAt` 线性查找，头文件内联共享给 UI 波形缩放）。**开关联动**：开启且无点 → 播种平直 1.0 曲线（音量不变）；设置包络点自动开启；删除最后一个点自动关闭；Clear Envelope 清点并关闭；分割两半继承开关。UI：片段内画 accent 包络折线 + 点（仅开启时），**交互与轨道自动化曲线同构**（见 UiDesign.md §8.1）——双击仅在折线附近加点（关闭时双击本体 = 开启并加点）、拖点（时间钳制在邻居点间、不重排、拖拽示数 tip）、右键控制点弹出覆盖式文本框键入 dB 示数（Enter/失焦提交、一次撤销）、Delete/Backspace 删除悬停点、菜单 Gain Adjustment 开关 + Clear Envelope；波形振幅逐列乘包络值（显示随曲线变化，见 UiDesign.md §8.1）。
 - **时间伸缩**（`Track::stretchClip` → `Utils/TimeStretch`，WSOLA）：离线、一次性的内容处理——Hann 窗 2048、跳步 512、相似性搜索（窗尾 256 样本互相关、±128 搜索、仅第一声道计算其余复用）后重叠相加并按窗权重归一化；结果烘焙进**新缓冲**（源缓冲可能被共享，绝不原地修改）并重建峰值缓存，**片段长度跟随伸缩后音频**。factor 0.25–4；撤销恢复原音频（快照引用源文件）。
 - **移调**（`Track::pitchShiftClip` → `Utils/PitchShift`）：时间伸缩 2^(半音/12) 后再用 `LagrangeInterpolator` 重采样回原长度——时长变化互相抵消、只剩音高偏移（±1 八度）。与伸缩同样离线烘焙、撤销可恢复。
 - **工作模式转换**（`Track::renderClips`，音频线程、零分配）：片段输出先按**轨道工作模式**（`WorkingMode` 原子）转换再进入效果链/发送——立体声轨：单声道片段复制到双声道（`srcCh = min(ch, 声道数-1)`）；单声道轨：立体声片段 `(L+R)/2` 下混（算术平均——反相源叠合会完全抵消，无相位处理或等功率补偿）后写入双声道（>2 声道片段保留前两声道，图的立体声约束）。转换逐样本发生在片段渲染处，**原始 `shared_ptr<AudioBuffer>` 永不修改**；淡入/淡出为线性斜坡（无等功率/曲线交叉淡化），与片段增益一同作用于转换后的信号。**片段静音**（`Clip::muted`）在渲染入口直接跳过（不产出样本）；**反向播放**（`Clip::reversed`）在源内反向读取：片段偏移 0 对应源末样本、片段尾对应源首样本，淡入淡出仍跟随片段边缘（fade-in 手柄在左上角）。

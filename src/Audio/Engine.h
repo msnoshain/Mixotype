@@ -175,6 +175,10 @@ public:
     bool setClipEnvelopePointOnTrack(int trackId, int index, juce::int64 time, float gain);
     bool removeClipEnvelopePointOnTrack(int trackId, int index, juce::int64 time);
     bool clearClipEnvelopeOnTrack(int trackId, int index);
+    // Gain adjustment switch: enabling seeds a flat unity envelope when the
+    // clip has no points yet; disabling keeps the points but makes the
+    // envelope inert (no gain change, no drawn polyline).
+    bool setClipEnvelopeEnabledOnTrack(int trackId, int index, bool enabled);
     // Offline content processing (bakes a new buffer; see Track::stretchClip).
     bool stretchClipOnTrack(int trackId, int index, double factor);
     bool pitchShiftClipOnTrack(int trackId, int index, double semitones);

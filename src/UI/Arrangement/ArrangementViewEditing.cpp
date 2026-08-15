@@ -251,14 +251,16 @@ void ArrangementView::mouseDown(const juce::MouseEvent& e)
 
         if (e.mods.isRightButtonDown())
         {
-            // A right-click ON an envelope point deletes it; anywhere else
-            // on the clip opens the clip menu.
+            // A right-click ON an envelope point opens the value editor
+            // overlay (typing a dB readout, Enter / focus loss commits —
+            // the same interaction as the automation points, UiDesign.md
+            // §8.1); anywhere else on the clip opens the clip menu. Points
+            // are deleted with the Delete/Backspace key on the hovered
+            // point.
             if (envIndex >= 0)
             {
-                ProjectManager::UndoScope scope(projectManager);
-                engine.removeClipEnvelopePointOnTrack(track->getId(), clipIndex,
-                                                      hitClip.gainEnvelope[(size_t) envIndex].time);
-                repaint();
+                startEnvelopeValueEdit(track->getId(), clipIndex, envIndex,
+                                       laneForY((float) e.position.y), hitClip);
                 return;
             }
             selectedClip = { track->getId(), clipIndex };
@@ -580,12 +582,14 @@ void ArrangementView::mouseMove(const juce::MouseEvent& e)
                        ? juce::MouseCursor::LeftRightResizeCursor
                        : juce::MouseCursor::NormalCursor);
     findHoverPoint(e.position);
+    findEnvelopeHover(e.position);
     repaint();
 }
 
 void ArrangementView::mouseExit(const juce::MouseEvent&)
 {
     hover.reset();
+    envelopeHover.reset();
     fadeHoverTrack = -1;
     fadeHoverClip = -1;
     fadeHoverIn = false;
@@ -615,6 +619,19 @@ bool ArrangementView::keyPressed(const juce::KeyPress& key)
             enqueueAutomationRemovePoint(hover->trackId, hover->paramId, hover->pointIndex);
             return true;
         }
+        // The hovered clip gain-envelope point: deleted the same way as an
+        // automation point (removing the last point switches gain adjustment
+        // off). Only reachable outside automation edit mode.
+        if (envelopeHover != nullptr)
+        {
+            ProjectManager::UndoScope scope(projectManager);
+            engine.removeClipEnvelopePointOnTrack(envelopeHover->trackId,
+                                                  envelopeHover->clipIndex,
+                                                  envelopeHover->time);
+            envelopeHover.reset();
+            repaint();
+            return true;
+        }
         if (!selectedClips.empty())
         {
             deleteSelectedClips();
@@ -636,6 +653,7 @@ bool ArrangementView::keyPressed(const juce::KeyPress& key)
         selectedTracks.clear();
         selectedTrackId = -1;
         hover.reset();
+        envelopeHover.reset();
         repaint();
         return true;
     }
@@ -858,6 +876,10 @@ void ArrangementView::startFadeDrag(int trackId, int clipIndex, bool fadeIn)
 int ArrangementView::envelopePointIndexAt(juce::Point<float> pos, const Clip& clip,
                                           int lane, const juce::Rectangle<int>& laneRect) const
 {
+    // Gain adjustment off = the curve is hidden and must not be grabbable
+    // (drag / right-click delete / double-click insertion all gate here).
+    if (!clip.gainEnvelopeEnabled)
+        return -1;
     constexpr float grabRadius = 5.0f;
     const float top = (float) laneRect.getY() + clipInset;
     const float h = (float) laneRect.getHeight() - 2.0f * clipInset;
@@ -913,6 +935,8 @@ void ArrangementView::updateEnvelopeDrag(const juce::MouseEvent& e)
     engine.removeClipEnvelopePointOnTrack(d.trackId, d.clipIndex, d.originalTime);
     engine.setClipEnvelopePointOnTrack(d.trackId, d.clipIndex, time, gain);
     d.originalTime = time;
+    d.time = time;   // the current drag position, for the readout tip
+    d.gain = gain;
     repaint();
 }
 
@@ -939,6 +963,79 @@ void ArrangementView::addEnvelopePoint(int trackId, int clipIndex, juce::Point<f
     ProjectManager::UndoScope scope(projectManager);
     engine.setClipEnvelopePointOnTrack(trackId, clipIndex, time, gain);
     repaint();
+}
+
+void ArrangementView::toggleClipGainAdjustment(int trackId, int clipIndex)
+{
+    Clip clip;
+    if (!getClip(trackId, clipIndex, clip))
+        return;
+
+    ProjectManager::UndoScope scope(projectManager);
+    // Enabling seeds a flat unity curve when the clip has no points (the
+    // volume stays unchanged until the user moves it); disabling keeps the
+    // points but makes the envelope inert — the curve disappears and the
+    // waveform / volume return to the flat clip.level.
+    engine.setClipEnvelopeEnabledOnTrack(trackId, clipIndex, !clip.gainEnvelopeEnabled);
+    repaint();
+}
+
+void ArrangementView::findEnvelopeHover(juce::Point<float> pos)
+{
+    envelopeHover.reset();
+
+    // Only the normal tool, and only outside automation edit mode (clips
+    // are locked there) — same gating as the fade-handle hover.
+    if (tool != Tool::Normal)
+        return;
+    auto* track = trackForLane(laneForY(pos.y));
+    if (track == nullptr || !track->getSelectedAutomationParam().isEmpty())
+        return;
+
+    int clipIndex = -1;
+    bool onLeft = false, onRight = false, onFadeIn = false, onFadeOut = false;
+    if (!findClipAt(pos, clipIndex, onLeft, onRight, onFadeIn, onFadeOut))
+        return;
+
+    Clip clip;
+    if (!getClip(track->getId(), clipIndex, clip) || !clip.gainEnvelopeEnabled)
+        return; // hidden points of a disabled envelope are not hoverable
+
+    const int lane = laneForY(pos.y);
+    const int idx = envelopePointIndexAt(pos, clip, lane, laneRectFor(lane, contentRect()));
+    if (idx < 0)
+        return;
+    envelopeHover = std::make_unique<EnvelopeHover>(
+        EnvelopeHover{ track->getId(), clipIndex, idx,
+                       clip.gainEnvelope[(size_t) idx].time });
+}
+
+void ArrangementView::startEnvelopeValueEdit(int trackId, int clipIndex, int pointIndex,
+                                             int lane, const Clip& clip)
+{
+    // Overlay text box over the point (right-click; RenameOverlay, Enter /
+    // focus loss commits): the initial text is the same dB readout the drag
+    // tip shows, parsed back with the mixer fader input rules (UiDesign.md
+    // §8.2). A rejected parse commits nothing, so the point keeps its
+    // value; a valid edit upserts at the point's own time (setEnvelopePoint
+    // replaces an existing point there), one undo step.
+    const auto& pt = clip.gainEnvelope[(size_t) pointIndex];
+    const float x = sampleToX(clip.startTime + pt.time);
+    const auto laneRect = laneRectFor(lane, contentRect());
+    const float top = (float) laneRect.getY() + clipInset;
+    const float h = (float) laneRect.getHeight() - 2.0f * clipInset;
+    const float y = top + h * (1.0f - pt.gain / 2.0f);
+    const auto font = MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs);
+    envelopeValueEditor.show(*this, juce::Rectangle<int>((int) x - 46, (int) y - 12, 92, 24),
+                             UiHelpers::formatFaderValue(pt.gain), font,
+                             [this, trackId, clipIndex, time = pt.time](const juce::String& typed)
+                             {
+                                 float gain;
+                                 if (!UiHelpers::parseFaderInput(typed, gain))
+                                     return;
+                                 ProjectManager::UndoScope scope(projectManager);
+                                 engine.setClipEnvelopePointOnTrack(trackId, clipIndex, time, gain);
+                             });
 }
 
 void ArrangementView::splitSelectedAtPlayhead(int trackId, int clipIndex, bool multi)
@@ -1368,12 +1465,14 @@ void ArrangementView::showClipMenu(const juce::MouseEvent& e, int trackId, int c
                      [this, trackId, clipIndex, multi]
                      { toggleReversedForSelection(trackId, clipIndex, multi); });
         menu.addSeparator();
-        menu.addItem(juce::translate("Clip Gain..."), [this, trackId, clipIndex, level = clip.level]
-        {
-            openClipValueEditor(juce::translate("Clip Gain"), 0.0, 2.0, level,
-                [this, trackId, clipIndex](double v)
-                { engine.setClipLevelOnTrack(trackId, clipIndex, (float) v); });
-        });
+        // Gain adjustment switch: checked = the in-clip automation curve is
+        // active (visible + audible + the waveform follows it). Enabling
+        // seeds a flat unity curve when the clip has no points yet;
+        // disabling hides the curve and restores the flat clip.level (the
+        // points are kept for re-enabling).
+        menu.addItem(juce::translate("Gain Adjustment"), true, clip.gainEnvelopeEnabled,
+                     [this, trackId, clipIndex]
+                     { toggleClipGainAdjustment(trackId, clipIndex); });
         addFadeMenuItem(menu, juce::translate("Fade In"), trackId, clipIndex, clip, true);
         addFadeMenuItem(menu, juce::translate("Fade Out"), trackId, clipIndex, clip, false);
 
@@ -1440,8 +1539,9 @@ void ArrangementView::showClipMenu(const juce::MouseEvent& e, int trackId, int c
         });
 
         // Gain envelope: cleared from the menu (points are added by
-        // double-clicking the clip body and dragged directly).
-        if (!clip.gainEnvelope.empty())
+        // double-clicking the clip body and dragged directly). Clearing
+        // wipes the points AND switches gain adjustment off.
+        if (clip.gainEnvelopeEnabled || !clip.gainEnvelope.empty())
         {
             menu.addItem(juce::translate("Clear Envelope"), [this, trackId, clipIndex]
             {

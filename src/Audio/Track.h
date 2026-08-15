@@ -37,6 +37,11 @@ struct Clip
         float gain = 1.0f;
     };
     std::vector<EnvelopePoint> gainEnvelope;
+    // Gain adjustment switch: the envelope is INERT (flat clip.level, no
+    // drawn polyline, original waveform) while disabled. Disabling keeps
+    // the points — the curve is hidden, not destroyed; re-enabling restores
+    // it. Enabling a clip without points seeds a flat unity curve.
+    bool gainEnvelopeEnabled = false;
     std::shared_ptr<juce::AudioBuffer<float>> samples; // channel-major PCM
     // Precomputed waveform min/max pyramid for the arrangement view (Peak/
     // cache, loaded alongside the samples; UI-only, the audio thread never
@@ -67,6 +72,31 @@ struct Clip
     // buffer length instead.
     bool lengthFromProject = false;
 };
+
+// The clip gain envelope's value at a clip-relative position: linear
+// interpolation between points, flat outside the first/last point. Shared
+// by the audio-thread renderer (Track::renderClips), the split boundary
+// point and the arrangement view's waveform amplitude scaling. Pure read,
+// no allocation.
+inline float clipEnvelopeGainAt(const std::vector<Clip::EnvelopePoint>& env, juce::int64 t)
+{
+    if (env.empty())
+        return 1.0f;
+    if (t <= env.front().time)
+        return env.front().gain;
+    if (t >= env.back().time)
+        return env.back().gain;
+    for (size_t i = 0; i + 1 < env.size(); ++i)
+    {
+        if (t >= env[i].time && t < env[i + 1].time)
+        {
+            const juce::int64 span = env[i + 1].time - env[i].time;
+            const float f = span > 0 ? (float) (t - env[i].time) / (float) span : 0.0f;
+            return env[i].gain + (env[i + 1].gain - env[i].gain) * f;
+        }
+    }
+    return env.back().gain;
+}
 
 // An immutable snapshot of a track's clip list. Instances are built on the
 // control thread, published via an atomic pointer swap, and destroyed on the
@@ -302,6 +332,10 @@ public:
                               juce::int64 currentBlockCount);
     bool removeClipEnvelopePoint(int index, juce::int64 time, juce::int64 currentBlockCount);
     bool clearClipEnvelope(int index, juce::int64 currentBlockCount);
+    // Gain adjustment switch (Clip::gainEnvelopeEnabled): enabling seeds a
+    // flat unity envelope when the clip has no points yet; disabling keeps
+    // the points but makes the envelope inert.
+    bool setClipEnvelopeEnabled(int index, bool enabled, juce::int64 currentBlockCount);
     // Offline content processing: time-stretches the clip (pitch-preserving,
     // factor 0.25-4; the clip length follows the stretched audio) or pitch-
     // shifts it (semitones -12..+12, length unchanged). The source buffer

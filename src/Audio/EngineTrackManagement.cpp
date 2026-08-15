@@ -1048,6 +1048,17 @@ bool Engine::clearClipEnvelopeOnTrack(int trackId, int index)
     return track->clearClipEnvelope(index, audioBlockCount.load(std::memory_order_relaxed));
 }
 
+bool Engine::setClipEnvelopeEnabledOnTrack(int trackId, int index, bool enabled)
+{
+    const juce::ScopedLock lock(engineLock);
+
+    auto* track = getTrack(trackId);
+    if (track == nullptr)
+        return false;
+    return track->setClipEnvelopeEnabled(index, enabled,
+                                         audioBlockCount.load(std::memory_order_relaxed));
+}
+
 bool Engine::stretchClipOnTrack(int trackId, int index, double factor)
 {
     const juce::ScopedLock lock(engineLock);

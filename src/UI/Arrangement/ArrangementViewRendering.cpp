@@ -296,6 +296,18 @@ namespace
         return 1.0f;
     }
 
+    // Display gain at a clip-relative position: the fade curve × the gain
+    // envelope (only while gain adjustment is enabled) — the waveform
+    // amplitude follows exactly what the engine applies, so a dipped curve
+    // visibly shrinks the waveform under it (UiDesign.md §8.1).
+    float clipDisplayGainAt(const Clip& clip, juce::int64 clipPos)
+    {
+        const float fadeGain = clipFadeGainAt(clip, clipPos);
+        if (!clip.gainEnvelopeEnabled || fadeGain <= 0.0f)
+            return fadeGain;
+        return fadeGain * clipEnvelopeGainAt(clip.gainEnvelope, clipPos);
+    }
+
     // The fade shading: a triangle from the clip edge to the fade end,
     // anchored at the clip's TOP edge — gain reads bottom (silence) to top
     // (full), so the curve end that follows the drag sits at the top corner
@@ -460,10 +472,12 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
 
     // Gain envelope: an editable polyline inside the clip (accent colour,
     // readable against the waveform). Gain maps linearly to the clip
-    // height: 0 = bottom, 2 = top, 1 = middle. Points are draggable
-    // (ArrangementViewEditing), double-click adds one, right-click on a
-    // point deletes it.
-    if (!clip.gainEnvelope.empty() && !automationGhost)
+    // height: 0 = bottom, 2 = top, 1 = middle. Drawn only while gain
+    // adjustment is enabled — disabling hides the curve (its points stay
+    // inert on the clip). Points are draggable (ArrangementViewEditing),
+    // double-click near the line adds one, right-click on a point types its
+    // value, Delete/Backspace removes the hovered point.
+    if (clip.gainEnvelopeEnabled && !clip.gainEnvelope.empty() && !automationGhost)
     {
         juce::Path envPath;
         for (size_t i = 0; i < clip.gainEnvelope.size(); ++i)
@@ -478,11 +492,49 @@ void ArrangementView::drawClip(juce::Graphics& g, Track& track, const Clip& clip
         }
         g.setColour(MixotypeLookAndFeel::accentColour.withAlpha(0.9f));
         g.strokePath(envPath, juce::PathStrokeType(1.5f));
-        for (const auto& pt : clip.gainEnvelope)
+
+        // Points (mirroring the automation points, UiDesign.md §8.1): 6px
+        // accent circles, 8px + brightened on hover (the delete-key target).
+        for (size_t i = 0; i < clip.gainEnvelope.size(); ++i)
         {
+            const auto& pt = clip.gainEnvelope[i];
             const float x = sampleToX(clip.startTime + pt.time);
             const float y = clipRect.getBottom() - clipRect.getHeight() * (pt.gain / 2.0f);
-            g.fillEllipse(x - 3.0f, y - 3.0f, 6.0f, 6.0f);
+            const bool isHovered = envelopeHover != nullptr
+                                   && envelopeHover->trackId == track.getId()
+                                   && envelopeHover->clipIndex == clipIndex
+                                   && envelopeHover->pointIndex == (int) i;
+            const float size = isHovered ? 8.0f : 6.0f;
+            g.setColour(isHovered ? MixotypeLookAndFeel::accentColour.brighter(0.08f)
+                                  : MixotypeLookAndFeel::accentColour);
+            g.fillEllipse(x - size * 0.5f, y - size * 0.5f, size, size);
+        }
+
+        // Drag readout: while a point is being dragged, a small floating
+        // box next to it shows the gain in the mixer fader dB format (the
+        // same tooltip style as the automation drag tip, UiDesign.md §8.1).
+        if (envelopeDrag != nullptr && envelopeDrag->trackId == track.getId()
+            && envelopeDrag->clipIndex == clipIndex)
+        {
+            const float px = sampleToX(clip.startTime + envelopeDrag->time);
+            const float py = clipRect.getBottom()
+                             - clipRect.getHeight() * (envelopeDrag->gain / 2.0f);
+            const auto text = UiHelpers::formatFaderValue(envelopeDrag->gain);
+            const auto font = MixotypeLookAndFeel::monoFont(MixotypeLookAndFeel::fontXs);
+            auto tip = juce::Rectangle<float>(px + 10.0f, py - 22.0f,
+                                              juce::GlyphArrangement::getStringWidth(font, text)
+                                                  + 14.0f,
+                                              18.0f);
+            tip = tip.getIntersection(juce::Rectangle<float>(content.getX(), content.getY(),
+                                                             content.getWidth(),
+                                                             content.getHeight()));
+            g.setColour(MixotypeLookAndFeel::elevatedColour);
+            g.fillRoundedRectangle(tip, MixotypeLookAndFeel::radiusSm);
+            g.setColour(MixotypeLookAndFeel::borderColour);
+            g.drawRoundedRectangle(tip, MixotypeLookAndFeel::radiusSm, 1.0f);
+            g.setColour(MixotypeLookAndFeel::textSecondary);
+            g.setFont(font);
+            g.drawText(text, tip, juce::Justification::centred);
         }
     }
 
@@ -610,8 +662,10 @@ bool ArrangementView::drawWaveformFromPeaks(juce::Graphics& g, const ClipPeaks& 
         // Fades scale the displayed amplitude (UiDesign.md §8.1): the
         // waveform shrinks toward the clip edges along the fade curve, like
         // the audible ramp (clipPos - sourceOffset = position within the
-        // clip's timeline, the same space the engine ramps in).
-        const float ampGain = clipFadeGainAt(clip, clipPos - clip.sourceOffset);
+        // clip's timeline, the same space the engine ramps in). The gain
+        // envelope (when enabled) scales it the same way, so the waveform
+        // mirrors the applied gain shape.
+        const float ampGain = clipDisplayGainAt(clip, clipPos - clip.sourceOffset);
         if (ampGain <= 0.0f)
             continue;
 
@@ -705,7 +759,7 @@ void ArrangementView::drawWaveformFromSamples(juce::Graphics& g, const Clip& cli
             continue;
 
         // Same fade amplitude scale as the peak path (see above).
-        const float ampGain = clipFadeGainAt(clip, clipPos - clip.sourceOffset);
+        const float ampGain = clipDisplayGainAt(clip, clipPos - clip.sourceOffset);
         if (ampGain <= 0.0f)
             continue;
 

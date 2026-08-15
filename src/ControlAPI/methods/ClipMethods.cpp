@@ -49,6 +49,7 @@ namespace
                     env.add(e.get());
                 }
                 c->setProperty("envelope", env);
+                c->setProperty("envelopeEnabled", clip.gainEnvelopeEnabled);
                 clipList.add(c.get());
             }
             return clipList;
@@ -405,6 +406,29 @@ namespace
         }
     };
 
+    class ClipSetEnvelopeEnabledMethod final : public RpcMethod
+    {
+        juce::var execute(ExecutionContext& ctx, const Params& p) override
+        {
+            ProjectManager::UndoScope scope(ctx.projectManager); // RPC edits enter the shared undo stack
+            const int trackId = p.getInt("trackId", -1);
+            ctx.requireTrack(trackId);
+            if (!ctx.engine.setClipEnvelopeEnabledOnTrack(trackId, p.getInt("clipIndex", -1),
+                                                          p.getBool("enabled", true)))
+                throw RpcError(RpcErrorCode::clipNotFound, "Clip index out of range");
+            return true;
+        }
+        const std::vector<ParamSchema>& schema() const override
+        {
+            static const std::vector<ParamSchema> s = {
+                {"trackId",   ParamSchema::Type::Int,  true},
+                {"clipIndex", ParamSchema::Type::Int,  true},
+                {"enabled",   ParamSchema::Type::Bool, false}
+            };
+            return s;
+        }
+    };
+
     class ClipStretchMethod final : public RpcMethod
     {
         juce::var execute(ExecutionContext& ctx, const Params& p) override
@@ -499,6 +523,7 @@ void registerClipMethods(MethodRegistry& registry)
     registry.add<ClipSetEnvelopePointMethod>("clip.setEnvelopePoint");
     registry.add<ClipRemoveEnvelopePointMethod>("clip.removeEnvelopePoint");
     registry.add<ClipClearEnvelopeMethod>("clip.clearEnvelope");
+    registry.add<ClipSetEnvelopeEnabledMethod>("clip.setEnvelopeEnabled");
     registry.add<ClipStretchMethod>("clip.stretch");
     registry.add<ClipPitchShiftMethod>("clip.pitchShift");
     registry.add<ClipSplitMethod>("clip.split");

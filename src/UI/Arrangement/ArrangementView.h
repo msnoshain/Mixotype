@@ -463,7 +463,8 @@ private:
     // Clip gain-envelope point drag: the point is moved by delete-at-old-
     // time + upsert-at-new-time on every update (the envelope is keyed by
     // time). The time clamps between the neighbours captured at drag start,
-    // so the drag can never reorder the points.
+    // so the drag can never reorder the points. time/gain hold the current
+    // drag position for the readout tip (painted next to the dragged point).
     struct EnvelopeDragState
     {
         int trackId = -1;
@@ -471,8 +472,23 @@ private:
         juce::int64 originalTime = 0;
         juce::int64 minTime = 0;
         juce::int64 maxTime = std::numeric_limits<juce::int64>::max();
+        juce::int64 time = 0;
+        float gain = 1.0f;
     };
     std::unique_ptr<EnvelopeDragState> envelopeDrag;
+
+    // Hovered clip gain-envelope point (mouseMove): the highlight + the
+    // Delete/Backspace delete target, mirroring the automation points'
+    // hover. Only set while gain adjustment is enabled (hidden points of a
+    // disabled envelope are never hoverable).
+    struct EnvelopeHover
+    {
+        int trackId = -1;
+        int clipIndex = -1;
+        int pointIndex = -1;
+        juce::int64 time = 0; // the point's clip-relative time (delete key)
+    };
+    std::unique_ptr<EnvelopeHover> envelopeHover;
 
     struct HoverPoint
     {
@@ -542,6 +558,9 @@ private:
     // Overlay text box for typing an automation point's value (right-click
     // on a point; Enter / focus loss commits, same as the rename overlays).
     RenameOverlay automationValueEditor;
+    // Same overlay for a clip gain-envelope point (right-click on the point,
+    // dB input like the fader readout; UiDesign.md §8.1).
+    RenameOverlay envelopeValueEditor;
 
     // Geometry helpers
     juce::Rectangle<int> contentRect() const;
@@ -736,8 +755,9 @@ private:
     void updateClipDrag(const juce::MouseEvent& e);
     void commitClipDrag();
     // Gain-envelope editing: hit test / drag / double-click insert / the
-    // right-click delete path (a right-click ON a point removes it).
-    // Envelope point y maps gain linearly: 0 = clip bottom, 2 = top.
+    // right-click value editor (mirrors the automation points' interaction,
+    // UiDesign.md §8.1). Envelope point y maps gain linearly: 0 = clip
+    // bottom, 2 = top.
     int envelopePointIndexAt(juce::Point<float> pos, const Clip& clip, int lane,
                              const juce::Rectangle<int>& laneRect) const;
     void startEnvelopeDrag(int trackId, int clipIndex, int pointIndex, int lane,
@@ -745,6 +765,18 @@ private:
     void updateEnvelopeDrag(const juce::MouseEvent& e);
     void commitEnvelopeDrag();
     void addEnvelopePoint(int trackId, int clipIndex, juce::Point<float> pos, int lane);
+    // Hover state for the envelope points (mouseMove): highlight + delete
+    // key target. Mirrors findHoverPoint; only active outside automation
+    // edit mode while the clip's gain adjustment is enabled.
+    void findEnvelopeHover(juce::Point<float> pos);
+    // Overlay text box over an envelope point (right-click; RenameOverlay,
+    // Enter / focus loss commits): dB readout, mixer fader input rules.
+    void startEnvelopeValueEdit(int trackId, int clipIndex, int pointIndex, int lane,
+                                const Clip& clip);
+    // Toggles the clip's gain adjustment switch (menu item, checked while
+    // enabled): on = the in-clip envelope curve is active, off = hidden and
+    // inert (points kept, flat clip.level).
+    void toggleClipGainAdjustment(int trackId, int clipIndex);
     // Starts a fade-handle drag (top-left = fade-in, top-right = fade-out);
     // the handle can create a fade from zero as well as adjust an existing
     // one. One undo step for the whole gesture (commitClipDrag).

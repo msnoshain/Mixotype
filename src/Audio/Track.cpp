@@ -33,30 +33,6 @@ Track::WorkingMode Track::modeFromString(const juce::String& name)
     return name.toLowerCase() == "mono" ? WorkingMode::Mono : WorkingMode::Stereo;
 }
 
-// The clip gain envelope's value at a clip-relative position: linear
-// interpolation between points, flat outside the first/last point. Shared by
-// the audio-thread renderer and the control-thread split (which needs the
-// value AT the cut for the boundary point). Pure read, no allocation.
-float clipEnvelopeGainAt(const std::vector<Clip::EnvelopePoint>& env, juce::int64 t)
-{
-    if (env.empty())
-        return 1.0f;
-    if (t <= env.front().time)
-        return env.front().gain;
-    if (t >= env.back().time)
-        return env.back().gain;
-    for (size_t i = 0; i + 1 < env.size(); ++i)
-    {
-        if (t >= env[i].time && t < env[i + 1].time)
-        {
-            const juce::int64 span = env[i + 1].time - env[i].time;
-            const float f = span > 0 ? (float) (t - env[i].time) / (float) span : 0.0f;
-            return env[i].gain + (env[i + 1].gain - env[i].gain) * f;
-        }
-    }
-    return env.back().gain;
-}
-
 void Track::setWorkingMode(WorkingMode mode)
 {
     // Group / FX / MIDI tracks are always stereo: they are buses fed by other
@@ -453,6 +429,10 @@ bool Track::setClipEnvelopePoint(int index, juce::int64 time, float gain,
     {
         if (time < 0 || time > clip.length)
             return false;
+        // Setting a point is an explicit gain-shaping intent: it enables
+        // gain adjustment even if the user had switched it off (the curve
+        // becomes visible and audible again).
+        clip.gainEnvelopeEnabled = true;
         // Upsert by time: replace an existing point at the same position,
         // otherwise insert keeping the sort order.
         auto& env = clip.gainEnvelope;
@@ -483,6 +463,10 @@ bool Track::removeClipEnvelopePoint(int index, juce::int64 time, juce::int64 cur
         if (it == env.end())
             return false;
         env.erase(it);
+        // The last point gone = no curve left: switch gain adjustment off
+        // (the menu toggle unchecks, nothing stays enabled-but-invisible).
+        if (env.empty())
+            clip.gainEnvelopeEnabled = false;
         return true;
     }, currentBlockCount);
 }
@@ -492,6 +476,26 @@ bool Track::clearClipEnvelope(int index, juce::int64 currentBlockCount)
     return applyToClip(index, [](Clip& clip) -> bool
     {
         clip.gainEnvelope.clear();
+        clip.gainEnvelopeEnabled = false; // clear = wipe the curve entirely
+        return true;
+    }, currentBlockCount);
+}
+
+bool Track::setClipEnvelopeEnabled(int index, bool enabled, juce::int64 currentBlockCount)
+{
+    return applyToClip(index, [enabled](Clip& clip) -> bool
+    {
+        clip.gainEnvelopeEnabled = enabled;
+        // Enabling a clip without points seeds a flat unity curve so the
+        // gain adjustment has something to grab immediately and the volume
+        // stays unchanged until the user moves it (the envelope multiplies
+        // clip.level, so 1.0 is the no-change line).
+        if (enabled && clip.gainEnvelope.empty())
+        {
+            clip.gainEnvelope.push_back({ 0, 1.0f });
+            if (clip.length > 0)
+                clip.gainEnvelope.push_back({ clip.length, 1.0f });
+        }
         return true;
     }, currentBlockCount);
 }
@@ -1283,8 +1287,16 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
         const int midLen = frames - fadeIn - fadeOut;
 
         // Envelope gain at clip-relative position p (linear interpolation
-        // between points, flat outside; clipEnvelopeGainAt). Audio thread:
-        // read-only over the immutable snapshot, no allocation.
+        // between points, flat outside; clipEnvelopeGainAt). The envelope
+        // applies only while gain adjustment is enabled — the points may
+        // survive a disable (hidden, inert), so every envelope read must
+        // check the flag, not just emptiness. Audio thread: read-only over
+        // the immutable snapshot, no allocation.
+        const auto* env = clip.gainEnvelopeEnabled ? &clip.gainEnvelope : nullptr;
+        const auto envGainAt = [env](juce::int64 t) -> float
+        {
+            return env != nullptr ? clipEnvelopeGainAt(*env, t) : 1.0f;
+        };
 
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
         {
@@ -1380,7 +1392,7 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
             // point list — no allocation on the audio thread.
             if (midLen > 0)
             {
-                if (clip.gainEnvelope.empty())
+                if (env == nullptr || env->empty())
                 {
                     addRange(0, midStart, midLen, clip.level);
                 }
@@ -1389,8 +1401,8 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
                     const juce::int64 winStart = srcOffset + midStart;
                     const juce::int64 winEnd = srcOffset + midStart + midLen;
                     juce::int64 segStart = winStart;
-                    float segGain = clip.level * clipEnvelopeGainAt(clip.gainEnvelope, winStart);
-                    for (const auto& pt : clip.gainEnvelope)
+                    float segGain = clip.level * clipEnvelopeGainAt(*env, winStart);
+                    for (const auto& pt : *env)
                     {
                         if (pt.time <= winStart || pt.time >= winEnd)
                             continue;
@@ -1406,7 +1418,7 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
                         addRangeRamp((int) (segStart - srcOffset),
                                      (int) (segStart - srcOffset),
                                      (int) (winEnd - segStart), segGain,
-                                     clip.level * clipEnvelopeGainAt(clip.gainEnvelope, winEnd - 1));
+                                     clip.level * clipEnvelopeGainAt(*env, winEnd - 1));
                 }
             }
 
@@ -1431,7 +1443,7 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
             {
                 for (int i = 0; i < fadeIn; ++i)
                     addRange(i, i, 1, clip.level * fadeGain((float) (i + 1) / (float) fadeIn)
-                                       * clipEnvelopeGainAt(clip.gainEnvelope, srcOffset + i));
+                                       * envGainAt(srcOffset + i));
             }
 
             if (fadeOut > 0)
@@ -1440,7 +1452,7 @@ void Track::renderClips(juce::AudioBuffer<float>& buffer, juce::int64 transportP
                 for (int i = 0; i < fadeOut; ++i)
                     addRange(fadeStart + i, fadeStart + i, 1,
                              clip.level * fadeGain((float) (fadeOut - i) / (float) fadeOut)
-                                 * clipEnvelopeGainAt(clip.gainEnvelope, srcOffset + fadeStart + i));
+                                 * envGainAt(srcOffset + fadeStart + i));
             }
         }
     }
