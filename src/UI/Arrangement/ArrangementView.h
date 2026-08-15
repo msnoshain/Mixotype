@@ -389,6 +389,14 @@ private:
         bool movingSelection = false;
         juce::int64 anchorOriginalStart = 0;
         std::vector<DraggedClip> batch;
+        // Trim bounds (trim modes only), captured at drag start from the
+        // clip's content window: the left edge can never go left of the
+        // source's first sample (trimStartLimit), the right edge never right
+        // of the source's end (trimEndLimit) — trimming reveals / hides
+        // content, it cannot stretch a clip past its source. A skeleton clip
+        // (samples still loading) falls back to its known duration.
+        juce::int64 trimStartLimit = 0;
+        juce::int64 trimEndLimit = 0;
         // Fade drag: the other fade's value to keep (setClipFadesOnTrack
         // needs both; the dragged side is implied by dragMode).
         int keepFadeSamples = 0;

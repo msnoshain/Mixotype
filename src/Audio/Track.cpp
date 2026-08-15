@@ -313,12 +313,19 @@ bool Track::updateClip(int index, juce::int64 newStart, juce::int64 newLength,
     {
         // A left-trim keeps the clip's END anchored while the start moves
         // right; the audio stays glued to the timeline, so the content
-        // window advances with the left edge (sourceOffset += delta). Any
-        // other resize (a move or a right-trim) leaves the window start in
+        // window advances with the left edge (sourceOffset += delta). The
+        // reverse gesture (start back left, end still anchored) rolls the
+        // window back the same way — the previously hidden content is
+        // revealed again, clamped at the source's own start. Any other
+        // resize (a move or a right-trim) leaves the window start in
         // place — the clip's content does not follow its position.
         if (newStart > clip.startTime
             && newStart + newLength == clip.startTime + clip.length)
             clip.sourceOffset += newStart - clip.startTime;
+        else if (newStart < clip.startTime
+                 && newStart + newLength == clip.startTime + clip.length)
+            clip.sourceOffset = juce::jmax<juce::int64>(
+                0, clip.sourceOffset - (clip.startTime - newStart));
         // Clips may sit anywhere on the timeline; extending past the source
         // file is fine (renderClips plays the source once, then silence).
         clip.startTime = juce::jmax<juce::int64>(0, newStart);

@@ -544,28 +544,39 @@ void ArrangementView::mouseMove(const juce::MouseEvent& e)
     // an edge drag can start), hinting the grab affordance.
     const bool overLoopEdge = e.position.y < rulerHeight
                               && loopEdgeAt((float) e.position.x) != LoopDragState::Edge::None;
-    // Fade-handle hover: highlight the corner handle under the cursor (the
-    // resize cursor hints the drag). Clips are locked in automation edit
-    // mode, so no handle hover there either.
+    // Clip-edge / fade-handle hover: the resize cursor hints the drag
+    // (trimming an edge, adjusting a fade). Clips are locked in automation
+    // edit mode and not interactive in the Roam/Split tools, so no
+    // affordance there either.
     fadeHoverTrack = -1;
     fadeHoverClip = -1;
     fadeHoverIn = false;
     bool overFadeHandle = false;
+    bool overClipEdge = false;
     auto* hoverTrack = trackForLane(laneForY((float) e.position.y));
-    if (hoverTrack != nullptr && hoverTrack->getSelectedAutomationParam().isEmpty())
+    if (tool == Tool::Normal && hoverTrack != nullptr
+        && hoverTrack->getSelectedAutomationParam().isEmpty())
     {
         int clipIndex = -1;
         bool onLeft = false, onRight = false, onFadeIn = false, onFadeOut = false;
-        if (findClipAt(e.position, clipIndex, onLeft, onRight, onFadeIn, onFadeOut)
-            && (onFadeIn || onFadeOut))
+        if (findClipAt(e.position, clipIndex, onLeft, onRight, onFadeIn, onFadeOut))
         {
-            fadeHoverTrack = hoverTrack->getId();
-            fadeHoverClip = clipIndex;
-            fadeHoverIn = onFadeIn;
-            overFadeHandle = true;
+            // The corner fade handles win over the edge-trim zone they
+            // overlap (same precedence as mouseDown).
+            if (onFadeIn || onFadeOut)
+            {
+                fadeHoverTrack = hoverTrack->getId();
+                fadeHoverClip = clipIndex;
+                fadeHoverIn = onFadeIn;
+                overFadeHandle = true;
+            }
+            else if (onLeft || onRight)
+            {
+                overClipEdge = true;
+            }
         }
     }
-    setMouseCursor(overLoopEdge || overFadeHandle
+    setMouseCursor(overLoopEdge || overFadeHandle || overClipEdge
                        ? juce::MouseCursor::LeftRightResizeCursor
                        : juce::MouseCursor::NormalCursor);
     findHoverPoint(e.position);
@@ -679,6 +690,14 @@ void ArrangementView::startClipDrag(int trackId, int clipIndex, bool onLeft, boo
     clipDrag->grabOffsetSamples = xToSample(mouseX) - dragClip.startTime;
     clipDrag->currentStart = dragClip.startTime;
     clipDrag->currentLength = dragClip.length;
+    // Trim bounds from the clip's content window: the source samples are
+    // the authoritative extent (a skeleton clip falls back to its known
+    // duration so a drag cannot stretch it while the audio loads).
+    const juce::int64 contentLen = dragClip.samples != nullptr
+        ? (juce::int64) dragClip.samples->getNumSamples() : dragClip.length;
+    clipDrag->trimStartLimit = juce::jmax<juce::int64>(
+        0, dragClip.startTime - dragClip.sourceOffset);
+    clipDrag->trimEndLimit = dragClip.startTime + contentLen - dragClip.sourceOffset;
 
     // A body drag on a clip inside a multi-selection moves the whole
     // selection by one shared offset (the trim modes stay single-clip):
@@ -760,10 +779,15 @@ void ArrangementView::updateClipDrag(const juce::MouseEvent& e)
         }
         case DragMode::TrimLeft:
         {
-            // Track the clip edge incrementally; keep a minimum length.
+            // Track the clip edge incrementally; keep a minimum length. The
+            // edge also never goes left of the source's first sample — a
+            // clip at full length cannot grow (everything left of the
+            // source start is silence), and a previously trimmed edge can
+            // only be restored up to the full content.
             const juce::int64 clipEnd = d.currentStart + d.currentLength;
-            const juce::int64 newStart = juce::jlimit<juce::int64>(0, clipEnd - (juce::int64) minClipLength,
-                                                                   mouseSample);
+            const juce::int64 newStart = juce::jmax<juce::int64>(
+                d.trimStartLimit,
+                juce::jmin<juce::int64>(clipEnd - (juce::int64) minClipLength, mouseSample));
             d.currentStart = newStart;
             d.currentLength = clipEnd - newStart;
             engine.resizeClipOnTrack(d.trackId, d.clipIndex, d.currentStart, d.currentLength);
@@ -771,8 +795,13 @@ void ArrangementView::updateClipDrag(const juce::MouseEvent& e)
         }
         case DragMode::TrimRight:
         {
-            const juce::int64 newEnd = juce::jmax<juce::int64>(
-                d.currentStart + (juce::int64) minClipLength, mouseSample);
+            // The right edge never goes past the source's end (trimming
+            // hides and reveals content; anything beyond would only play
+            // silence). The minimum length still applies, but the source
+            // bound always wins — a clip at full length cannot grow.
+            const juce::int64 newEnd = juce::jmin<juce::int64>(
+                d.trimEndLimit,
+                juce::jmax<juce::int64>(d.currentStart + (juce::int64) minClipLength, mouseSample));
             d.currentLength = newEnd - d.currentStart;
             engine.resizeClipOnTrack(d.trackId, d.clipIndex, d.currentStart, d.currentLength);
             return;
