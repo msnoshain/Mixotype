@@ -15,7 +15,7 @@ Mixotype 自产的第一方音频插件（参数 EQ、压缩器、限制器、�
 plugins/
 ├── CMakeLists.txt          # 独立 CMake 工程：juce_add_plugin 多目标；FORMATS 由选项控制
 ├── AGENTS.md               # 本指南
-├── common/                 # 跨插件共享代码（预留，见 common/AGENTS.md）
+├── common/                 # 跨插件共享代码：ui/MixoKnob（系列标准旋钮控件），见 common/AGENTS.md
 ├── gain/                   # MixoGain 示例插件（增益，验证构建链路）
 ├── equalizer/              # MixoEQ 参数均衡器（预留）
 ├── compressor/             # MixoCompressor 压缩器（预留）
@@ -87,7 +87,8 @@ Copy-Item -Recurse "plugins/build/MixoGain_artefacts/Debug/VST3/MixoGain.vst3" $
 
 ## 5. 开发状态
 
-- **MixoGain**（示例，已实现）：增益旋钮（-60..+12 dB）、50ms 平滑斜坡、APVTS 状态存取、VST3 + Standalone 构建验证通过
+- **MixoKnob**（common/ui/，系列标准旋钮控件，已实现）：灰色 3D 圆形旋钮 + 主题色指针（默认品牌紫 #6C5CE7）+ 圆形拖拽（值跟随鼠标绕旋钮中心的角位移，指针在任意半区旋转方向都与鼠标移动一致）+ 拖拽悬浮数值气泡（松手后短暂停留）；基于 `juce::Slider`，数值框/键盘/附件能力保留。规范见 common/AGENTS.md
+- **MixoGain**（示例，已实现）：增益旋钮（-20..+20 dB，0 dB 位于 12 点方向）、50ms 平滑斜坡、APVTS 状态存取、VST3 + Standalone 构建验证通过
 - **MixoEQ / MixoCompressor / MixoLimiter**：目录预留，未实现（规划见各目录 README.md）
 
 ## 6. 相关文档

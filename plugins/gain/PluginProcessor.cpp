@@ -18,7 +18,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout MixoGainAudioProcessor::crea
     layout.add (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "gain", 1 },
         "Gain",
-        juce::NormalisableRange<float> (-60.0f, 12.0f, 0.1f),
+        juce::NormalisableRange<float> (-20.0f, 20.0f, 0.1f), // 0 dB 位于行程中点 → 旋钮 12 点方向
         0.0f,
         juce::AudioParameterFloatAttributes().withLabel ("dB")));
     return layout;

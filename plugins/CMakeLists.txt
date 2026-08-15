@@ -34,6 +34,7 @@ juce_add_plugin(MixoGain
 juce_generate_juce_header(MixoGain)
 
 target_sources(MixoGain PRIVATE
+    common/ui/MixoKnob.cpp   # 系列标准旋钮控件（common/ 共享代码，按需加入各插件目标）
     gain/PluginProcessor.cpp
     gain/PluginEditor.cpp
 )
