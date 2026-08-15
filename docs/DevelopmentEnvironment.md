@@ -35,6 +35,7 @@
 - `-B build` — 构建目录为 `build/`
 - `-G "Visual Studio 18 2026"` — 使用 VS 2026 生成器
 - `-A x64` — 目标架构 x64
+- **并行编译（MSVC `/MP`）** — Mixotype 目标已启用 cl `/MP`（CMakeLists.txt，MSVC 分支，勿移除）。原因：全部编译单元（应用源码 + JUCE 模块 unity 编译单元，共 96 个）都在同一个 MSBuild 工程内，而 MSBuild 在单个工程内默认**串行**调用 cl.exe（`cmake --build --parallel` 只并行工程级任务，单工程下实测无效甚至更慢）。`/MP` 按逻辑核心数并行编译，本机（6 核）实测：头文件改动重编译（~28 个 TU）267s → 100s，全量 Debug 重建 672s → 257s（均约快 2.6 倍）。注意：`/MP` 与 `/Yc`（预编译头创建）互斥——本目标不要加预编译头，除非先移除 `/MP`
 
 输出目录：`build/Mixotype_artefacts/Debug|Release/Mixotype.exe`
 

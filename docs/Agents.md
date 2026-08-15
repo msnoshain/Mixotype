@@ -159,7 +159,7 @@ $cmake = "D:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\Comm
 & $cmake --build build --config Release
 ```
 
-构建产物：`build/Mixotype_artefacts/Debug/Mixotype.exe`
+构建产物：`build/Mixotype_artefacts/Debug/Mixotype.exe`（Mixotype 目标已启用 MSVC `/MP` 并行编译——MSBuild 在单个工程内默认串行编译，勿移除该选项，详见 DevelopmentEnvironment.md §2）
 
 **Linux（实测验证于 WSL2 Ubuntu 22.04，GCC 11.4）**：依赖 `build-essential cmake ninja-build pkg-config libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libxrender-dev libxi-dev libfreetype6-dev libfontconfig1-dev libcurl4-openssl-dev`（缺一个会在配置/编译期报对应头缺失，如 `ft2build.h`=freetype、`XInput2.h`=libxi）。构建目录建议放 ext4 文件系统（WSL 内）而非 `/mnt/` 挂载盘（9p I/O 慢）：
 
@@ -210,6 +210,7 @@ cmake --build ~/mixotype-build-linux
 - 头文件一律 `#pragma once`；类加 `JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR`
 - 项目内头文件使用相对路径：`#include "../Audio/Engine.h"`
 - **Mixotype 目标已启用 MSVC `/utf-8`**（CMakeLists.txt）：源码可安全使用 UTF-8 中文注释；移除该选项会导致中文注释被按系统代码页解读而解析失败（C2447）
+- **Mixotype 目标已启用 MSVC `/MP` 并行编译**（CMakeLists.txt，勿移除）：MSBuild 在单个工程内默认串行调用 cl.exe，`/MP` 按逻辑核心数并行编译（全量重建与头文件重编译实测均约快 2.6 倍，原因与数据见 DevelopmentEnvironment.md §2）；与预编译头 `/Yc` 互斥
 - 目录职责与新增文件摆放见各模块 AGENTS.md §2（UI 按功能域分子目录：`Common/` 公用控件、`Windows/` 独立窗体、`Arrangement/` 编排视图、`Mixer/` 混音台、`TrackList/` 轨道列表、`Browser/` 插件浏览器、`Transport/` 走带栏；`MainContent`/`MixotypeLookAndFeel`/`RenameOverlay`/`UiHelpers` 在根）
 
 ### 6.7 字体与产品图标（运行目录资源文件，不嵌入 exe）

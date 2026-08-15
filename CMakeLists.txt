@@ -129,6 +129,13 @@ target_compile_definitions(Mixotype PRIVATE
 # and cause parse errors (C2447). /utf-8 sets both the source and execution character sets.
 if(MSVC)
     target_compile_options(Mixotype PRIVATE /utf-8)
+    # Parallel compilation: all translation units (the app sources plus the JUCE module
+    # unity TUs) live in a single MSBuild project, and MSBuild invokes cl.exe serially
+    # within a project by default (cmake --build --parallel does not help). /MP spawns one
+    # cl.exe per logical core, cutting a ~28-TU header-touch rebuild from ~4.5 min to
+    # roughly a minute on this machine. Note: /MP is incompatible with /Yc (PCH creation);
+    # do not add precompiled headers to this target without dropping /MP.
+    target_compile_options(Mixotype PRIVATE /MP)
 endif()
 
 target_link_libraries(Mixotype PRIVATE
