@@ -73,17 +73,27 @@ void StartupSequence::timerCallback()
         case Phase::Plugins:
         {
             onLog("Loading plugin cache...");
-            if (pluginScanner.loadCachedList())
+            const bool haveCache = pluginScanner.loadCachedList();
+            if (haveCache)
             {
                 onLog("  " + juce::String(pluginScanner.getPluginList().getNumTypes())
                       + " plugins loaded from cache");
-                phase = Phase::Done;
-                finish();
-                return;
+                onLog("  Checking for new plugins (incremental scan)...");
+            }
+            else
+            {
+                onLog("  No cache found");
+                onLog("Scanning plugins in a separate process (this can take a minute)...");
             }
 
-            onLog("  No cache found");
-            onLog("Scanning plugins in a separate process (this can take a minute)...");
+            // Always scan before entering the main window. With a cache the
+            // scan is incremental: the subprocess loads the cache and JUCE's
+            // directory scanner skips files whose modification time is
+            // unchanged, so plugins that appeared since the last launch (e.g.
+            // first-party plugins copied into <exe>/plugins) are found in
+            // seconds, not via a full re-scan. Without a cache this is the
+            // initial full scan. The app waits for the scan to finish (see
+            // WaitingScan); a timeout lets it continue without the plugins.
             pluginScanner.onScanFinished = [this] { handleScanFinished(); };
             pluginScanner.startBackgroundScan();
             if (!pluginScanner.isScanning())

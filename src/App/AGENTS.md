@@ -25,7 +25,7 @@ src/App/
 
 ### 3.1 启动序列与组件装配
 
-`MixotypeApplication::initialise`：检测 `--scan-plugins` 命令行（插件扫描子进程模式，纯扫描 + 写缓存 + `quit()`，见 PluginHost）；正常模式装配全部组件（AudioDeviceManager、Engine、PluginScanner/PluginFactory、ProjectManager、CommandDispatcher、JsonRpcServer、AudioMonitor——成员即依赖图，见 docs/Agents.md §3 数据流），`StartupSequence` 状态机驱动启动开屏页：音频设备 → 引擎 → 插件扫描，逐行输出到 `StartupWindow`；无插件缓存时等待子进程扫描完成才进入主界面（`onScanFinished` 回调驱动，5 分钟超时防御——超时先进主界面，扫描完成后缓存仍会被回读），有缓存立即进入。
+`MixotypeApplication::initialise`：检测 `--scan-plugins` 命令行（插件扫描子进程模式，纯扫描 + 写缓存 + `quit()`，见 PluginHost）；正常模式装配全部组件（AudioDeviceManager、Engine、PluginScanner/PluginFactory、ProjectManager、CommandDispatcher、JsonRpcServer、AudioMonitor——成员即依赖图，见 docs/Agents.md §3 数据流），`StartupSequence` 状态机驱动启动开屏页：音频设备 → 引擎 → 插件扫描，逐行输出到 `StartupWindow`；**启动总是执行插件扫描并等待完成才进入主界面**（`onScanFinished` 回调驱动，5 分钟超时防御——超时先进主界面，扫描完成后缓存仍会被回读）：有缓存时为**增量扫描**（子进程先加载缓存，JUCE 按文件 mtime 跳过未变插件，数秒完成）、无缓存时为首次全量扫描（见 PluginHost §3.1）。
 
 ### 3.2 工程生命周期
 

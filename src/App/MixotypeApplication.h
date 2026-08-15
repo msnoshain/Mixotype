@@ -39,6 +39,13 @@ public:
         if (commandLine.contains(scanPluginsFlag))
         {
             PluginScanner scanner;
+            // Incremental scan: load the existing cache first. JUCE's
+            // PluginDirectoryScanner then skips every cached plugin whose file
+            // modification time is unchanged (isListingUpToDate), instantiating
+            // only new or modified plugin files — a rescan after installing a
+            // plugin is seconds, not a full re-scan of every installed plugin.
+            // Without this, the empty list would force a full re-scan every time.
+            scanner.loadCachedList();
             const int result = MixotypeScanWithCrashProtection(scanner);
             scanner.scanCompleted();
             scanner.saveListToXml(PluginScanner::getCacheFile());

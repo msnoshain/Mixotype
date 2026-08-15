@@ -57,6 +57,7 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 | `src/Utils/` | 通用工具：命令队列、环形缓冲、音频加载、日志、崩溃捕获、I18n（翻译表加载与语言切换） | [src/Utils/AGENTS.md](../src/Utils/AGENTS.md) + [I18n.md](../src/Utils/I18n.md) |
 | `src/Assets/` | 自产资源：logo.png（CMake ICON_BIG 生成平台图标 + 运行目录拷贝，见 §6.7）、lang/（UI 翻译表 .juce，构建拷贝到 exe 目录，规范见 I18n.md）、svg_icon/（图标 SVG 源件——轨道类型图标与图钉，转译为 Path 入库 UiHelpers，仅作交付源件，见 UiDesign.md §7.5/§7.5b） | [src/Assets/AGENTS.md](../src/Assets/AGENTS.md) |
 | `src/ThirdParty/` | 第三方：JUCE（vendor 进主仓库 git 跟踪，含四处修补，见 DevelopmentEnvironment.md）、字体 | — |
+| `plugins/` | 自产音频插件（独立 CMake 工程）：MixoGain 示例已实现；MixoEQ/MixoCompressor/MixoLimiter 预留。构建、格式策略（VST3/AU/Standalone）与插件侧红线见 [../plugins/AGENTS.md](../plugins/AGENTS.md) | [plugins/AGENTS.md](../plugins/AGENTS.md) |
 | `tools/` | 开发期工具（不入构建）：svg2juce.py（SVG → JUCE Path 转译脚本，图标交付用，见 UiDesign.md §7） | — |
 
 ### 3.2 运行时依赖与数据流
@@ -100,7 +101,7 @@ AI agent ──JSON-RPC──► JsonRpcServer ──► CommandDispatcher
 | 插件链 | 实例由 Track 持有，图内 `PluginProcessorNode` 包装；旁路为堆分配原子（随实例延迟回收）；**实例创建必须在消息线程**（`PluginFactory::createPlugin` 内部处理线程跳转与超时防御） | src/Audio/AGENTS.md §3.4 + src/PluginHost/AGENTS.md §3.2 |
 | 自动化 | 写路径：RPC/UI → `AudioCommandQueue` → 音频线程 drain 改 map（**音频线程是唯一写者**，控制线程持 SpinLock 拷贝读）；应用：每 block 插值写轨道原子/插件参数/发送原子（经快照）；链结构变更自动清理孤儿曲线 | src/Audio/AGENTS.md §3.5 |
 | 命令队列 | MPSC：生产者小锁串行 append（消费者永不等锁）、音频线程免锁消费；满丢弃记日志（容量 256） | src/Utils/AGENTS.md §3.1 |
-| 插件扫描 | 子进程 + SEH 保护 + XML 缓存 + 黑名单（dead man's pedal）；有缓存立即进主界面，无缓存开屏页等待（5 分钟超时防御） | src/PluginHost/AGENTS.md §3.1 |
+| 插件扫描 | 子进程 + SEH 保护 + XML 缓存 + 黑名单（dead man's pedal）；启动总是扫描：有缓存为**增量扫描**（mtime 未变跳过，数秒）、无缓存为首启全量（~220s）；开屏页等待扫描完成（5 分钟超时防御），默认路径含程序目录 `plugins/`（自产插件，不可移除） | src/PluginHost/AGENTS.md §3.1 |
 | RPC 层 | 方法注册表分发：查找 → 契约校验（-32602）→ 执行 → 错误信封；同步修改自动进共享撤销栈，异步 automation 除外 | src/ControlAPI/AGENTS.md §3.1 |
 | 音频监听 | SPSC 环形缓冲（1 秒交错 float32）；进程内（跨进程共享内存未实现，`audio.readBuffer` 为 △ 预留） | src/ControlAPI/AGENTS.md §3.2 |
 | 离线渲染 | `rendering` 标志隔离设备回调；渲染线程自驱 updateAutomation（自动化生效）；要求传输停止 | src/Audio/AGENTS.md §3.6 |
@@ -253,6 +254,7 @@ JUCE 9 移除了若干旧 API（无 `GainProcessor`/`setBypassed`/`prepare()`/`d
 | Control API（JSON-RPC 9 域 92 方法/契约校验/共享撤销栈） | [src/ControlAPI/AGENTS.md](../src/ControlAPI/AGENTS.md) §5 + [ControlApi.md](../src/ControlAPI/ControlApi.md) |
 | 工程管理（工程目录模式/.mxp v1.2/撤销重做/导入导出/视图状态） | [src/App/AGENTS.md](../src/App/AGENTS.md) §5 + [ProjectFileFormat.md](../src/App/ProjectFileFormat.md) |
 | UI（编排视图/混音台/轨道列表/浏览器/走带栏/工具栏/窗体家族/国际化） | [src/UI/AGENTS.md](../src/UI/AGENTS.md) §4 + [UiDesign.md](../src/UI/UiDesign.md) |
+| 自产插件（MixoGain 示例；EQ/压缩器/限制器预留） | [plugins/AGENTS.md](../plugins/AGENTS.md) |
 
 ### 7.2 尚未实现与已知限制
 
@@ -267,7 +269,7 @@ JUCE 9 移除了若干旧 API（无 `GainProcessor`/`setBypassed`/`prepare()`/`d
 | 命令 drain 稀有分配 | 自动化 map 插入在音频线程 | 预分配曲线槽位或控制线程预构建节点 |
 | 工程全量音频就绪耗时 | 打开即响应（骨架 clip），但全部 clip 音频在后台 4 worker 并行加载，多轨大工程全就绪需数秒至数十秒（Debug 构建更慢）；未就绪片段播放为静音 | AI 工作流经 `project.getLoadStatus` 轮询等待 `fullyLoaded` 后再开始；如需内存有界可演进为淘汰策略 |
 | 插件实例化阻塞消息线程 | VST3 创建必须在消息线程（JUCE 硬性约束），工程打开采用延迟实例化后单个重型插件创建期间（数秒级）UI 仍短暂无响应 | 进程外插件托管（子进程隔离 + 加载不卡主进程）为远期方向 |
-| 扫描子进程耗时 | 实测约 220s（~470 插件，含 WaveShell 等大包）；开屏页等待期间有超时防御（5 分钟） | 进度回调到 UI；跳过可忽略插件 |
+| 扫描子进程耗时（首启） | 首次全量扫描实测约 220s（~470 插件，含 WaveShell 等大包）；**之后启动为增量扫描**（子进程加载缓存，mtime 未变的插件跳过，实测 3s 级）；开屏页等待期间有超时防御（5 分钟） | 进度回调到 UI；跳过可忽略插件 |
 | SRC 质量 | 导入/导出用 4 点 Lagrange（速度快、控制线程不卡 UI） | 可升级 WindowedSinc（慢 20-50 倍，需后台线程转换）或引入 libsamplerate |
 | 输出端无峰值保护 | 无 true-peak 检测与输出限制器：float32 渲染/监听可超 0dBFS（float 不截断，超载不预警）；导出转 16/24-bit 时 JUCE 抖动只处理量化、不做限幅，超 0dBFS 被截断产生破音 | 输出链加 true-peak 仪表与/或限制器；导出前限幅 |
 | MIDI 轨道 | 类型存在但无 MIDI 录制/合成 | 接入 Synthesiser + MIDI 文件 |
@@ -293,6 +295,7 @@ JUCE 9 移除了若干旧 API（无 `GainProcessor`/`setBypassed`/`prepare()`/`d
 | 工程保存/加载/导出/撤销 | `src/App/ProjectFileFormat.md` | `.mxp` 工程文件格式规范 v1.2；工程侧机制见 src/App/AGENTS.md |
 | 引擎/图/延迟回收/自动化/片段 | `src/Audio/AGENTS.md` | 引擎机制权威（图构建 §3.1、延迟回收 §3.2、Clip 模型 §3.3、插件链 §3.4、自动化 §3.5、导出 §3.6、传输 §3.7） |
 | 插件扫描/实例化 | `src/PluginHost/AGENTS.md` | 扫描子进程/缓存/黑名单/实例化线程规则 |
+| 自产插件开发（plugins/） | `plugins/AGENTS.md` | 插件工程构建/格式策略（VST3/AU/Standalone）/插件侧红线；目录规划见各插件 README |
 | 应用入口/工程管理 | `src/App/AGENTS.md` | 启动序列/工程生命周期/加载/视图状态/缓存/采样率模型 |
 | 通用工具/队列/日志/崩溃 | `src/Utils/AGENTS.md` | 命令队列/环形缓冲/音频加载/日志/崩溃捕获 |
 | 资源文件（logo/lang/svg_icon） | `src/Assets/AGENTS.md` | 自产资源维护规则 |

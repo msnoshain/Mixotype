@@ -197,7 +197,7 @@ language: zh-CN
 "Split at Playhead" "在播放头处分割"
 "Split Selected at Playhead" "在播放头处分割所选"
 "Split Tool" "分割工具"
-"Standard VST3 location (not removable)" "标准 VST3 位置(不可移除)"
+"Standard scan location (not removable)" "标准扫描位置(不可移除)"
 "Stop" "停止"
 "TRACKS" "轨道"
 "Test" "测试"

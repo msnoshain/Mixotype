@@ -10,8 +10,9 @@ class PluginScanner;
 // Each step runs on the message thread (one per timer tick, so the splash
 // console repaints between steps) and logs progress via onLog. onComplete()
 // fires when everything is ready for the main window - the plugin scan may
-// take a minute, so the sequence waits for it, with a timeout that lets the
-// app start anyway (the scan keeps running and reloads the cache later).
+// take a minute (first launch), so the sequence always waits for it, with a
+// timeout that lets the app start anyway (the scan keeps running and reloads
+// the cache later).
 class StartupSequence : public juce::Timer
 {
 public:
@@ -33,7 +34,7 @@ private:
         AudioDevices, // enumerate available devices
         InitDevice,   // initialiseWithDefaultDevices
         InitEngine,   // engine.initialise
-        Plugins,      // cache present, or kick off the background scan
+        Plugins,      // load cache, then kick off the (incremental) scan
         WaitingScan,  // subprocess scanning; wait (with timeout)
         Done
     };

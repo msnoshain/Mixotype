@@ -483,7 +483,7 @@ juce::String PreferencesWindow::PluginsPage::PathListModel::getTooltipForRow(int
     // Translated at query time (like TabList::paint): tooltips are fetched
     // on hover, so no refresh is needed for them.
     if (isDefaultRow(row))
-        return juce::translate("Standard VST3 location (not removable)");
+        return juce::translate("Standard scan location (not removable)");
     return {};
 }
 

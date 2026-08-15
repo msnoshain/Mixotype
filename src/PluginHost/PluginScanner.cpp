@@ -30,6 +30,11 @@ juce::StringArray PluginScanner::getDefaultScanPaths()
                   .getChildFile("Common Files/VST3").getFullPathName());
     paths.add(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                   .getChildFile("VST3").getFullPathName());
+
+    // First-party plugins (see plugins/AGENTS.md §3.1): <exe>/plugins is a
+    // default scan path — always scanned and not removable in Preferences
+    // (the defaults list in Preferences > Plugins has no Remove action).
+    paths.add(AppDirectory::get().getChildFile("plugins").getFullPathName());
     return paths;
 }
 

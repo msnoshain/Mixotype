@@ -25,15 +25,16 @@ src/PluginHost/
 ### 3.1 插件扫描（子进程 + SEH + 黑名单）
 
 - **为什么子进程**：本机 39 个 VST3 包中部分插件（如 Overloud Gem Comp670）扫描时会崩溃**甚至损坏宿主堆**（SEH 只能捕获异常本身，无法挽回堆损坏）。进程内扫描会反复崩溃宿主。
-- 主进程启动：先加载 `plugin-list.xml` 缓存；无缓存则 `PluginScanner::startBackgroundScan()` 派生 `Mixotype.exe --scan-plugins` 子进程，完成后消息线程回读缓存（`loadCachedList` + `onScanFinished` 回调）。
-- **启动等待**：开屏页（`StartupSequence`，见 ../App/AGENTS.md §3.1）在无缓存时等待扫描完成才进入主界面（`onScanFinished` 回调驱动，5 分钟超时防御——超时先进主界面，扫描完成后缓存仍会被回读）；有缓存时立即进入。
+- 主进程启动：先加载 `plugin-list.xml` 缓存，然后**总是**派生 `Mixotype.exe --scan-plugins` 子进程执行扫描（`PluginScanner::startBackgroundScan()`），完成后消息线程回读缓存（`loadCachedList` + `onScanFinished` 回调）。
+- **增量扫描**：子进程扫描前先加载缓存（`MixotypeApplication::initialise` 的 `--scan-plugins` 分支调用 `loadCachedList()`）——`PluginDirectoryScanner::scanNextFile(true)` 对已缓存且文件 mtime 未变的插件直接跳过（`KnownPluginList::isListingUpToDate`），只实例化验证**新文件/变更文件**。因此启动增量扫描数秒完成（新装插件/拷贝自产插件到程序目录 `plugins/` 后重启即被发现），无需全量重扫；无缓存时为首启全量扫描（实测约 220s，~470 插件，含 WaveShell 等大包）。
+- **默认扫描路径**（`PluginScanner::getDefaultScanPaths()`，扫描与 Preferences > Plugins UI 共用同一来源）：系统 VST3 标准位置（Windows：`C:\Program Files\Common Files\VST3` 与 `%APPDATA%\VST3`；macOS：`~/Library/Audio/Plug-Ins/VST3`）+ **程序目录 `plugins/`**（自产插件，构建后部署，见 [../../plugins/AGENTS.md](../../plugins/AGENTS.md) §3.1）。默认路径在 Preferences 中**不可移除**（defaults 段无 Remove 动作），仅用户自定义路径可删。扫描子进程与主进程走同一路径集合。
 - 子进程：`MixotypeApplication::initialise` 检测命令行 → 纯扫描 + 写缓存 + `quit()`。
 - **SEH 保护**（`ScanProtector.cpp`）：`__try/__except` 包住扫描循环（独立函数避免 C++ 对象展开限制），插件崩溃时跳过剩余扫描但仍写已得结果。
 - **dead man's pedal**：`plugin-scan-deadman.txt` 记录崩溃插件，下次扫描将其排到最后重试。
 - **单实例检测**：`moreThanOneInstanceAllowed()` 对 `--scan-plugins` 返回 true（否则子进程会被 JUCE 单实例机制拦截，initialise 不执行——缓存永远不生成）。
 - 扫描缓存/黑名单文件固定在**程序目录**（`plugin-list.xml`、`plugin-scan-deadman.txt`，`getAppDirectory` 模式，见 ../Utils/AGENTS.md）——勿改回用户目录。
 - 平台差异：`ScanProtector` 有 `#if defined(_WIN32)` SEH 路径 + POSIX 无保护路径——扫描始终在子进程，插件崩溃只影响子进程，两种平台宿主行为一致。Linux 下扫描崩溃跳过（子进程死亡，下次扫描重试）。
-- 实测扫描耗时约 220s（~470 插件，含 WaveShell 等大包）；开屏页等待期间有超时防御（5 分钟）。已知限制见 docs/Agents.md §7.2。
+- **启动等待**：开屏页（`StartupSequence`，见 ../App/AGENTS.md §3.1）**总是**等待扫描完成才进入主界面（`onScanFinished` 回调驱动，5 分钟超时防御——超时先进主界面，扫描完成后缓存仍会被回读）。已知限制见 docs/Agents.md §7.2。
 
 ### 3.2 插件实例化（线程规则与超时防御）
 

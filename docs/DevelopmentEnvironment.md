@@ -123,3 +123,16 @@ JUCE 作为源码**vendor 进主仓库 git 跟踪**（`src/ThirdParty/JUCE/`，�
 |------|------|
 | macOS | `xcode-select --install`; `cmake -B build -G "Xcode"`; `cmake --build build --config Debug` |
 | Linux (Ubuntu/Debian) | 见 [Agents.md](Agents.md) §5（Windows 命令同节） |
+
+### 8.1 自产插件工程（plugins/，独立 CMake 工程）
+
+插件工程与 DAW 构建互不影响，复用同一份 vendored JUCE（`src/ThirdParty/JUCE`，含本文件 §7 的全部修补）。完整指南见 [../plugins/AGENTS.md](../plugins/AGENTS.md)。
+
+```powershell
+# Windows（默认 VST3 + Standalone）
+& $cmake -S plugins -B plugins/build -G "Visual Studio 18 2026" -A x64
+& $cmake --build plugins/build --config Debug
+```
+
+- 构建格式由 `MIXO_PLUGIN_FORMATS` 选项控制（默认 `VST3;Standalone`）；**AU/AUv3 只能在 macOS 构建**（`.component` 为苹果产物），macOS 上覆盖：`-DMIXO_PLUGIN_FORMATS="VST3;AU;Standalone"`，代码零改动。
+- 产物：`plugins/build/MixoGain_artefacts/Debug/VST3/MixoGain.vst3` 与 `.../Standalone/MixoGain.exe`（Debug 构建）。
