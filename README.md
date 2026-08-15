@@ -44,6 +44,10 @@ Mixotype answers both at the root: AI gets a real, observable, real-time workspa
   <img src="assets/screenshots/main-ui.png" alt="Mixotype main interface"/>
 </p>
 
+<p align="center">
+  <img src="assets/screenshots/mixer.png" alt="Mixotype mixer window"/>
+</p>
+
 ## 🚀 Getting started
 
 > Windows is the primary platform, built with Visual Studio 2026 and CMake. JUCE 9 is vendored in this repo — no separate download needed.

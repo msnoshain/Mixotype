@@ -44,6 +44,10 @@ Mixotype 从根上回答这两个问题：给 AI 一个真实、可感知、实�
   <img src="assets/screenshots/main-ui.png" alt="Mixotype 主界面"/>
 </p>
 
+<p align="center">
+  <img src="assets/screenshots/mixer.png" alt="Mixotype 混音台窗口"/>
+</p>
+
 ## 🚀 快速开始
 
 > 主平台为 Windows，使用 Visual Studio 2026 与 CMake 构建。JUCE 9 已内置在仓库中，无需单独下载。
