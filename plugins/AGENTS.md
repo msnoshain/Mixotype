@@ -16,16 +16,16 @@ plugins/
 ├── CMakeLists.txt          # 独立 CMake 工程：juce_add_plugin 多目标；FORMATS 由选项控制
 ├── AGENTS.md               # 本指南
 ├── common/                 # 跨插件共享代码：ui/MixoKnob（系列标准旋钮控件），见 common/AGENTS.md
-├── gain/                   # MixoGain 示例插件（增益，验证构建链路）
-├── equalizer/              # MixoEQ 参数均衡器（Pro-Q 风格，10 频段，见 equalizer/README.md）
-├── compressor/             # MixoCompressor 压缩器（预留）
-└── limiter/                # MixoLimiter 限制器（预留）
+├── MixoGain/               # MixoGain 示例插件（增益，验证构建链路）
+├── ProtoEQ/                # ProtoEQ 参数均衡器（Pro-Q 风格，10 频段，见 ProtoEQ/README.md）
+├── ProtoComp/              # ProtoComp 压缩器（预留）
+└── ProtoL/                 # ProtoL 限制器（预留）
 ```
 
-每个插件目录内的文件职责（以 gain/ 为例）：
+每个插件目录内的文件职责（以 MixoGain/ 为例）：
 
 ```
-plugins/gain/
+plugins/MixoGain/
 ├── PluginProcessor.h/cpp   # AudioProcessor 子类：参数（APVTS）+ DSP 处理 + 状态存取
 └── PluginEditor.h/cpp      # AudioProcessorEditor 子类：插件界面
 ```
@@ -81,7 +81,7 @@ Copy-Item -Recurse "plugins/build/MixoGain_artefacts/Debug/VST3/MixoGain.vst3" $
 - **UI 状态投影**（docs/Agents.md §2 约定 4）：控件经 `SliderAttachment`/`ButtonAttachment` 等与参数树双向同步——宿主/RPC/自动化改参数后控件必须自动更新，不得只回写不回读。
 - **插件 UI 样式**：插件是独立产品，不引用 DAW 的 `MixotypeLookAndFeel` token；样式在插件内自洽（可后续抽入 `common/ui/`）。
 - **i18n**：插件用户可见字符串不强制走 DAW 翻译表（独立交付物）；命名与字符串保持英文，注释用中文（MSVC `/utf-8` 已开）。
-- **命名**：目标名/产品名 `Mixo<Name>`；`PLUGIN_MANUFACTURER_CODE` 与 `PLUGIN_CODE` 各 4 字符（VST3 规范）；BUNDLE_ID `com.mixotype.plugins.<name>`。
+- **命名**：目标名/产品名/源码目录名保持一致（目录名去掉空格）：增益类前缀 `Mixo`（MixoGain），效果器类前缀 `Proto`（ProtoEQ / ProtoComp / ProtoL）；`PLUGIN_MANUFACTURER_CODE` 与 `PLUGIN_CODE` 各 4 字符（VST3 规范）；BUNDLE_ID `com.mixotype.plugins.<name小写>`。
 - **CMake**：`project()` 声明 `LANGUAGES C CXX`；每个目标 `juce_generate_juce_header()`；MSVC 分支保留 `/utf-8` 与 `/MP`；头文件 `#pragma once` + `JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR`。
 - **JUCE 9 API 差异**：写码前 grep 本地 JUCE 头（`../src/ThirdParty/JUCE/`）确认签名——完整清单见 docs/DevelopmentEnvironment.md §5（如无 `prepare()`、`AudioProcessorEditor (AudioProcessor*)` 构造、`createPluginFilter` 签名等）。
 
@@ -89,14 +89,14 @@ Copy-Item -Recurse "plugins/build/MixoGain_artefacts/Debug/VST3/MixoGain.vst3" $
 
 - **MixoKnob**（common/ui/，系列标准旋钮控件，已实现）：微蓝灰半透明圆形旋钮 + 指针（品牌紫 #6C5CE7 压暗、略降饱和变体 #5342D7，旋钮本体为浅灰故压暗保证对比）+ 圆形拖拽（值跟随鼠标绕旋钮中心的角位移，指针在任意半区旋转方向都与鼠标移动一致）+ 拖拽悬浮数值气泡（松手后短暂停留）；半径实例化时可传入（0 = 自适应，超出可用空间时收缩），各实例可用不同半径；基于 `juce::Slider`，数值框/键盘/附件能力保留。规范见 common/AGENTS.md
 - **MixoGain**（示例，已实现）：增益旋钮（-20..+20 dB，0 dB 位于 12 点方向，半径 46px）、编辑器背景取调音台面板色 `--bg-panel #1A1A24`（UiDesign.md §2.1 同源）、50ms 平滑斜坡、APVTS 状态存取、VST3 + Standalone 构建验证通过
-- **MixoEQ**（已实现）：10 频段参数均衡器（Pro-Q 风格）——主界面为实时频谱 + 理论频响曲线叠加；双击新增频点（最多 10 个）、单击弹编辑弹窗（频率/增益/Q/斜率四旋钮 + 类型选择 + 删除）、拖动频点改频率/增益、双击删除；类型 bell/shelf/cut，斜率 6/12/24/48 dB/oct；系数数学在 `equalizer/EqMath.h`（处理器与编辑器共用），shelf/cut 展开为 1~8 个一阶级，系数逐样本斜坡防爆音；FFT(4096) 频谱分析按平滑峰值归一化，以原子数组发布。详见 equalizer/README.md
-- **MixoCompressor / MixoLimiter**：目录预留，未实现（规划见各目录 README.md）
+- **ProtoEQ**（已实现）：10 频段参数均衡器（Pro-Q 风格）——主界面为实时频谱 + 理论频响曲线叠加；双击新增频点（最多 10 个）、单击弹编辑弹窗（频率/增益/Q/斜率四旋钮 + 类型选择 + 删除）、拖动频点改频率/增益、双击删除；类型 bell/shelf/cut，斜率 6/12/24/48 dB/oct；系数数学在 `ProtoEQ/EqMath.h`（处理器与编辑器共用），shelf/cut 展开为 1~8 个一阶级，系数逐样本斜坡防爆音；FFT(4096) 频谱分析按平滑峰值归一化，以原子数组发布。详见 ProtoEQ/README.md
+- **ProtoComp / ProtoL**：目录预留，未实现（规划见各目录 README.md）
 
 ## 6. 相关文档
 
 | 文档 | 关系 |
 |------|------|
-| [../docs/Agents.md](../docs/Agents.md) | 全局工作手册：红线（§6）、构建（§5）、已知限制（§7.2，含输出端峰值保护——MixoLimiter 的落点） |
+| [../docs/Agents.md](../docs/Agents.md) | 全局工作手册：红线（§6）、构建（§5）、已知限制（§7.2，含输出端峰值保护——ProtoL 的落点） |
 | [../docs/DevelopmentEnvironment.md](../docs/DevelopmentEnvironment.md) | 工具链、JUCE 模块、编译定义、JUCE 9 API 差异清单 |
 | [../src/PluginHost/AGENTS.md](../src/PluginHost/AGENTS.md) | DAW 侧插件扫描/实例化——自产 VST3 经此加载 |
 | [../src/ThirdParty/JUCE/](../src/ThirdParty/JUCE/) | vendored JUCE（含四处修补），插件工程复用 |

@@ -57,7 +57,7 @@ Mixotype 是一个面向 AI 自动混音研究的数字音频工作站（DAW）�
 | `src/Utils/` | 通用工具：命令队列、环形缓冲、音频加载、日志、崩溃捕获、I18n（翻译表加载与语言切换） | [src/Utils/AGENTS.md](../src/Utils/AGENTS.md) + [I18n.md](../src/Utils/I18n.md) |
 | `src/Assets/` | 自产资源：logo.png（CMake ICON_BIG 生成平台图标 + 运行目录拷贝，见 §6.7）、lang/（UI 翻译表 .juce，构建拷贝到 exe 目录，规范见 I18n.md）、svg_icon/（图标 SVG 源件——轨道类型图标与图钉，转译为 Path 入库 UiHelpers，仅作交付源件，见 UiDesign.md §7.5/§7.5b） | [src/Assets/AGENTS.md](../src/Assets/AGENTS.md) |
 | `src/ThirdParty/` | 第三方：JUCE（vendor 进主仓库 git 跟踪，含四处修补，见 DevelopmentEnvironment.md）、字体 | — |
-| `plugins/` | 自产音频插件（独立 CMake 工程）：MixoGain 示例与 MixoEQ 参数均衡器已实现；MixoCompressor/MixoLimiter 预留。构建、格式策略（VST3/AU/Standalone）与插件侧红线见 [../plugins/AGENTS.md](../plugins/AGENTS.md) | [plugins/AGENTS.md](../plugins/AGENTS.md) |
+| `plugins/` | 自产音频插件（独立 CMake 工程）：MixoGain 示例与 ProtoEQ 参数均衡器已实现；ProtoComp/ProtoL 预留。构建、格式策略（VST3/AU/Standalone）与插件侧红线见 [../plugins/AGENTS.md](../plugins/AGENTS.md) | [plugins/AGENTS.md](../plugins/AGENTS.md) |
 | `tools/` | 开发期工具（不入构建）：svg2juce.py（SVG → JUCE Path 转译脚本，图标交付用，见 UiDesign.md §7） | — |
 
 ### 3.2 运行时依赖与数据流
@@ -254,7 +254,7 @@ JUCE 9 移除了若干旧 API（无 `GainProcessor`/`setBypassed`/`prepare()`/`d
 | Control API（JSON-RPC 9 域 92 方法/契约校验/共享撤销栈） | [src/ControlAPI/AGENTS.md](../src/ControlAPI/AGENTS.md) §5 + [ControlApi.md](../src/ControlAPI/ControlApi.md) |
 | 工程管理（工程目录模式/.mxp v1.2/撤销重做/导入导出/视图状态） | [src/App/AGENTS.md](../src/App/AGENTS.md) §5 + [ProjectFileFormat.md](../src/App/ProjectFileFormat.md) |
 | UI（编排视图/混音台/轨道列表/浏览器/走带栏/工具栏/窗体家族/国际化） | [src/UI/AGENTS.md](../src/UI/AGENTS.md) §4 + [UiDesign.md](../src/UI/UiDesign.md) |
-| 自产插件（MixoGain 示例、MixoEQ 参数均衡器；压缩器/限制器预留） | [plugins/AGENTS.md](../plugins/AGENTS.md) |
+| 自产插件（MixoGain 示例、ProtoEQ 参数均衡器；ProtoComp/ProtoL 预留） | [plugins/AGENTS.md](../plugins/AGENTS.md) |
 
 ### 7.2 尚未实现与已知限制
 

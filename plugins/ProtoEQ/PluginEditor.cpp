@@ -70,10 +70,10 @@ juce::String freqLabelText (float freq)
 } // namespace
 
 // ---------------------------------------------------------------------------
-// MixoEQBandPopup
+// ProtoEQBandPopup
 // ---------------------------------------------------------------------------
 
-MixoEQBandPopup::MixoEQBandPopup (MixoEQAudioProcessor& p, int slot)
+ProtoEQBandPopup::ProtoEQBandPopup (ProtoEQAudioProcessor& p, int slot)
     : audioProcessor (p), bandSlot (slot)
 {
     bandLabel.setText ("Band " + juce::String (slot), juce::dontSendNotification);
@@ -81,7 +81,7 @@ MixoEQBandPopup::MixoEQBandPopup (MixoEQAudioProcessor& p, int slot)
     bandLabel.setColour (juce::Label::textColourId, titleText);
     addAndMakeVisible (bandLabel);
 
-    typeBox.addItemList (MixoEQAudioProcessor::getBandTypeChoices(), 1);
+    typeBox.addItemList (ProtoEQAudioProcessor::getBandTypeChoices(), 1);
     typeBox.setSelectedId ((int) readParam (audioProcessor.apvts, bandParamId (slot, "type")) + 1,
                            juce::dontSendNotification);
     typeBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xFF14141C));
@@ -155,16 +155,16 @@ MixoEQBandPopup::MixoEQBandPopup (MixoEQAudioProcessor& p, int slot)
     refreshEnabledState();
 }
 
-MixoEQBandPopup::~MixoEQBandPopup() = default;
+ProtoEQBandPopup::~ProtoEQBandPopup() = default;
 
-void MixoEQBandPopup::refreshEnabledState()
+void ProtoEQBandPopup::refreshEnabledState()
 {
     const auto type = (int) readParam (audioProcessor.apvts, bandParamId (bandSlot, "type"));
-    const auto qEnabled     = (type == (int) mixo_eq::BandType::bell);
-    const auto slopeEnabled = (type == (int) mixo_eq::BandType::lowShelf
-                               || type == (int) mixo_eq::BandType::highShelf
-                               || type == (int) mixo_eq::BandType::lowCut
-                               || type == (int) mixo_eq::BandType::highCut);
+    const auto qEnabled     = (type == (int) proto_eq::BandType::bell);
+    const auto slopeEnabled = (type == (int) proto_eq::BandType::lowShelf
+                               || type == (int) proto_eq::BandType::highShelf
+                               || type == (int) proto_eq::BandType::lowCut
+                               || type == (int) proto_eq::BandType::highCut);
 
     qKnob.setEnabled (qEnabled);
     qKnob.setAlpha (qEnabled ? 1.0f : 0.35f);
@@ -172,7 +172,7 @@ void MixoEQBandPopup::refreshEnabledState()
     slopeKnob.setAlpha (slopeEnabled ? 1.0f : 0.35f);
 }
 
-void MixoEQBandPopup::paint (juce::Graphics& g)
+void ProtoEQBandPopup::paint (juce::Graphics& g)
 {
     g.setColour (popupBg);
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
@@ -180,7 +180,7 @@ void MixoEQBandPopup::paint (juce::Graphics& g)
     g.drawRoundedRectangle (getLocalBounds().toFloat(), 8.0f, 1.0f);
 }
 
-void MixoEQBandPopup::resized()
+void ProtoEQBandPopup::resized()
 {
     auto area = getLocalBounds().reduced (10);
 
@@ -210,48 +210,48 @@ void MixoEQBandPopup::resized()
 }
 
 // ---------------------------------------------------------------------------
-// MixoEQPlot
+// ProtoEQPlot
 // ---------------------------------------------------------------------------
 
-MixoEQPlot::MixoEQPlot (MixoEQAudioProcessor& p)
+ProtoEQPlot::ProtoEQPlot (ProtoEQAudioProcessor& p)
     : audioProcessor (p)
 {
     setOpaque (true);
     startTimerHz (30); // 频谱与参数变化以 30Hz 刷新
 }
 
-MixoEQPlot::~MixoEQPlot() = default;
+ProtoEQPlot::~ProtoEQPlot() = default;
 
-float MixoEQPlot::maxFreq() const
+float ProtoEQPlot::maxFreq() const
 {
     return jmin (20000.0f, float (audioProcessor.getSampleRate() * 0.45));
 }
 
-float MixoEQPlot::freqToX (float freq) const
+float ProtoEQPlot::freqToX (float freq) const
 {
     const auto t = std::log (freq / minFreq) / std::log (maxFreq() / minFreq);
     return t * (float) (area.getWidth() - 1);
 }
 
-float MixoEQPlot::xToFreq (float x) const
+float ProtoEQPlot::xToFreq (float x) const
 {
     const auto t = jlimit (0.0f, 1.0f, x / (float) jmax (1, area.getWidth() - 1));
     return minFreq * std::pow (maxFreq() / minFreq, t);
 }
 
-float MixoEQPlot::dbToY (float db) const
+float ProtoEQPlot::dbToY (float db) const
 {
     const auto t = (db - maxDb) / (minDb - maxDb);
     return t * (float) (area.getHeight() - 1);
 }
 
-float MixoEQPlot::yToDb (float y) const
+float ProtoEQPlot::yToDb (float y) const
 {
     const auto t = jlimit (0.0f, 1.0f, y / (float) jmax (1, area.getHeight() - 1));
     return maxDb + t * (minDb - maxDb);
 }
 
-void MixoEQPlot::resized()
+void ProtoEQPlot::resized()
 {
     area = getLocalBounds().withTrimmedLeft (leftInset).withTrimmedBottom (bottomInset);
     rebuildCurve(); // 宽度变化 → 曲线按列缓存重建
@@ -259,10 +259,10 @@ void MixoEQPlot::resized()
         positionPopup(); // 窗口缩放后弹窗重新钳制在频点下方
 }
 
-bool MixoEQPlot::paramsChanged()
+bool ProtoEQPlot::paramsChanged()
 {
     bool changed = false;
-    for (int slot = 1; slot <= MixoEQAudioProcessor::maxNumBands; ++slot)
+    for (int slot = 1; slot <= ProtoEQAudioProcessor::maxNumBands; ++slot)
     {
         const float values[5] =
         {
@@ -286,7 +286,7 @@ bool MixoEQPlot::paramsChanged()
     return changed;
 }
 
-void MixoEQPlot::rebuildCurve()
+void ProtoEQPlot::rebuildCurve()
 {
     curveDb.assign ((size_t) jmax (0, area.getWidth()), 0.0f);
     bandScreens.clear();
@@ -300,22 +300,22 @@ void MixoEQPlot::rebuildCurve()
         int slot = 0;
         float freq = 1000.0f;
         int numStages = 0;
-        mixo_eq::BiquadCoeffs stages[mixo_eq::maxBandStages];
+        proto_eq::BiquadCoeffs stages[proto_eq::maxBandStages];
     };
-    std::array<BandCurve, MixoEQAudioProcessor::maxNumBands> bands;
+    std::array<BandCurve, ProtoEQAudioProcessor::maxNumBands> bands;
     int numActive = 0;
 
-    for (int slot = 1; slot <= MixoEQAudioProcessor::maxNumBands; ++slot)
+    for (int slot = 1; slot <= ProtoEQAudioProcessor::maxNumBands; ++slot)
     {
         if ((int) readParam (audioProcessor.apvts, bandParamId (slot, "type"))
-            == (int) mixo_eq::BandType::off)
+            == (int) proto_eq::BandType::off)
             continue;
 
         auto& b = bands[numActive++];
         b.slot = slot;
         b.freq = readParam (audioProcessor.apvts, bandParamId (slot, "freq"));
-        b.numStages = mixo_eq::makeBandCoefficients (
-            fs, (mixo_eq::BandType) readParam (audioProcessor.apvts, bandParamId (slot, "type")),
+        b.numStages = proto_eq::makeBandCoefficients (
+            fs, (proto_eq::BandType) readParam (audioProcessor.apvts, bandParamId (slot, "type")),
             b.freq,
             readParam (audioProcessor.apvts, bandParamId (slot, "gain")),
             readParam (audioProcessor.apvts, bandParamId (slot, "q")),
@@ -333,7 +333,7 @@ void MixoEQPlot::rebuildCurve()
         float mag = 1.0f;
         for (int b = 0; b < numActive; ++b)
             for (int s = 0; s < bands[b].numStages; ++s)
-                mag *= mixo_eq::evalMagnitude (bands[b].stages[s], w);
+                mag *= proto_eq::evalMagnitude (bands[b].stages[s], w);
 
         curveDb[(size_t) col] = 20.0f * std::log10 (jmax (mag, 1.0e-6f));
     }
@@ -347,7 +347,7 @@ void MixoEQPlot::rebuildCurve()
     }
 }
 
-int MixoEQPlot::bandAt (juce::Point<float> pos) const
+int ProtoEQPlot::bandAt (juce::Point<float> pos) const
 {
     // 后添加的频点在上层，倒序遍历
     for (auto it = bandScreens.rbegin(); it != bandScreens.rend(); ++it)
@@ -360,36 +360,36 @@ int MixoEQPlot::bandAt (juce::Point<float> pos) const
     return -1;
 }
 
-void MixoEQPlot::selectBand (int slot)
+void ProtoEQPlot::selectBand (int slot)
 {
     selectedSlot = slot;
 
     if (popup == nullptr)
-        popup = std::make_unique<MixoEQBandPopup> (audioProcessor, slot);
+        popup = std::make_unique<ProtoEQBandPopup> (audioProcessor, slot);
     else if (popup->getBandSlot() != slot)
-        popup = std::make_unique<MixoEQBandPopup> (audioProcessor, slot);
+        popup = std::make_unique<ProtoEQBandPopup> (audioProcessor, slot);
 
     addChildComponent (*popup);
     popup->setVisible (true);
     positionPopup();
 }
 
-void MixoEQPlot::deselectBand()
+void ProtoEQPlot::deselectBand()
 {
     selectedSlot = -1;
     popup.reset();
 }
 
-void MixoEQPlot::addBandAt (float freq)
+void ProtoEQPlot::addBandAt (float freq)
 {
     // 找一个 Off 频段槽位启用为 bell（默认参数）
-    for (int slot = 1; slot <= MixoEQAudioProcessor::maxNumBands; ++slot)
+    for (int slot = 1; slot <= ProtoEQAudioProcessor::maxNumBands; ++slot)
     {
         if ((int) readParam (audioProcessor.apvts, bandParamId (slot, "type"))
-            == (int) mixo_eq::BandType::off)
+            == (int) proto_eq::BandType::off)
         {
             setRawParam (audioProcessor.apvts, bandParamId (slot, "type"),
-                         (float) mixo_eq::BandType::bell);
+                         (float) proto_eq::BandType::bell);
             setRawParam (audioProcessor.apvts, bandParamId (slot, "freq"), freq);
             setRawParam (audioProcessor.apvts, bandParamId (slot, "gain"), 0.0f);
             setRawParam (audioProcessor.apvts, bandParamId (slot, "q"), 1.0f);
@@ -402,7 +402,7 @@ void MixoEQPlot::addBandAt (float freq)
     // 已满 10 个频段：忽略
 }
 
-void MixoEQPlot::deleteBand (int slot)
+void ProtoEQPlot::deleteBand (int slot)
 {
     setRawParam (audioProcessor.apvts, bandParamId (slot, "type"), 0.0f);
     if (selectedSlot == slot)
@@ -410,7 +410,7 @@ void MixoEQPlot::deleteBand (int slot)
     refresh();
 }
 
-void MixoEQPlot::positionPopup()
+void ProtoEQPlot::positionPopup()
 {
     if (popup == nullptr)
         return;
@@ -431,16 +431,16 @@ void MixoEQPlot::positionPopup()
         }
     }
 
-    auto x = px - MixoEQBandPopup::popupWidth * 0.5f;
-    x = jlimit (0.0f, (float) jmax (0, getWidth() - MixoEQBandPopup::popupWidth), x);
+    auto x = px - ProtoEQBandPopup::popupWidth * 0.5f;
+    x = jlimit (0.0f, (float) jmax (0, getWidth() - ProtoEQBandPopup::popupWidth), x);
 
     auto y = py + 18.0f;
-    y = jlimit (0.0f, (float) jmax (0, getHeight() - MixoEQBandPopup::popupHeight), y);
+    y = jlimit (0.0f, (float) jmax (0, getHeight() - ProtoEQBandPopup::popupHeight), y);
 
-    popup->setBounds ((int) x, (int) y, MixoEQBandPopup::popupWidth, MixoEQBandPopup::popupHeight);
+    popup->setBounds ((int) x, (int) y, ProtoEQBandPopup::popupWidth, ProtoEQBandPopup::popupHeight);
 }
 
-void MixoEQPlot::refresh()
+void ProtoEQPlot::refresh()
 {
     if (paramsChanged())
         rebuildCurve();
@@ -449,7 +449,7 @@ void MixoEQPlot::refresh()
     if (selectedSlot > 0 && popup != nullptr)
     {
         if ((int) readParam (audioProcessor.apvts, bandParamId (selectedSlot, "type"))
-            == (int) mixo_eq::BandType::off)
+            == (int) proto_eq::BandType::off)
         {
             deselectBand();
         }
@@ -464,7 +464,7 @@ void MixoEQPlot::refresh()
     repaint();
 }
 
-void MixoEQPlot::mouseDown (const juce::MouseEvent& e)
+void ProtoEQPlot::mouseDown (const juce::MouseEvent& e)
 {
     const auto slot = bandAt (e.position);
     if (slot < 0)
@@ -477,7 +477,7 @@ void MixoEQPlot::mouseDown (const juce::MouseEvent& e)
     dragSlot = slot; // 单击频点后即可拖动
 }
 
-void MixoEQPlot::mouseDrag (const juce::MouseEvent& e)
+void ProtoEQPlot::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragSlot < 0)
         return;
@@ -487,7 +487,7 @@ void MixoEQPlot::mouseDrag (const juce::MouseEvent& e)
     setRawParam (audioProcessor.apvts, bandParamId (dragSlot, "freq"), freq);
 
     const auto type = (int) readParam (audioProcessor.apvts, bandParamId (dragSlot, "type"));
-    if (type != (int) mixo_eq::BandType::lowCut && type != (int) mixo_eq::BandType::highCut)
+    if (type != (int) proto_eq::BandType::lowCut && type != (int) proto_eq::BandType::highCut)
     {
         const auto gain = jlimit (-24.0f, 24.0f, yToDb (e.position.y - area.getY()));
         setRawParam (audioProcessor.apvts, bandParamId (dragSlot, "gain"), gain);
@@ -498,12 +498,12 @@ void MixoEQPlot::mouseDrag (const juce::MouseEvent& e)
     repaint();
 }
 
-void MixoEQPlot::mouseUp (const juce::MouseEvent&)
+void ProtoEQPlot::mouseUp (const juce::MouseEvent&)
 {
     dragSlot = -1;
 }
 
-void MixoEQPlot::mouseDoubleClick (const juce::MouseEvent& e)
+void ProtoEQPlot::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const auto slot = bandAt (e.position);
     if (slot >= 0)
@@ -515,12 +515,12 @@ void MixoEQPlot::mouseDoubleClick (const juce::MouseEvent& e)
     addBandAt (xToFreq (e.position.x - area.getX())); // 双击空白新增
 }
 
-void MixoEQPlot::timerCallback()
+void ProtoEQPlot::timerCallback()
 {
     refresh();
 }
 
-void MixoEQPlot::paint (juce::Graphics& g)
+void ProtoEQPlot::paint (juce::Graphics& g)
 {
     g.fillAll (plotBg);
     drawGrid (g);
@@ -538,7 +538,7 @@ void MixoEQPlot::paint (juce::Graphics& g)
     }
 }
 
-void MixoEQPlot::drawGrid (juce::Graphics& g)
+void ProtoEQPlot::drawGrid (juce::Graphics& g)
 {
     const auto fMax = maxFreq();
 
@@ -584,10 +584,10 @@ void MixoEQPlot::drawGrid (juce::Graphics& g)
     }
 }
 
-void MixoEQPlot::drawSpectrum (juce::Graphics& g)
+void ProtoEQPlot::drawSpectrum (juce::Graphics& g)
 {
     const auto fs = audioProcessor.getSampleRate();
-    const auto binsPerHz = (float) MixoEQAudioProcessor::numSpectrumBins / (float) (fs * 0.5);
+    const auto binsPerHz = (float) ProtoEQAudioProcessor::numSpectrumBins / (float) (fs * 0.5);
     const auto width = area.getWidth();
     if (width <= 0)
         return;
@@ -670,7 +670,7 @@ void MixoEQPlot::drawSpectrum (juce::Graphics& g)
     g.strokePath (topEdge, juce::PathStrokeType (1.0f));
 }
 
-void MixoEQPlot::drawCurve (juce::Graphics& g)
+void ProtoEQPlot::drawCurve (juce::Graphics& g)
 {
     juce::Path curve;
     bool first = true;
@@ -694,7 +694,7 @@ void MixoEQPlot::drawCurve (juce::Graphics& g)
     g.strokePath (curve, juce::PathStrokeType (2.0f));
 }
 
-void MixoEQPlot::drawBands (juce::Graphics& g)
+void ProtoEQPlot::drawBands (juce::Graphics& g)
 {
     const auto font = juce::Font (10.0f);
 
@@ -736,15 +736,15 @@ void MixoEQPlot::drawBands (juce::Graphics& g)
 }
 
 // ---------------------------------------------------------------------------
-// MixoEQAudioProcessorEditor
+// ProtoEQAudioProcessorEditor
 // ---------------------------------------------------------------------------
 
-MixoEQAudioProcessorEditor::MixoEQAudioProcessorEditor (MixoEQAudioProcessor& p)
+ProtoEQAudioProcessorEditor::ProtoEQAudioProcessorEditor (ProtoEQAudioProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p), plot (p)
 {
     setOpaque (true);
 
-    titleLabel.setText ("MixoEQ", juce::dontSendNotification);
+    titleLabel.setText ("ProtoEQ", juce::dontSendNotification);
     titleLabel.setFont (juce::Font (16.0f, juce::Font::bold));
     titleLabel.setColour (juce::Label::textColourId, titleText);
     addAndMakeVisible (titleLabel);
@@ -760,14 +760,14 @@ MixoEQAudioProcessorEditor::MixoEQAudioProcessorEditor (MixoEQAudioProcessor& p)
     setSize (980, 540);
 }
 
-MixoEQAudioProcessorEditor::~MixoEQAudioProcessorEditor() = default;
+ProtoEQAudioProcessorEditor::~ProtoEQAudioProcessorEditor() = default;
 
-void MixoEQAudioProcessorEditor::paint (juce::Graphics& g)
+void ProtoEQAudioProcessorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (editorBg);
 }
 
-void MixoEQAudioProcessorEditor::resized()
+void ProtoEQAudioProcessorEditor::resized()
 {
     auto area = getLocalBounds();
     auto header = area.removeFromTop (34);

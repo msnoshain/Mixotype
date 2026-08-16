@@ -3,16 +3,16 @@
 #include <JuceHeader.h>
 #include "EqMath.h"
 
-// MixoEQ：10 频段参数均衡器（FabFilter Pro-Q 风格）。
+// ProtoEQ：10 频段参数均衡器（FabFilter Pro-Q 风格）。
 // - 频段类型：bell / low-shelf / high-shelf / low-cut / high-cut，
 //   斜率 6/12/24/48 dB/oct（shelf/cut 展开为对应数量的一阶级）
 // - 每频段 5 个参数（type/freq/gain/q/slope）经 APVTS 管理，可被宿主自动化；
 //   编辑器与音频线程共用 EqMath.h 的同一组系数函数
 // - 实时安全：频段与 biquad 级在构造期固定分配（10 × 8 级），系数经
 //   SmoothedValue 逐样本线性斜坡（~25ms），processBlock 零分配、零锁、零 I/O
-// - 频谱分析：FFT(2048) + Hann 窗，幅度 dB 以原子数组发布，
+// - 频谱分析：FFT(4096) + Hann 窗，按平滑峰值归一化，幅度 dB 以原子数组发布，
 //   编辑器消息线程免锁读取绘制实时频谱
-class MixoEQAudioProcessor final : public juce::AudioProcessor
+class ProtoEQAudioProcessor final : public juce::AudioProcessor
 {
 public:
     static constexpr int maxNumBands = 10;
@@ -22,8 +22,8 @@ public:
     static constexpr int fftSize = 1 << fftOrder;
     static constexpr int numSpectrumBins = fftSize / 2;
 
-    MixoEQAudioProcessor();
-    ~MixoEQAudioProcessor() override;
+    ProtoEQAudioProcessor();
+    ~ProtoEQAudioProcessor() override;
 
     // AudioProcessor 纯虚接口
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
@@ -75,15 +75,15 @@ private:
         std::array<ChannelState, 2> states;
 
         void prepare (double sampleRate, double rampSeconds);
-        void snapTo (const mixo_eq::BiquadCoeffs& c); // 立即置位（首次/复位用，避免启动斜坡）
-        void rampTo (const mixo_eq::BiquadCoeffs& c); // 斜坡到目标
+        void snapTo (const proto_eq::BiquadCoeffs& c); // 立即置位（首次/复位用，避免启动斜坡）
+        void rampTo (const proto_eq::BiquadCoeffs& c); // 斜坡到目标
         float process (int channel, float x);         // 推进系数斜坡并处理一个样本
     };
 
     struct EqBand
     {
         int numStages = 0;
-        std::array<SmoothedBiquad, mixo_eq::maxBandStages> stages;
+        std::array<SmoothedBiquad, proto_eq::maxBandStages> stages;
     };
     std::array<EqBand, maxNumBands> bands;
 
@@ -100,5 +100,5 @@ private:
 
     std::atomic<double> lastSampleRate { 48000.0 };
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixoEQAudioProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ProtoEQAudioProcessor)
 };

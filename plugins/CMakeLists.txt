@@ -17,7 +17,8 @@ set(MIXO_PLUGIN_FORMATS "VST3;Standalone" CACHE STRING
 
 # ---- 插件目标 ----
 # 新增插件：每个插件一个 juce_add_plugin 目标（4 字符厂商码 + 4 字符插件码），
-# 源码目录 plugins/<name>/，之后补 target_sources。命名前缀 Mixo。
+# 源码目录 plugins/<name>/，之后补 target_sources。命名：增益类前缀 Mixo（MixoGain），
+# 效果器类前缀 Proto（ProtoEQ / ProtoComp / ProtoL）。
 
 juce_add_plugin(MixoGain
     PRODUCT_NAME "MixoGain"
@@ -35,8 +36,8 @@ juce_generate_juce_header(MixoGain)
 
 target_sources(MixoGain PRIVATE
     common/ui/MixoKnob.cpp   # 系列标准旋钮控件（common/ 共享代码，按需加入各插件目标）
-    gain/PluginProcessor.cpp
-    gain/PluginEditor.cpp
+    MixoGain/PluginProcessor.cpp
+    MixoGain/PluginEditor.cpp
 )
 
 # 显式引入所用模块：juce_dsp（IIR/Gain/Limiter 等 DSP 组件）；
@@ -56,35 +57,35 @@ if(MSVC)
     target_compile_options(MixoGain PRIVATE /utf-8 /MP)
 endif()
 
-# ---- MixoEQ：10 频段参数均衡器（Pro-Q 风格，见 equalizer/README.md） ----
-juce_add_plugin(MixoEQ
-    PRODUCT_NAME "MixoEQ"
-    PLUGIN_NAME "MixoEQ"
+# ---- ProtoEQ：10 频段参数均衡器（Pro-Q 风格，见 ProtoEQ/README.md） ----
+juce_add_plugin(ProtoEQ
+    PRODUCT_NAME "ProtoEQ"
+    PLUGIN_NAME "ProtoEQ"
     PLUGIN_MANUFACTURER_CODE "MXOT"
-    PLUGIN_CODE "MXEQ"
+    PLUGIN_CODE "PREQ"
     DESCRIPTION "Parametric EQ, up to 10 bands (bell / shelf / cut)"
     COMPANY_NAME "Mixotype"
     VERSION "0.1.0"
-    BUNDLE_ID "com.mixotype.plugins.eq"
+    BUNDLE_ID "com.mixotype.plugins.protoeq"
     FORMATS ${MIXO_PLUGIN_FORMATS}
 )
 
-juce_generate_juce_header(MixoEQ)
+juce_generate_juce_header(ProtoEQ)
 
-target_sources(MixoEQ PRIVATE
+target_sources(ProtoEQ PRIVATE
     common/ui/MixoKnob.cpp
-    equalizer/PluginProcessor.cpp
-    equalizer/PluginEditor.cpp
+    ProtoEQ/PluginProcessor.cpp
+    ProtoEQ/PluginEditor.cpp
 )
 
-target_link_libraries(MixoEQ PRIVATE
+target_link_libraries(ProtoEQ PRIVATE
     juce::juce_dsp
     juce::juce_audio_utils
     juce::juce_audio_devices
 )
 
-target_compile_definitions(MixoEQ PRIVATE JUCE_VST3_CAN_REPLACE_VST2=0)
+target_compile_definitions(ProtoEQ PRIVATE JUCE_VST3_CAN_REPLACE_VST2=0)
 
 if(MSVC)
-    target_compile_options(MixoEQ PRIVATE /utf-8 /MP)
+    target_compile_options(ProtoEQ PRIVATE /utf-8 /MP)
 endif()

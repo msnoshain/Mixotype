@@ -2,13 +2,13 @@
 
 #include <JuceHeader.h>
 
-// MixoEQ 的滤波器系数数学（头文件内联，处理器与编辑器共用同一份系数函数，
+// ProtoEQ 的滤波器系数数学（头文件内联，处理器与编辑器共用同一份系数函数，
 // 保证音频路径与编辑器绘制的理论频响曲线严格一致）：
 // - 频段类型 → 展开为 1~8 个串联 biquad 级（a0 归一化为 1）
 // - bell 用 RBJ peaking；shelf/cut 按斜率展开为 n 个一阶级（每级 6 dB/oct）
 // - 编辑器用 evalMagnitude 逐点计算 |H(f)| 绘制响应曲线
 
-namespace mixo_eq
+namespace proto_eq
 {
 
 // 频段类型（与 APVTS band*_type 参数索引一一对应，勿乱序）
@@ -138,4 +138,4 @@ inline float evalMagnitude (const BiquadCoeffs& c, float w)
     return std::sqrt ((numRe * numRe + numIm * numIm) / (denRe * denRe + denIm * denIm));
 }
 
-} // namespace mixo_eq
+} // namespace proto_eq

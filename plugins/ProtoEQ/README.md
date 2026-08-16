@@ -1,6 +1,6 @@
-# MixoEQ —— 参数均衡器（已实现）
+# ProtoEQ —— 参数均衡器（已实现）
 
-MixoEQ 是 Mixotype 自产的 10 频段参数均衡器，交互与视觉参照 FabFilter Pro-Q：
+ProtoEQ 是 Mixotype 自产的 10 频段参数均衡器，交互与视觉参照 FabFilter Pro-Q：
 主界面是实时频谱（随时间变化的频域图），上面叠加理论频响曲线，频点以圆点显示在曲线上。
 
 ## 功能
@@ -57,6 +57,6 @@ MixoEQ 是 Mixotype 自产的 10 频段参数均衡器，交互与视觉参照 F
 ## 构建与部署
 
 构建命令见 `../AGENTS.md` §3（`plugins/` 独立 CMake 工程）。产物：
-`plugins/build/MixoEQ_artefacts/Debug/VST3/MixoEQ.vst3`。拷贝到主程序
+`plugins/build/ProtoEQ_artefacts/Debug/VST3/ProtoEQ.vst3`。拷贝到主程序
 `build/Mixotype_artefacts/Debug/plugins/` 后重启主程序即被扫描加载
 （增量扫描，见 `../AGENTS.md` §3.1）。

@@ -5,7 +5,7 @@
 // SmoothedBiquad：系数逐样本斜坡 + 直接 I 型 biquad 处理
 // ---------------------------------------------------------------------------
 
-void MixoEQAudioProcessor::SmoothedBiquad::prepare (double sampleRate, double rampSeconds)
+void ProtoEQAudioProcessor::SmoothedBiquad::prepare (double sampleRate, double rampSeconds)
 {
     for (auto* c : { &b0, &b1, &b2, &a1, &a2 })
         c->reset (sampleRate, rampSeconds);
@@ -13,7 +13,7 @@ void MixoEQAudioProcessor::SmoothedBiquad::prepare (double sampleRate, double ra
         s = ChannelState {};
 }
 
-void MixoEQAudioProcessor::SmoothedBiquad::snapTo (const mixo_eq::BiquadCoeffs& c)
+void ProtoEQAudioProcessor::SmoothedBiquad::snapTo (const proto_eq::BiquadCoeffs& c)
 {
     b0.setCurrentAndTargetValue (c.b0);
     b1.setCurrentAndTargetValue (c.b1);
@@ -22,7 +22,7 @@ void MixoEQAudioProcessor::SmoothedBiquad::snapTo (const mixo_eq::BiquadCoeffs& 
     a2.setCurrentAndTargetValue (c.a2);
 }
 
-void MixoEQAudioProcessor::SmoothedBiquad::rampTo (const mixo_eq::BiquadCoeffs& c)
+void ProtoEQAudioProcessor::SmoothedBiquad::rampTo (const proto_eq::BiquadCoeffs& c)
 {
     b0.setTargetValue (c.b0);
     b1.setTargetValue (c.b1);
@@ -31,7 +31,7 @@ void MixoEQAudioProcessor::SmoothedBiquad::rampTo (const mixo_eq::BiquadCoeffs& 
     a2.setTargetValue (c.a2);
 }
 
-float MixoEQAudioProcessor::SmoothedBiquad::process (int channel, float x)
+float ProtoEQAudioProcessor::SmoothedBiquad::process (int channel, float x)
 {
     auto& s = states[channel];
 
@@ -54,7 +54,7 @@ float MixoEQAudioProcessor::SmoothedBiquad::process (int channel, float x)
 // SpectrumAnalyzer：FFT 频谱分析（音频线程写原子，编辑器免锁读）
 // ---------------------------------------------------------------------------
 
-class MixoEQAudioProcessor::SpectrumAnalyzer
+class ProtoEQAudioProcessor::SpectrumAnalyzer
 {
 public:
     void prepare (double sampleRate)
@@ -148,10 +148,10 @@ private:
                                              : smoothDb[(size_t) bin]);
     }
 
-    static constexpr int fftSize = MixoEQAudioProcessor::fftSize;
-    static constexpr int numBins = MixoEQAudioProcessor::numSpectrumBins;
+    static constexpr int fftSize = ProtoEQAudioProcessor::fftSize;
+    static constexpr int numBins = ProtoEQAudioProcessor::numSpectrumBins;
 
-    juce::dsp::FFT fft { MixoEQAudioProcessor::fftOrder };
+    juce::dsp::FFT fft { ProtoEQAudioProcessor::fftOrder };
     std::vector<float> fifo;     // fftSize 输入 FIFO
     std::vector<float> window;   // Hann 窗表
     std::vector<float> fftData;  // FFT 工作区（2 × fftSize）
@@ -165,10 +165,10 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// MixoEQAudioProcessor
+// ProtoEQAudioProcessor
 // ---------------------------------------------------------------------------
 
-MixoEQAudioProcessor::MixoEQAudioProcessor()
+ProtoEQAudioProcessor::ProtoEQAudioProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
@@ -187,16 +187,16 @@ MixoEQAudioProcessor::MixoEQAudioProcessor()
     analyzer = std::make_unique<SpectrumAnalyzer>();
 }
 
-MixoEQAudioProcessor::~MixoEQAudioProcessor() = default;
+ProtoEQAudioProcessor::~ProtoEQAudioProcessor() = default;
 
-const juce::StringArray& MixoEQAudioProcessor::getBandTypeChoices()
+const juce::StringArray& ProtoEQAudioProcessor::getBandTypeChoices()
 {
     // 与 EqMath.h 的 BandType 枚举顺序一致
     static const juce::StringArray choices { "Off", "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut" };
     return choices;
 }
 
-juce::AudioProcessorValueTreeState::ParameterLayout MixoEQAudioProcessor::createParameterLayout()
+juce::AudioProcessorValueTreeState::ParameterLayout ProtoEQAudioProcessor::createParameterLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
 
@@ -225,7 +225,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout MixoEQAudioProcessor::create
     return layout;
 }
 
-void MixoEQAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+void ProtoEQAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     juce::ignoreUnused (samplesPerBlock);
     lastSampleRate.store (sampleRate);
@@ -242,7 +242,7 @@ void MixoEQAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
         updateBandIfChanged (i);
 }
 
-void MixoEQAudioProcessor::releaseResources()
+void ProtoEQAudioProcessor::releaseResources()
 {
     for (auto& band : bands)
         for (auto& stage : band.stages)
@@ -251,7 +251,7 @@ void MixoEQAudioProcessor::releaseResources()
         m.type = -1; // 下次 update 重新 snap，避免从旧采样率的系数斜坡
 }
 
-void MixoEQAudioProcessor::updateBandIfChanged (int bandIndex)
+void ProtoEQAudioProcessor::updateBandIfChanged (int bandIndex)
 {
     const auto& p = bandParams[bandIndex];
     const auto type = (int) p.type->load();
@@ -269,9 +269,9 @@ void MixoEQAudioProcessor::updateBandIfChanged (int bandIndex)
 
     auto& band = bands[bandIndex];
 
-    mixo_eq::BiquadCoeffs coeffs[mixo_eq::maxBandStages];
-    band.numStages = mixo_eq::makeBandCoefficients (
-        lastSampleRate.load(), (mixo_eq::BandType) type, freq, gain, q, slope, coeffs);
+    proto_eq::BiquadCoeffs coeffs[proto_eq::maxBandStages];
+    band.numStages = proto_eq::makeBandCoefficients (
+        lastSampleRate.load(), (proto_eq::BandType) type, freq, gain, q, slope, coeffs);
 
     for (int i = 0; i < band.numStages; ++i)
     {
@@ -282,7 +282,7 @@ void MixoEQAudioProcessor::updateBandIfChanged (int bandIndex)
     }
 }
 
-void MixoEQAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void ProtoEQAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     for (int i = 0; i < maxNumBands; ++i)
         updateBandIfChanged (i);
@@ -322,37 +322,37 @@ void MixoEQAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         analyzer->process (buffer.getReadPointer (0), numSamples);
 }
 
-float MixoEQAudioProcessor::getSpectrumMagnitudeDb (int bin) const noexcept
+float ProtoEQAudioProcessor::getSpectrumMagnitudeDb (int bin) const noexcept
 {
     return analyzer->getMagnitudeDb (bin);
 }
 
-juce::AudioProcessorEditor* MixoEQAudioProcessor::createEditor()
+juce::AudioProcessorEditor* ProtoEQAudioProcessor::createEditor()
 {
-    return new MixoEQAudioProcessorEditor (*this);
+    return new ProtoEQAudioProcessorEditor (*this);
 }
 
-bool MixoEQAudioProcessor::hasEditor() const { return true; }
+bool ProtoEQAudioProcessor::hasEditor() const { return true; }
 
-const juce::String MixoEQAudioProcessor::getName() const { return "MixoEQ"; }
+const juce::String ProtoEQAudioProcessor::getName() const { return "ProtoEQ"; }
 
-bool MixoEQAudioProcessor::acceptsMidi() const   { return false; }
-bool MixoEQAudioProcessor::producesMidi() const  { return false; }
-double MixoEQAudioProcessor::getTailLengthSeconds() const { return 0.0; }
+bool ProtoEQAudioProcessor::acceptsMidi() const   { return false; }
+bool ProtoEQAudioProcessor::producesMidi() const  { return false; }
+double ProtoEQAudioProcessor::getTailLengthSeconds() const { return 0.0; }
 
-int MixoEQAudioProcessor::getNumPrograms() { return 1; }
-int MixoEQAudioProcessor::getCurrentProgram() { return 0; }
-void MixoEQAudioProcessor::setCurrentProgram (int) {}
-const juce::String MixoEQAudioProcessor::getProgramName (int) { return {}; }
-void MixoEQAudioProcessor::changeProgramName (int, const juce::String&) {}
+int ProtoEQAudioProcessor::getNumPrograms() { return 1; }
+int ProtoEQAudioProcessor::getCurrentProgram() { return 0; }
+void ProtoEQAudioProcessor::setCurrentProgram (int) {}
+const juce::String ProtoEQAudioProcessor::getProgramName (int) { return {}; }
+void ProtoEQAudioProcessor::changeProgramName (int, const juce::String&) {}
 
-void MixoEQAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
+void ProtoEQAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     juce::MemoryOutputStream stream (destData, false);
     apvts.state.writeToStream (stream);
 }
 
-void MixoEQAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+void ProtoEQAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     auto tree = juce::ValueTree::readFromData (data, (size_t) sizeInBytes);
     if (tree.isValid())
@@ -362,5 +362,5 @@ void MixoEQAudioProcessor::setStateInformation (const void* data, int sizeInByte
 // 入口（JUCE 插件客户端要求，签名与官方模板一致）
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new MixoEQAudioProcessor();
+    return new ProtoEQAudioProcessor();
 }

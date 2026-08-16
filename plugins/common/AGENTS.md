@@ -18,7 +18,7 @@ plugins/common/
 
 抽入规则：同一逻辑在 **2 个以上插件** 重复出现时抽入（docs/Agents.md §2 约定 3）。
 例外：`ui/MixoKnob` 定位为**系列标准控件**（用户指定"整个 Mixotype 系列产品的标准旋钮
-样式"），首个插件 MixoGain 即引入，后续插件（MixoEQ 等）直接复用，不重复造轮子。
+样式"），首个插件 MixoGain 即引入，后续插件（ProtoEQ 等）直接复用，不重复造轮子。
 单个插件独有的逻辑留在插件目录内。
 
 新控件加入 `plugins/CMakeLists.txt` 对应插件目标的 `target_sources()`（docs/Agents.md §6）。

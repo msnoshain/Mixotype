@@ -5,17 +5,17 @@
 #include "PluginProcessor.h" // maxNumBands 等常量
 #include "../common/ui/MixoKnob.h"
 
-class MixoEQAudioProcessor;
+class ProtoEQAudioProcessor;
 
 // 频段编辑弹窗：单击频点后出现在其附近，含 频率/增益/Q/斜率 四个旋钮
 // + 类型选择 + 删除按钮。旋钮经 SliderAttachment 与 APVTS 双向同步
 // （宿主/RPC/自动化改参数时控件自动更新，见 docs/Agents.md §2 约定 4）。
 // Q 仅 bell 生效、斜率仅 shelf/cut 生效：不适用时旋钮置灰禁用。
-class MixoEQBandPopup final : public juce::Component
+class ProtoEQBandPopup final : public juce::Component
 {
 public:
-    MixoEQBandPopup (MixoEQAudioProcessor&, int bandSlot);
-    ~MixoEQBandPopup() override;
+    ProtoEQBandPopup (ProtoEQAudioProcessor&, int bandSlot);
+    ~ProtoEQBandPopup() override;
 
     static constexpr int popupWidth  = 360;
     static constexpr int popupHeight = 158;
@@ -29,7 +29,7 @@ public:
     void resized() override;
 
 private:
-    MixoEQAudioProcessor& audioProcessor;
+    ProtoEQAudioProcessor& audioProcessor;
     int bandSlot;
 
     MixoKnob freqKnob { 20.0f };
@@ -45,7 +45,7 @@ private:
         freqAttachment, gainAttachment, qAttachment, slopeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> typeAttachment;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixoEQBandPopup)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ProtoEQBandPopup)
 };
 
 // 主绘图区：实时频谱（随时间变化的频域图）+ 理论频响曲线叠加，
@@ -56,11 +56,11 @@ private:
 // - 双击频点：删除该频点
 // 曲线在参数变化时用 EqMath.h 的同一组系数函数重算（缓存），
 // 频谱由处理器 FFT 分析结果（原子数组）绘制，30Hz 定时刷新。
-class MixoEQPlot final : public juce::Component, private juce::Timer
+class ProtoEQPlot final : public juce::Component, private juce::Timer
 {
 public:
-    explicit MixoEQPlot (MixoEQAudioProcessor&);
-    ~MixoEQPlot() override;
+    explicit ProtoEQPlot (ProtoEQAudioProcessor&);
+    ~ProtoEQPlot() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -80,7 +80,7 @@ private:
     static constexpr int leftInset   = 30; // 左侧 dB 刻度带
     static constexpr int bottomInset = 18; // 底部频率刻度带
 
-    MixoEQAudioProcessor& audioProcessor;
+    ProtoEQAudioProcessor& audioProcessor;
     juce::Rectangle<int> area; // 扣除刻度带后的绘图区
 
     // 坐标映射（x 为绘图区内的像素列，y 为绘图区内像素行）
@@ -93,11 +93,11 @@ private:
     struct BandScreen { int slot; float x, y; }; // 频点屏幕位置（refresh 时计算）
     std::vector<BandScreen> bandScreens;
     std::vector<float> curveDb; // 每像素列一个响应曲线 dB 值（缓存）
-    std::array<std::array<float, 5>, MixoEQAudioProcessor::maxNumBands> lastParams {};
+    std::array<std::array<float, 5>, ProtoEQAudioProcessor::maxNumBands> lastParams {};
 
     int selectedSlot = -1; // 选中频段（弹窗打开中）
     int dragSlot = -1;     // 正在拖动的频段（-1 = 无）
-    std::unique_ptr<MixoEQBandPopup> popup;
+    std::unique_ptr<ProtoEQBandPopup> popup;
 
     bool paramsChanged();        // 参数快照比对 → 曲线缓存是否失效
     void rebuildCurve();         // 用 APVTS 当前值重算曲线与频点位置
@@ -116,24 +116,24 @@ private:
 
     void timerCallback() override;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixoEQPlot)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ProtoEQPlot)
 };
 
-// MixoEQ 编辑器：顶部标题栏 + 主绘图区（MixoEQPlot）
-class MixoEQAudioProcessorEditor final : public juce::AudioProcessorEditor
+// ProtoEQ 编辑器：顶部标题栏 + 主绘图区（ProtoEQPlot）
+class ProtoEQAudioProcessorEditor final : public juce::AudioProcessorEditor
 {
 public:
-    explicit MixoEQAudioProcessorEditor (MixoEQAudioProcessor&);
-    ~MixoEQAudioProcessorEditor() override;
+    explicit ProtoEQAudioProcessorEditor (ProtoEQAudioProcessor&);
+    ~ProtoEQAudioProcessorEditor() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
-    MixoEQAudioProcessor& audioProcessor;
+    ProtoEQAudioProcessor& audioProcessor;
     juce::Label titleLabel;
     juce::Label hintLabel;
-    MixoEQPlot plot;
+    ProtoEQPlot plot;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixoEQAudioProcessorEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ProtoEQAudioProcessorEditor)
 };
