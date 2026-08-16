@@ -55,3 +55,36 @@ target_compile_definitions(MixoGain PRIVATE JUCE_VST3_CAN_REPLACE_VST2=0)
 if(MSVC)
     target_compile_options(MixoGain PRIVATE /utf-8 /MP)
 endif()
+
+# ---- MixoEQ：10 频段参数均衡器（Pro-Q 风格，见 equalizer/README.md） ----
+juce_add_plugin(MixoEQ
+    PRODUCT_NAME "MixoEQ"
+    PLUGIN_NAME "MixoEQ"
+    PLUGIN_MANUFACTURER_CODE "MXOT"
+    PLUGIN_CODE "MXEQ"
+    DESCRIPTION "Parametric EQ, up to 10 bands (bell / shelf / cut)"
+    COMPANY_NAME "Mixotype"
+    VERSION "0.1.0"
+    BUNDLE_ID "com.mixotype.plugins.eq"
+    FORMATS ${MIXO_PLUGIN_FORMATS}
+)
+
+juce_generate_juce_header(MixoEQ)
+
+target_sources(MixoEQ PRIVATE
+    common/ui/MixoKnob.cpp
+    equalizer/PluginProcessor.cpp
+    equalizer/PluginEditor.cpp
+)
+
+target_link_libraries(MixoEQ PRIVATE
+    juce::juce_dsp
+    juce::juce_audio_utils
+    juce::juce_audio_devices
+)
+
+target_compile_definitions(MixoEQ PRIVATE JUCE_VST3_CAN_REPLACE_VST2=0)
+
+if(MSVC)
+    target_compile_options(MixoEQ PRIVATE /utf-8 /MP)
+endif()

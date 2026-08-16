@@ -17,7 +17,7 @@ plugins/
 ├── AGENTS.md               # 本指南
 ├── common/                 # 跨插件共享代码：ui/MixoKnob（系列标准旋钮控件），见 common/AGENTS.md
 ├── gain/                   # MixoGain 示例插件（增益，验证构建链路）
-├── equalizer/              # MixoEQ 参数均衡器（预留）
+├── equalizer/              # MixoEQ 参数均衡器（Pro-Q 风格，10 频段，见 equalizer/README.md）
 ├── compressor/             # MixoCompressor 压缩器（预留）
 └── limiter/                # MixoLimiter 限制器（预留）
 ```
@@ -89,7 +89,8 @@ Copy-Item -Recurse "plugins/build/MixoGain_artefacts/Debug/VST3/MixoGain.vst3" $
 
 - **MixoKnob**（common/ui/，系列标准旋钮控件，已实现）：微蓝灰半透明圆形旋钮 + 指针（品牌紫 #6C5CE7 压暗、略降饱和变体 #5342D7，旋钮本体为浅灰故压暗保证对比）+ 圆形拖拽（值跟随鼠标绕旋钮中心的角位移，指针在任意半区旋转方向都与鼠标移动一致）+ 拖拽悬浮数值气泡（松手后短暂停留）；半径实例化时可传入（0 = 自适应，超出可用空间时收缩），各实例可用不同半径；基于 `juce::Slider`，数值框/键盘/附件能力保留。规范见 common/AGENTS.md
 - **MixoGain**（示例，已实现）：增益旋钮（-20..+20 dB，0 dB 位于 12 点方向，半径 46px）、编辑器背景取调音台面板色 `--bg-panel #1A1A24`（UiDesign.md §2.1 同源）、50ms 平滑斜坡、APVTS 状态存取、VST3 + Standalone 构建验证通过
-- **MixoEQ / MixoCompressor / MixoLimiter**：目录预留，未实现（规划见各目录 README.md）
+- **MixoEQ**（已实现）：10 频段参数均衡器（Pro-Q 风格）——主界面为实时频谱 + 理论频响曲线叠加；双击新增频点（最多 10 个）、单击弹编辑弹窗（频率/增益/Q/斜率四旋钮 + 类型选择 + 删除）、拖动频点改频率/增益、双击删除；类型 bell/shelf/cut，斜率 6/12/24/48 dB/oct；系数数学在 `equalizer/EqMath.h`（处理器与编辑器共用），shelf/cut 展开为 1~8 个一阶级，系数逐样本斜坡防爆音；FFT(4096) 频谱分析按平滑峰值归一化，以原子数组发布。详见 equalizer/README.md
+- **MixoCompressor / MixoLimiter**：目录预留，未实现（规划见各目录 README.md）
 
 ## 6. 相关文档
 
