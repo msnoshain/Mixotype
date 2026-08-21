@@ -177,12 +177,22 @@ ProtoEQAudioProcessor::ProtoEQAudioProcessor()
     for (int i = 0; i < maxNumBands; ++i)
     {
         const auto suffix = juce::String (i + 1);
-        bandParams[i].type  = apvts.getRawParameterValue ("band" + suffix + "_type");
-        bandParams[i].freq  = apvts.getRawParameterValue ("band" + suffix + "_freq");
-        bandParams[i].gain  = apvts.getRawParameterValue ("band" + suffix + "_gain");
-        bandParams[i].q     = apvts.getRawParameterValue ("band" + suffix + "_q");
-        bandParams[i].slope = apvts.getRawParameterValue ("band" + suffix + "_slope");
+        bandParams[i].type      = apvts.getRawParameterValue ("band" + suffix + "_type");
+        bandParams[i].freq      = apvts.getRawParameterValue ("band" + suffix + "_freq");
+        bandParams[i].gain      = apvts.getRawParameterValue ("band" + suffix + "_gain");
+        bandParams[i].q         = apvts.getRawParameterValue ("band" + suffix + "_q");
+        bandParams[i].slope     = apvts.getRawParameterValue ("band" + suffix + "_slope");
+        bandParams[i].dyn       = apvts.getRawParameterValue ("band" + suffix + "_dyn");
+        bandParams[i].threshold = apvts.getRawParameterValue ("band" + suffix + "_threshold");
+        bandParams[i].range     = apvts.getRawParameterValue ("band" + suffix + "_range");
+        bandParams[i].attack    = apvts.getRawParameterValue ("band" + suffix + "_attack");
+        bandParams[i].release   = apvts.getRawParameterValue ("band" + suffix + "_release");
+        bandParams[i].bypass    = apvts.getRawParameterValue ("band" + suffix + "_bypass");
     }
+
+    outputGain     = apvts.getRawParameterValue ("output_gain");
+    outputPan      = apvts.getRawParameterValue ("output_pan");
+    polarityInvert = apvts.getRawParameterValue ("polarity_invert");
 
     analyzer = std::make_unique<SpectrumAnalyzer>();
 }
@@ -221,7 +231,42 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProtoEQAudioProcessor::creat
             juce::ParameterID { "band" + suffix + "_slope", 1 }, "Band " + suffix + " Slope",
             juce::NormalisableRange<float> (6.0f, 48.0f, 6.0f), 12.0f, // 离散步进 6 dB/oct
             juce::AudioParameterFloatAttributes().withLabel ("dB/oct")));
+
+        // 动态 EQ 参数（仅 bell/shelf 且 dyn=1 时生效，cut 保持静态）
+        layout.add (std::make_unique<juce::AudioParameterBool> (
+            juce::ParameterID { "band" + suffix + "_dyn", 1 }, "Band " + suffix + " Dynamic", false));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { "band" + suffix + "_threshold", 1 }, "Band " + suffix + " Threshold",
+            juce::NormalisableRange<float> (-60.0f, 0.0f, 0.1f), -24.0f,
+            juce::AudioParameterFloatAttributes().withLabel ("dB")));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { "band" + suffix + "_range", 1 }, "Band " + suffix + " Range",
+            juce::NormalisableRange<float> (0.0f, 24.0f, 0.1f), 12.0f,
+            juce::AudioParameterFloatAttributes().withLabel ("dB")));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { "band" + suffix + "_attack", 1 }, "Band " + suffix + " Attack",
+            juce::NormalisableRange<float> (0.1f, 1000.0f, 0.01f, 0.3f), 10.0f, // 对数映射
+            juce::AudioParameterFloatAttributes().withLabel ("ms")));
+        layout.add (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { "band" + suffix + "_release", 1 }, "Band " + suffix + " Release",
+            juce::NormalisableRange<float> (5.0f, 3000.0f, 0.1f, 0.3f), 100.0f, // 对数映射
+            juce::AudioParameterFloatAttributes().withLabel ("ms")));
+
+        layout.add (std::make_unique<juce::AudioParameterBool> (
+            juce::ParameterID { "band" + suffix + "_bypass", 1 }, "Band " + suffix + " Bypass", false));
     }
+
+    // 全局输出段
+    layout.add (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "output_gain", 1 }, "Output Gain",
+        juce::NormalisableRange<float> (-24.0f, 24.0f, 0.05f), 0.0f,
+        juce::AudioParameterFloatAttributes().withLabel ("dB")));
+    layout.add (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "output_pan", 1 }, "Output Pan",
+        juce::NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f));
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "polarity_invert", 1 }, "Polarity Invert", false));
+
     return layout;
 }
 
@@ -230,10 +275,16 @@ void ProtoEQAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     juce::ignoreUnused (samplesPerBlock);
     lastSampleRate.store (sampleRate);
 
-    // 斜坡时长 ~25ms：参数变化平滑过渡，避免 zipper 噪声
+    // 斜坡时长 ~25ms：参数变化平滑过渡，避免 zipper 噪声（检测带通、solo 隔离滤波器同用）
     for (auto& band : bands)
+    {
         for (auto& stage : band.stages)
             stage.prepare (sampleRate, 0.025);
+        band.detector.prepare (sampleRate, 0.025);
+        band.env = 0.0f; // 重置动态包络状态
+    }
+    soloFilter.prepare (sampleRate, 0.025);
+    lastSoloSlot = -1; // 下次 solo 更新时 snap 而非斜坡
 
     analyzer->prepare (sampleRate);
 
@@ -245,8 +296,13 @@ void ProtoEQAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
 void ProtoEQAudioProcessor::releaseResources()
 {
     for (auto& band : bands)
+    {
         for (auto& stage : band.stages)
             stage.prepare (lastSampleRate.load(), 0.0);
+        band.detector.prepare (lastSampleRate.load(), 0.0);
+    }
+    soloFilter.prepare (lastSampleRate.load(), 0.0);
+    lastSoloSlot = -1;
     for (auto& m : lastBandState)
         m.type = -1; // 下次 update 重新 snap，避免从旧采样率的系数斜坡
 }
@@ -259,19 +315,53 @@ void ProtoEQAudioProcessor::updateBandIfChanged (int bandIndex)
     const auto gain = p.gain->load();
     const auto q = p.q->load();
     const auto slope = p.slope->load();
+    const auto dyn = p.dyn->load();
+    const auto threshold = p.threshold->load();
+    const auto range = p.range->load();
+    const auto attack = p.attack->load();
+    const auto release = p.release->load();
 
     auto& last = lastBandState[bandIndex];
     if (type == last.type && freq == last.freq && gain == last.gain
-        && q == last.q && slope == last.slope)
+        && q == last.q && slope == last.slope && dyn == last.dyn
+        && threshold == last.threshold && range == last.range
+        && attack == last.attack && release == last.release)
         return;
     const auto firstUpdate = (last.type == -1); // 从未更新过 → 直接置位
-    last = { type, freq, gain, q, slope };
+    last = { type, freq, gain, q, slope, dyn, threshold, range, attack, release };
 
     auto& band = bands[bandIndex];
+    const auto sr = lastSampleRate.load();
 
+    // 动态 EQ 仅对 bell/shelf 生效，cut 保持静态
+    const auto isBellOrShelf = (type == (int) proto_eq::BandType::bell
+                                || type == (int) proto_eq::BandType::lowShelf
+                                || type == (int) proto_eq::BandType::highShelf);
+    band.dynActive = (dyn > 0.5f) && isBellOrShelf;
+    band.staticGainDb = gain;
+
+    // 检测带通：以频段频率为中心；bell 用频段 Q（钳制保稳定），shelf 用 1.0
+    const auto detQ = (type == (int) proto_eq::BandType::bell)
+                        ? jlimit (0.3f, 10.0f, q) : 1.0f;
+    const auto det = juce::dsp::IIR::ArrayCoefficients<float>::makeBandPass (sr, freq, detQ);
+    const auto detCoeffs = proto_eq::detail::fromJuce6 (det);
+    if (firstUpdate)
+        band.detector.snapTo (detCoeffs);
+    else
+        band.detector.rampTo (detCoeffs);
+
+    // attack/release 一阶包络平滑系数（ms → 秒，钳制最小避免除零）
+    const auto attackSec = jmax (0.0001f, attack) * 0.001f;
+    const auto releaseSec = jmax (0.0001f, release) * 0.001f;
+    band.attackCoeff = 1.0f - std::exp (-1.0f / (attackSec * (float) sr));
+    band.releaseCoeff = 1.0f - std::exp (-1.0f / (releaseSec * (float) sr));
+
+    // 目标系数。动态频段参数变化时沿用当前有效增益（而非静态增益），
+    // 避免形状变化瞬间增益"闪回"静态值；静态频段/首次更新用静态增益。
+    const auto initGainDb = (band.dynActive && !firstUpdate) ? band.lastEffGainDb : gain;
     proto_eq::BiquadCoeffs coeffs[proto_eq::maxBandStages];
     band.numStages = proto_eq::makeBandCoefficients (
-        lastSampleRate.load(), (proto_eq::BandType) type, freq, gain, q, slope, coeffs);
+        sr, (proto_eq::BandType) type, freq, initGainDb, q, slope, coeffs);
 
     for (int i = 0; i < band.numStages; ++i)
     {
@@ -280,6 +370,99 @@ void ProtoEQAudioProcessor::updateBandIfChanged (int bandIndex)
         else
             band.stages[i].rampTo (coeffs[i]);
     }
+    band.lastEffGainDb = initGainDb;
+
+    // 动态关闭时清包络，避免重新开启后沿用陈旧状态
+    if (! band.dynActive)
+        band.env = 0.0f;
+}
+
+void ProtoEQAudioProcessor::updateDynamicGain (int bandIndex, float detectorIn)
+{
+    auto& band = bands[bandIndex];
+    const auto& p = bandParams[bandIndex];
+
+    // 带通检测（单声道输入）→ 线性幅度 → attack/release 一阶包络平滑
+    const auto det = band.detector.process (0, detectorIn);
+    const auto mag = std::abs (det);
+    band.env += (mag > band.env ? band.attackCoeff : band.releaseCoeff) * (mag - band.env);
+
+    // 电平 dB → 压缩量（0..1）→ 有效增益。方向由静态增益符号决定：boost 压、cut 放。
+    const auto levelDb = juce::Decibels::gainToDecibels (jmax (band.env, 1.0e-8f));
+    const auto threshold = p.threshold->load();
+    const auto rangeDb = jmax (0.1f, p.range->load());
+
+    float amount;
+    if (band.staticGainDb >= 0.0f)
+        amount = jlimit (0.0f, 1.0f, (levelDb - threshold) / rangeDb);
+    else
+        amount = jlimit (0.0f, 1.0f, (threshold - levelDb) / rangeDb);
+
+    const auto effGainDb = band.staticGainDb * (1.0f - amount);
+
+    // 增益变化足够小则跳过重算（包络已平滑，0.02 dB 步进 snap 无 zipper 噪声）
+    if (std::abs (effGainDb - band.lastEffGainDb) < 0.02f)
+        return;
+
+    band.lastEffGainDb = effGainDb;
+    proto_eq::BiquadCoeffs coeffs[proto_eq::maxBandStages];
+    band.numStages = proto_eq::makeBandCoefficients (
+        lastSampleRate.load(), (proto_eq::BandType) (int) p.type->load(),
+        p.freq->load(), effGainDb, p.q->load(), p.slope->load(), coeffs);
+    for (int i = 0; i < band.numStages; ++i)
+        band.stages[i].snapTo (coeffs[i]);
+}
+
+void ProtoEQAudioProcessor::updateSoloFilter (int slot)
+{
+    const auto idx = slot - 1;
+    const auto type = (int) bandParams[idx].type->load();
+    const auto freq = bandParams[idx].freq->load();
+    const auto q = bandParams[idx].q->load();
+
+    if (slot == lastSoloSlot && type == lastSoloType
+        && freq == lastSoloFreq && q == lastSoloQ)
+        return;
+    const auto first = (lastSoloSlot == -1);
+    lastSoloSlot = slot;
+    lastSoloType = type;
+    lastSoloFreq = freq;
+    lastSoloQ = q;
+
+    // 隔离滤波器：bell→带通（频段 Q 决定宽度）、shelf→对应侧低/高通、
+    // cut→对应侧高/低通（即切频后保留下来的那一侧）。统一二阶，作监听辅助用。
+    const auto sr = lastSampleRate.load();
+    proto_eq::BiquadCoeffs c;
+    switch ((proto_eq::BandType) type)
+    {
+        case proto_eq::BandType::bell:
+            c = proto_eq::detail::fromJuce6 (
+                juce::dsp::IIR::ArrayCoefficients<float>::makeBandPass (sr, freq, jlimit (0.3f, 10.0f, q)));
+            break;
+        case proto_eq::BandType::lowShelf:
+            c = proto_eq::detail::fromJuce6 (
+                juce::dsp::IIR::ArrayCoefficients<float>::makeLowPass (sr, freq, 0.70710678f));
+            break;
+        case proto_eq::BandType::highShelf:
+            c = proto_eq::detail::fromJuce6 (
+                juce::dsp::IIR::ArrayCoefficients<float>::makeHighPass (sr, freq, 0.70710678f));
+            break;
+        case proto_eq::BandType::lowCut: // 低切 = 高通：听切除后的高频侧
+            c = proto_eq::detail::fromJuce6 (
+                juce::dsp::IIR::ArrayCoefficients<float>::makeHighPass (sr, freq, 0.70710678f));
+            break;
+        case proto_eq::BandType::highCut: // 高切 = 低通：听切除后的低频侧
+            c = proto_eq::detail::fromJuce6 (
+                juce::dsp::IIR::ArrayCoefficients<float>::makeLowPass (sr, freq, 0.70710678f));
+            break;
+        default:
+            return;
+    }
+
+    if (first)
+        soloFilter.snapTo (c);
+    else
+        soloFilter.rampTo (c);
 }
 
 void ProtoEQAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -295,31 +478,82 @@ void ProtoEQAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         auto* ch0 = buffer.getWritePointer (0);
         auto* ch1 = numChannels > 1 ? buffer.getWritePointer (1) : nullptr;
 
-        // 逐样本遍历全部频段（每个 biquad 级共享系数斜坡，仅状态分声道）
-        for (int s = 0; s < numSamples; ++s)
+        const auto soloSlot = soloBandSlot.load();
+        const auto soloActive = soloSlot >= 1 && soloSlot <= maxNumBands
+                                && (int) bandParams[soloSlot - 1].type->load()
+                                    != (int) proto_eq::BandType::off;
+
+        if (soloActive)
         {
-            auto x0 = ch0[s];
-            auto x1 = ch1 != nullptr ? ch1[s] : x0;
-
-            for (auto& band : bands)
+            // solo 隔离监听：仅隔离滤波器作用于输入（其余频段全部旁通），
+            // 输出该频段的频谱区域（bell→带通、shelf/cut→对应侧高/低通）
+            updateSoloFilter (soloSlot);
+            for (int s = 0; s < numSamples; ++s)
             {
-                for (int stageIndex = 0; stageIndex < band.numStages; ++stageIndex)
-                {
-                    x0 = band.stages[stageIndex].process (0, x0);
-                    if (ch1 != nullptr)
-                        x1 = band.stages[stageIndex].process (1, x1);
-                }
+                ch0[s] = soloFilter.process (0, ch0[s]);
+                if (ch1 != nullptr)
+                    ch1[s] = soloFilter.process (1, ch1[s]);
             }
+        }
+        else
+        {
+            // 每 block 计算一次各频段是否参与处理（旁通）
+            std::array<bool, maxNumBands> active;
+            for (int i = 0; i < maxNumBands; ++i)
+                active[i] = (bands[i].numStages > 0) && !(bandParams[i].bypass->load() > 0.5f);
 
-            ch0[s] = x0;
-            if (ch1 != nullptr)
-                ch1[s] = x1;
+            // 逐样本遍历全部频段（每个 biquad 级共享系数斜坡，仅状态分声道）
+            for (int s = 0; s < numSamples; ++s)
+            {
+                auto x0 = ch0[s];
+                auto x1 = ch1 != nullptr ? ch1[s] : x0;
+
+                for (int bandIndex = 0; bandIndex < maxNumBands; ++bandIndex)
+                {
+                    if (! active[bandIndex])
+                        continue;
+
+                    auto& band = bands[bandIndex];
+
+                    // 动态频段：按当前包络调制增益（检测输入取 L/R 平均）
+                    if (band.dynActive)
+                        updateDynamicGain (bandIndex, ch1 != nullptr ? (x0 + x1) * 0.5f : x0);
+
+                    for (int stageIndex = 0; stageIndex < band.numStages; ++stageIndex)
+                    {
+                        x0 = band.stages[stageIndex].process (0, x0);
+                        if (ch1 != nullptr)
+                            x1 = band.stages[stageIndex].process (1, x1);
+                    }
+                }
+
+                ch0[s] = x0;
+                if (ch1 != nullptr)
+                    ch1[s] = x1;
+            }
         }
     }
 
-    // 频谱分析取处理后的输出（编辑器显示的频谱即 EQ 结果）
+    // 频谱分析取 EQ 后的输出（编辑器显示的频谱即 EQ 结果，不含输出段电平/声像）
     if (buffer.getNumChannels() > 0)
         analyzer->process (buffer.getReadPointer (0), numSamples);
+
+    // 全局输出段：增益 + 等功率声像 + 极性反转（作用于 EQ 与频谱分析之后）
+    if (numChannels > 0)
+    {
+        const auto gainLin = juce::Decibels::decibelsToGain (outputGain->load());
+        const auto pan = jlimit (-1.0f, 1.0f, outputPan->load());
+        const auto invert = polarityInvert->load() > 0.5f ? -1.0f : 1.0f;
+
+        // 等功率声像：pan ∈ [-1,1] → 角度 ∈ [0, π/2]
+        const auto panAngle = (pan + 1.0f) * juce::MathConstants<float>::halfPi * 0.5f;
+        const auto panL = gainLin * std::cos (panAngle) * invert;
+        const auto panR = gainLin * std::sin (panAngle) * invert;
+
+        juce::FloatVectorOperations::multiply (buffer.getWritePointer (0), panL, numSamples);
+        if (numChannels > 1)
+            juce::FloatVectorOperations::multiply (buffer.getWritePointer (1), panR, numSamples);
+    }
 }
 
 float ProtoEQAudioProcessor::getSpectrumMagnitudeDb (int bin) const noexcept

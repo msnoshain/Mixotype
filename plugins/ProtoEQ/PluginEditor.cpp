@@ -20,6 +20,7 @@ const auto spectrumLine   = juce::Colour (0xD96C5CE7); // 频谱描边（主题�
 const auto handleFill     = juce::Colour (0xFF6C5CE7); // 频点填充
 const auto handleBorder   = juce::Colour (0xFF14141C); // 频点描边
 const auto selectedRing   = juce::Colour (0xFFFFFFFF); // 选中频点的外环
+const auto soloRing       = juce::Colour (0xFF4CD97B); // solo 频点的外环（绿色，与主题紫区分）
 const auto selectionLine  = juce::Colour (0x406C5CE7); // 选中频点的竖直参考线
 const auto hintColour     = juce::Colour (0xFF5A5A70); // 空态提示
 const auto popupBg        = juce::Colour (0xE623232E); // 弹窗背景（半透明，透出绘图区）
@@ -67,6 +68,20 @@ juce::String freqLabelText (float freq)
     return juce::String (freq / 1000.0f, 0) + "k";
 }
 
+// 读数气泡用频率：<1000 显示整数 Hz，否则显示两位小数 kHz
+juce::String freqReadout (float freq)
+{
+    if (freq < 1000.0f)
+        return juce::String (juce::roundToInt (freq)) + " Hz";
+    return juce::String (freq / 1000.0f, 2) + " kHz";
+}
+
+// 带正号的 dB 读数（+ 增益 / - 衰减）
+juce::String signedDb (float db)
+{
+    return (db >= 0.0f ? "+" : "") + juce::String (db, 1) + " dB";
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -90,6 +105,42 @@ ProtoEQBandPopup::ProtoEQBandPopup (ProtoEQAudioProcessor& p, int slot)
     typeBox.setColour (juce::ComboBox::arrowColourId, handleFill);
     typeBox.onChange = [this] { refreshEnabledState(); };
     addAndMakeVisible (typeBox);
+
+    // Solo：切换处理器 solo 槽位（非 APVTS 参数，仅 UI 监听辅助）
+    soloButton.setButtonText ("Solo");
+    soloButton.setClickingTogglesState (true);
+    soloButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF2A2A36));
+    soloButton.setColour (juce::TextButton::buttonOnColourId, soloRing);
+    soloButton.setColour (juce::TextButton::textColourOffId, labelText);
+    soloButton.setColour (juce::TextButton::textColourOnId, juce::Colour (0xFF0E2415));
+    soloButton.onClick = [this]
+    {
+        audioProcessor.setSoloBand (audioProcessor.getSoloBand() == bandSlot ? -1 : bandSlot);
+    };
+    addAndMakeVisible (soloButton);
+
+    // Bypass：经 ButtonAttachment 与 APVTS 双向同步（须 clickingTogglesState，
+    // 否则 ButtonAttachment 读到恒为 false 的按钮状态，点击只写 0 不生效）
+    bypassButton.setButtonText ("Bypass");
+    bypassButton.setClickingTogglesState (true);
+    bypassButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF2A2A36));
+    bypassButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xFF5A5A70));
+    bypassButton.setColour (juce::TextButton::textColourOffId, labelText);
+    bypassButton.setColour (juce::TextButton::textColourOnId, juce::Colour (0xFF12121A));
+    bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        audioProcessor.apvts, bandParamId (slot, "bypass"), bypassButton);
+    addAndMakeVisible (bypassButton);
+
+    // Dyn：动态 EQ 开关（经 ButtonAttachment 与 APVTS 双向同步，仅 bell/shelf 生效）
+    dynButton.setButtonText ("Dyn");
+    dynButton.setClickingTogglesState (true);
+    dynButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF2A2A36));
+    dynButton.setColour (juce::TextButton::buttonOnColourId, handleFill);
+    dynButton.setColour (juce::TextButton::textColourOffId, labelText);
+    dynButton.setColour (juce::TextButton::textColourOnId, juce::Colour (0xFF14141C));
+    dynAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        audioProcessor.apvts, bandParamId (slot, "dyn"), dynButton);
+    addAndMakeVisible (dynButton);
 
     deleteButton.setButtonText ("Delete");
     deleteButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xFF2A2A36));
@@ -149,10 +200,60 @@ ProtoEQBandPopup::ProtoEQBandPopup (ProtoEQAudioProcessor& p, int slot)
     slopeLabel.setJustificationType (juce::Justification::centred);
     addAndMakeVisible (slopeLabel);
 
+    // 动态 EQ 四个旋钮（仅 dyn 开启且类型为 bell/shelf 时启用）
+    thresholdKnob.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    thresholdKnob.setNumDecimalPlacesToDisplay (0);
+    thresholdKnob.setTextValueSuffix (" dB");
+    thresholdAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+        audioProcessor.apvts, bandParamId (slot, "threshold"), thresholdKnob);
+    addAndMakeVisible (thresholdKnob);
+    thresholdLabel.setText ("THRESH", juce::dontSendNotification);
+    thresholdLabel.setFont (juce::Font (10.0f));
+    thresholdLabel.setColour (juce::Label::textColourId, labelText);
+    thresholdLabel.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (thresholdLabel);
+
+    rangeKnob.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    rangeKnob.setNumDecimalPlacesToDisplay (0);
+    rangeKnob.setTextValueSuffix (" dB");
+    rangeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+        audioProcessor.apvts, bandParamId (slot, "range"), rangeKnob);
+    addAndMakeVisible (rangeKnob);
+    rangeLabel.setText ("RANGE", juce::dontSendNotification);
+    rangeLabel.setFont (juce::Font (10.0f));
+    rangeLabel.setColour (juce::Label::textColourId, labelText);
+    rangeLabel.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (rangeLabel);
+
+    attackKnob.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    attackKnob.setNumDecimalPlacesToDisplay (1);
+    attackKnob.setTextValueSuffix (" ms");
+    attackAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+        audioProcessor.apvts, bandParamId (slot, "attack"), attackKnob);
+    addAndMakeVisible (attackKnob);
+    attackLabel.setText ("ATTACK", juce::dontSendNotification);
+    attackLabel.setFont (juce::Font (10.0f));
+    attackLabel.setColour (juce::Label::textColourId, labelText);
+    attackLabel.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (attackLabel);
+
+    releaseKnob.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    releaseKnob.setNumDecimalPlacesToDisplay (0);
+    releaseKnob.setTextValueSuffix (" ms");
+    releaseAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+        audioProcessor.apvts, bandParamId (slot, "release"), releaseKnob);
+    addAndMakeVisible (releaseKnob);
+    releaseLabel.setText ("RELEASE", juce::dontSendNotification);
+    releaseLabel.setFont (juce::Font (10.0f));
+    releaseLabel.setColour (juce::Label::textColourId, labelText);
+    releaseLabel.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (releaseLabel);
+
     typeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
         audioProcessor.apvts, bandParamId (slot, "type"), typeBox);
 
     refreshEnabledState();
+    refreshSoloState();
 }
 
 ProtoEQBandPopup::~ProtoEQBandPopup() = default;
@@ -160,16 +261,41 @@ ProtoEQBandPopup::~ProtoEQBandPopup() = default;
 void ProtoEQBandPopup::refreshEnabledState()
 {
     const auto type = (int) readParam (audioProcessor.apvts, bandParamId (bandSlot, "type"));
+    const auto dynOn = readParam (audioProcessor.apvts, bandParamId (bandSlot, "dyn")) > 0.5f;
+
     const auto qEnabled     = (type == (int) proto_eq::BandType::bell);
     const auto slopeEnabled = (type == (int) proto_eq::BandType::lowShelf
                                || type == (int) proto_eq::BandType::highShelf
                                || type == (int) proto_eq::BandType::lowCut
                                || type == (int) proto_eq::BandType::highCut);
+    // 动态 EQ 仅 bell/shelf 生效；四旋钮还需 dyn 已开启
+    const auto dynAvailable = (type == (int) proto_eq::BandType::bell
+                               || type == (int) proto_eq::BandType::lowShelf
+                               || type == (int) proto_eq::BandType::highShelf);
+    const auto dynKnobsEnabled = dynAvailable && dynOn;
 
     qKnob.setEnabled (qEnabled);
     qKnob.setAlpha (qEnabled ? 1.0f : 0.35f);
     slopeKnob.setEnabled (slopeEnabled);
     slopeKnob.setAlpha (slopeEnabled ? 1.0f : 0.35f);
+
+    dynButton.setEnabled (dynAvailable);
+    dynButton.setAlpha (dynAvailable ? 1.0f : 0.35f);
+
+    thresholdKnob.setEnabled (dynKnobsEnabled);
+    thresholdKnob.setAlpha (dynKnobsEnabled ? 1.0f : 0.35f);
+    rangeKnob.setEnabled (dynKnobsEnabled);
+    rangeKnob.setAlpha (dynKnobsEnabled ? 1.0f : 0.35f);
+    attackKnob.setEnabled (dynKnobsEnabled);
+    attackKnob.setAlpha (dynKnobsEnabled ? 1.0f : 0.35f);
+    releaseKnob.setEnabled (dynKnobsEnabled);
+    releaseKnob.setAlpha (dynKnobsEnabled ? 1.0f : 0.35f);
+}
+
+void ProtoEQBandPopup::refreshSoloState()
+{
+    soloButton.setToggleState (audioProcessor.getSoloBand() == bandSlot,
+                               juce::dontSendNotification);
 }
 
 void ProtoEQBandPopup::paint (juce::Graphics& g)
@@ -184,29 +310,44 @@ void ProtoEQBandPopup::resized()
 {
     auto area = getLocalBounds().reduced (10);
 
-    // 头部：频段名 + 类型选择 + 删除
+    // 头部行 1：频段名 + 类型选择
     auto header = area.removeFromTop (24);
     bandLabel.setBounds (header.removeFromLeft (72));
-    typeBox.setBounds (header.removeFromLeft (130));
-    deleteButton.setBounds (header.removeFromRight (68));
+    typeBox.setBounds (header);
 
-    // 旋钮行：四列，每列上方旋钮（高 90）、下方标签
+    // 头部行 2：Solo / Bypass / Dyn / Delete
+    auto actions = area.removeFromTop (24);
+    const auto btnWidth = (actions.getWidth() - 18) / 4;
+    soloButton.setBounds (actions.removeFromLeft (btnWidth));
+    actions.removeFromLeft (6);
+    bypassButton.setBounds (actions.removeFromLeft (btnWidth));
+    actions.removeFromLeft (6);
+    dynButton.setBounds (actions.removeFromLeft (btnWidth));
+    actions.removeFromLeft (6);
+    deleteButton.setBounds (actions.removeFromLeft (btnWidth));
+
+    // 旋钮行 1：FREQ / GAIN / Q / SLOPE（每列上方旋钮高 90、下方标签）
     const auto colWidth = area.getWidth() / 4;
-    auto col = area.removeFromLeft (colWidth);
-    freqKnob.setBounds (col.removeFromTop (90));
-    freqLabel.setBounds (col);
+    auto r1 = area.removeFromTop (104);
+    auto c1 = r1.removeFromLeft (colWidth);
+    freqKnob.setBounds (c1.removeFromTop (90)); freqLabel.setBounds (c1);
+    auto c2 = r1.removeFromLeft (colWidth);
+    gainKnob.setBounds (c2.removeFromTop (90)); gainLabel.setBounds (c2);
+    auto c3 = r1.removeFromLeft (colWidth);
+    qKnob.setBounds (c3.removeFromTop (90)); qLabel.setBounds (c3);
+    auto c4 = r1.removeFromLeft (colWidth);
+    slopeKnob.setBounds (c4.removeFromTop (90)); slopeLabel.setBounds (c4);
 
-    col = area.removeFromLeft (colWidth);
-    gainKnob.setBounds (col.removeFromTop (90));
-    gainLabel.setBounds (col);
-
-    col = area.removeFromLeft (colWidth);
-    qKnob.setBounds (col.removeFromTop (90));
-    qLabel.setBounds (col);
-
-    col = area.removeFromLeft (colWidth);
-    slopeKnob.setBounds (col.removeFromTop (90));
-    slopeLabel.setBounds (col);
+    // 旋钮行 2（动态 EQ）：THRESH / RANGE / ATTACK / RELEASE
+    auto r2 = area.removeFromTop (104);
+    auto d1 = r2.removeFromLeft (colWidth);
+    thresholdKnob.setBounds (d1.removeFromTop (90)); thresholdLabel.setBounds (d1);
+    auto d2 = r2.removeFromLeft (colWidth);
+    rangeKnob.setBounds (d2.removeFromTop (90)); rangeLabel.setBounds (d2);
+    auto d3 = r2.removeFromLeft (colWidth);
+    attackKnob.setBounds (d3.removeFromTop (90)); attackLabel.setBounds (d3);
+    auto d4 = r2.removeFromLeft (colWidth);
+    releaseKnob.setBounds (d4.removeFromTop (90)); releaseLabel.setBounds (d4);
 }
 
 // ---------------------------------------------------------------------------
@@ -217,6 +358,7 @@ ProtoEQPlot::ProtoEQPlot (ProtoEQAudioProcessor& p)
     : audioProcessor (p)
 {
     setOpaque (true);
+    setWantsKeyboardFocus (true); // 接收 Delete/Backspace 删除选中频段
     startTimerHz (30); // 频谱与参数变化以 30Hz 刷新
 }
 
@@ -402,12 +544,28 @@ void ProtoEQPlot::addBandAt (float freq)
     // 已满 10 个频段：忽略
 }
 
+void ProtoEQPlot::resetBand (int slot)
+{
+    // 双击复位：增益回 0、Q 回 1、斜率回 12（频率/类型保持）
+    setRawParam (audioProcessor.apvts, bandParamId (slot, "gain"), 0.0f);
+    setRawParam (audioProcessor.apvts, bandParamId (slot, "q"), 1.0f);
+    setRawParam (audioProcessor.apvts, bandParamId (slot, "slope"), 12.0f);
+    refresh();
+}
+
 void ProtoEQPlot::deleteBand (int slot)
 {
     setRawParam (audioProcessor.apvts, bandParamId (slot, "type"), 0.0f);
     if (selectedSlot == slot)
         deselectBand();
     refresh();
+}
+
+void ProtoEQPlot::setBandQ (int slot, float q)
+{
+    setRawParam (audioProcessor.apvts, bandParamId (slot, "q"), q);
+    rebuildCurve();
+    repaint();
 }
 
 void ProtoEQPlot::positionPopup()
@@ -456,6 +614,7 @@ void ProtoEQPlot::refresh()
         else
         {
             popup->refreshEnabledState();
+            popup->refreshSoloState();
             // 注意：不在此处重新定位弹窗——弹窗内改频率时频点会移动，
             // 弹窗保持原位不动，避免干扰旋钮操作
         }
@@ -466,6 +625,8 @@ void ProtoEQPlot::refresh()
 
 void ProtoEQPlot::mouseDown (const juce::MouseEvent& e)
 {
+    grabKeyboardFocus();
+
     const auto slot = bandAt (e.position);
     if (slot < 0)
     {
@@ -474,7 +635,12 @@ void ProtoEQPlot::mouseDown (const juce::MouseEvent& e)
     }
 
     selectBand (slot);
-    dragSlot = slot; // 单击频点后即可拖动
+    dragSlot = slot;
+    dragStartPos = e.position;
+    dragStartFreq  = readParam (audioProcessor.apvts, bandParamId (slot, "freq"));
+    dragStartGain  = readParam (audioProcessor.apvts, bandParamId (slot, "gain"));
+    dragStartQ     = readParam (audioProcessor.apvts, bandParamId (slot, "q"));
+    dragStartSlope = readParam (audioProcessor.apvts, bandParamId (slot, "slope"));
 }
 
 void ProtoEQPlot::mouseDrag (const juce::MouseEvent& e)
@@ -482,14 +648,44 @@ void ProtoEQPlot::mouseDrag (const juce::MouseEvent& e)
     if (dragSlot < 0)
         return;
 
-    // 水平拖动改频率，垂直拖动改增益（cut 频段增益不适用）
-    const auto freq = jlimit (minFreq, maxFreq(), xToFreq (e.position.x - area.getX()));
+    const auto fine = e.mods.isShiftDown() ? 0.2f : 1.0f;
+    const auto type = (int) readParam (audioProcessor.apvts, bandParamId (dragSlot, "type"));
+
+    // 水平：频率（对数，按拖动比例，Shift 微调）
+    const auto startX = dragStartPos.x - area.getX();
+    const auto curX = e.position.x - area.getX();
+    const auto freq = jlimit (minFreq, maxFreq(),
+        dragStartFreq * std::pow (xToFreq (curX) / xToFreq (startX), fine));
     setRawParam (audioProcessor.apvts, bandParamId (dragSlot, "freq"), freq);
 
-    const auto type = (int) readParam (audioProcessor.apvts, bandParamId (dragSlot, "type"));
-    if (type != (int) proto_eq::BandType::lowCut && type != (int) proto_eq::BandType::highCut)
+    if (e.mods.isAltDown())
     {
-        const auto gain = jlimit (-24.0f, 24.0f, yToDb (e.position.y - area.getY()));
+        // Alt + 垂直：bell 改 Q（对数，满高约 10×）、shelf/cut 改斜率（每 15px 一档）
+        if (type == (int) proto_eq::BandType::bell)
+        {
+            const auto dy = e.position.y - dragStartPos.y;
+            const auto q = jlimit (0.1f, 10.0f,
+                dragStartQ * std::pow (10.0f, -dy / (float) jmax (1, area.getHeight())));
+            setRawParam (audioProcessor.apvts, bandParamId (dragSlot, "q"), q);
+        }
+        else if (type == (int) proto_eq::BandType::lowShelf
+                 || type == (int) proto_eq::BandType::highShelf
+                 || type == (int) proto_eq::BandType::lowCut
+                 || type == (int) proto_eq::BandType::highCut)
+        {
+            const auto dy = e.position.y - dragStartPos.y;
+            const auto steps = (int) std::lround (-dy / 15.0f); // 上拖更陡
+            const auto slope = jlimit (6.0f, 48.0f, dragStartSlope + steps * 6.0f);
+            setRawParam (audioProcessor.apvts, bandParamId (dragSlot, "slope"), slope);
+        }
+    }
+    else if (type != (int) proto_eq::BandType::lowCut && type != (int) proto_eq::BandType::highCut)
+    {
+        // 垂直：增益（cut 频段无增益）
+        const auto startY = dragStartPos.y - area.getY();
+        const auto curY = e.position.y - area.getY();
+        const auto gain = jlimit (-24.0f, 24.0f,
+            dragStartGain + (yToDb (curY) - yToDb (startY)) * fine);
         setRawParam (audioProcessor.apvts, bandParamId (dragSlot, "gain"), gain);
     }
 
@@ -503,16 +699,67 @@ void ProtoEQPlot::mouseUp (const juce::MouseEvent&)
     dragSlot = -1;
 }
 
+void ProtoEQPlot::mouseMove (const juce::MouseEvent& e)
+{
+    hoverSlot = bandAt (e.position); // 读数气泡目标（30Hz 定时器负责重绘）
+}
+
+void ProtoEQPlot::mouseExit (const juce::MouseEvent&)
+{
+    hoverSlot = -1;
+}
+
+void ProtoEQPlot::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    const auto slot = bandAt (e.position);
+    if (slot < 0)
+        return;
+
+    const auto type = (int) readParam (audioProcessor.apvts, bandParamId (slot, "type"));
+    if (type == (int) proto_eq::BandType::bell)
+    {
+        // 滚轮改 Q：每格 ×1.15
+        const auto q = readParam (audioProcessor.apvts, bandParamId (slot, "q"));
+        setBandQ (slot, jlimit (0.1f, 10.0f, q * std::pow (1.15f, wheel.deltaY)));
+    }
+    else if (type == (int) proto_eq::BandType::lowShelf
+             || type == (int) proto_eq::BandType::highShelf
+             || type == (int) proto_eq::BandType::lowCut
+             || type == (int) proto_eq::BandType::highCut)
+    {
+        // 滚轮改斜率：每格 ±6 dB/oct
+        const auto slope = readParam (audioProcessor.apvts, bandParamId (slot, "slope"));
+        const auto step = wheel.deltaY > 0.0f ? 6.0f : -6.0f;
+        setRawParam (audioProcessor.apvts, bandParamId (slot, "slope"),
+                     jlimit (6.0f, 48.0f, slope + step));
+        rebuildCurve();
+        repaint();
+    }
+}
+
 void ProtoEQPlot::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const auto slot = bandAt (e.position);
     if (slot >= 0)
     {
-        deleteBand (slot); // 双击频点删除（Pro-Q 习惯）
+        resetBand (slot); // 双击频点复位（gain=0、Q=1、斜率=12）
         return;
     }
 
     addBandAt (xToFreq (e.position.x - area.getX())); // 双击空白新增
+}
+
+bool ProtoEQPlot::keyPressed (const juce::KeyPress& key)
+{
+    // Delete/Backspace 删除选中频段
+    if (selectedSlot > 0
+        && (key.getKeyCode() == juce::KeyPress::deleteKey
+            || key.getKeyCode() == juce::KeyPress::backspaceKey))
+    {
+        deleteBand (selectedSlot);
+        return true;
+    }
+    return false;
 }
 
 void ProtoEQPlot::timerCallback()
@@ -527,6 +774,7 @@ void ProtoEQPlot::paint (juce::Graphics& g)
     drawSpectrum (g);
     drawCurve (g);
     drawBands (g);
+    drawBandReadout (g);
 
     // 空态提示
     if (bandScreens.empty())
@@ -697,10 +945,13 @@ void ProtoEQPlot::drawCurve (juce::Graphics& g)
 void ProtoEQPlot::drawBands (juce::Graphics& g)
 {
     const auto font = juce::Font (10.0f);
+    const auto soloSlot = audioProcessor.getSoloBand();
 
     for (const auto& b : bandScreens)
     {
         const auto selected = (b.slot == selectedSlot);
+        const auto soloed   = (b.slot == soloSlot);
+        const auto bypassed = readParam (audioProcessor.apvts, bandParamId (b.slot, "bypass")) > 0.5f;
         const auto px = area.getX() + b.x;
         const auto py = area.getY() + b.y;
 
@@ -712,27 +963,96 @@ void ProtoEQPlot::drawBands (juce::Graphics& g)
                                 (float) area.getBottom());
         }
 
-        // 频段编号（圆点上方）
-        g.setColour (axisText);
+        // 频段编号（圆点上方）；旁通频段编号一并淡出
+        g.setColour (axisText.withAlpha (bypassed ? 0.35f : 1.0f));
         g.setFont (font);
         g.drawText (juce::String (b.slot),
                     (int) px - 20, (int) py - 22, 40, 12,
                     juce::Justification::centred);
 
-        // 频点：描边 + 品牌紫填充；选中时放大并加白环
+        // 频点：描边 + 品牌紫填充；选中放大加白环；solo 加绿环；旁通淡出
         const auto radius = selected ? selectedRadius : handleRadius;
         const auto circle = juce::Rectangle<float> (radius * 2.0f, radius * 2.0f)
                                 .withCentre ({ px, py });
-        g.setColour (handleBorder);
+        const auto alpha = bypassed ? 0.35f : 1.0f;
+
+        g.setColour (handleBorder.withAlpha (alpha));
         g.fillEllipse (circle.expanded (selected ? 2.0f : 1.5f));
-        g.setColour (handleFill);
+        g.setColour (handleFill.withAlpha (alpha));
         g.fillEllipse (circle);
-        if (selected)
+        if (soloed)
+        {
+            g.setColour (soloRing);
+            g.drawEllipse (circle.expanded (2.0f), 1.5f);
+        }
+        else if (selected)
         {
             g.setColour (selectedRing);
             g.drawEllipse (circle.expanded (2.0f), 1.5f);
         }
     }
+}
+
+void ProtoEQPlot::drawBandReadout (juce::Graphics& g)
+{
+    const auto infoSlot = dragSlot >= 0 ? dragSlot : hoverSlot;
+    if (infoSlot < 0)
+        return;
+
+    // 频点屏幕位置（仅当频段仍在曲线上时显示）
+    juce::Point<float> pos;
+    bool found = false;
+    for (const auto& b : bandScreens)
+    {
+        if (b.slot == infoSlot)
+        {
+            pos = { b.x, b.y };
+            found = true;
+            break;
+        }
+    }
+    if (! found)
+        return;
+
+    const auto type = (int) readParam (audioProcessor.apvts, bandParamId (infoSlot, "type"));
+    const auto freq = readParam (audioProcessor.apvts, bandParamId (infoSlot, "freq"));
+    const auto gain = readParam (audioProcessor.apvts, bandParamId (infoSlot, "gain"));
+    const auto q = readParam (audioProcessor.apvts, bandParamId (infoSlot, "q"));
+    const auto slope = readParam (audioProcessor.apvts, bandParamId (infoSlot, "slope"));
+    const auto dyn = readParam (audioProcessor.apvts, bandParamId (infoSlot, "dyn")) > 0.5f;
+
+    juce::String text = freqReadout (freq) + "  ";
+    if (type == (int) proto_eq::BandType::bell)
+        text += signedDb (gain) + "  Q " + juce::String (q, 2);
+    else if (type == (int) proto_eq::BandType::lowShelf
+             || type == (int) proto_eq::BandType::highShelf)
+        text += signedDb (gain) + "  " + juce::String ((int) slope) + " dB/oct";
+    else
+        text += juce::String ((int) slope) + " dB/oct";
+
+    if (dyn)
+        text += "  DYN";
+
+    auto font = juce::Font (12.0f, juce::Font::bold);
+    const auto bubbleWidth = juce::GlyphArrangement::getStringWidth (font, text) + 20.0f;
+    const auto bubbleHeight = 22.0f;
+
+    // 气泡出现在频点右上方（靠近右/顶边时翻转到左/下方，钳制在绘图区内）
+    const auto px = area.getX() + pos.x;
+    const auto py = area.getY() + pos.y;
+    auto bx = px + 16.0f;
+    auto by = py - 34.0f;
+    bx = jlimit ((float) area.getX(), (float) area.getRight() - bubbleWidth, bx);
+    by = jlimit ((float) area.getY(), (float) area.getBottom() - bubbleHeight, by);
+
+    const auto bubble = juce::Rectangle<float> (bubbleWidth, bubbleHeight).withPosition (bx, by);
+    g.setColour (popupBg);
+    g.fillRoundedRectangle (bubble, 5.0f);
+    g.setColour (popupBorder);
+    g.drawRoundedRectangle (bubble, 5.0f, 1.0f);
+    g.setColour (titleText);
+    g.setFont (font);
+    g.drawText (text, bubble, juce::Justification::centred);
 }
 
 // ---------------------------------------------------------------------------
@@ -749,7 +1069,7 @@ ProtoEQAudioProcessorEditor::ProtoEQAudioProcessorEditor (ProtoEQAudioProcessor&
     titleLabel.setColour (juce::Label::textColourId, titleText);
     addAndMakeVisible (titleLabel);
 
-    hintLabel.setText ("Double-click to add a band (up to 10)  ·  Click a band to edit  ·  Drag to move",
+    hintLabel.setText ("Double-click empty: add  ·  Double-click band: reset  ·  Wheel/Alt: Q/slope  ·  Delete: remove",
                        juce::dontSendNotification);
     hintLabel.setFont (juce::Font (11.0f));
     hintLabel.setColour (juce::Label::textColourId, labelText);
