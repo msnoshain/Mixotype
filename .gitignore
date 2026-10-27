@@ -1,6 +1,14 @@
 # Build output
 build/
 
+# JUCE vendors its CMake helper scripts under src/ThirdParty/JUCE/extras/Build
+# (juce_add_gui_app and friends live there), and the pattern above has no
+# leading slash, so it matches at every level and would exclude that directory
+# too — a fresh clone then fails to configure with
+# "include could not find requested file: extras/Build/CMake/JUCEModuleSupport.cmake".
+# Re-include it explicitly (see docs/DevelopmentEnvironment.md §7).
+!src/ThirdParty/JUCE/extras/Build/
+
 # IDE
 .vs/
 *.user
