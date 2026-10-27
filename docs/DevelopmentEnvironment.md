@@ -115,14 +115,23 @@ JUCE 作为源码**vendor 进主仓库 git 跟踪**（`src/ThirdParty/JUCE/`，�
 
 **`ProjectManager::exportAudio` 不提供默认实参（GCC 编译要求）**：`ExportOptions` 是含默认成员初始化器的嵌套聚合，GCC（区别于 MSVC）拒绝在包含类内值初始化它（"default member initializer required before the end of its enclosing class"）。全部调用点显式传参（见 src/Audio/AGENTS.md §3.6）；如需省略 `options` 的调用形式，改用重载而非默认实参。
 
+**JUCE `extras/Build` 曾被 `.gitignore` 误忽略（全新 clone 无法配置）**：根 `.gitignore` 的 `build/` 模式**没有前导斜杠**，因此匹配任意层级的 `build` 目录——vendored JUCE 的 CMake 辅助目录 `src/ThirdParty/JUCE/extras/Build/`（`juce_add_gui_app`/`JUCEHelperTargets.cmake` 等都在那里）被一起忽略，从未入库。Windows 开发机上是手工拷贝 JUCE 源码带入的（本地未跟踪文件），所以从未暴露；任何全新 clone 首次配置即报 `include could not find requested file: extras/Build/CMake/JUCEModuleSupport.cmake`（macOS/Linux 复现）。**修补方式**：根 `.gitignore` 增加否定规则 `!src/ThirdParty/JUCE/extras/Build/`（不能改成锚定的 `/build/`——`plugins/build` 等嵌套构建目录仍要靠该模式忽略），并把该目录补入 git 跟踪（与 vendored JUCE 其余部分同源：官方 tag 9.0.0，无本地改动）。
+
+**macOS 平台构建**：实测验证于 Apple Silicon（macOS 15.5 + Xcode Command Line Tools AppleClang 17.0.0 + CMake 4.4.4，生成器 `Unix Makefiles`，87 个编译单元全量 Debug 约 2 分钟）；构建命令与产物见 [Agents.md](Agents.md) §5。macOS 侧观察：
+
+- **JUCE 调试断言可见**：JUCE Debug 构建的 `jassert` 在 macOS 直接打到 stderr（MSVC 下只进调试器输出窗口，所以同类问题在 Windows 上长期不可见）。冒烟时 stderr 出现 `NormalisableRange` 断言 spam，根因是 `ArrangementView::maxZoomSpp()` 的守卫 `zoomFitSpp > 0.0` 无法区分"预布局回退值"（恰等于 `minSamplesPerPixel`）与真实拟合值，导致底部缩放滑块范围退化为 `[1, 1]`、 skew 中点落到范围外（已修：改为 `> minSamplesPerPixel`，恢复 `maxSamplesPerPixel` 回退语义）。
+- **默认 VST3 扫描路径曾只有 Windows 两份**：`getSpecialLocation(globalApplicationsDirectory)`/`userApplicationDataDirectory` 在 macOS 解析为 `/Applications` 与 `~/Library/Application Support`，扫不到任何插件（macOS 首启扫描"0 plugins"）。已补 macOS 标准位置 `~/Library/Audio/Plug-Ins/VST3` 与 `/Library/Audio/Plug-Ins/VST3`（与 JUCE 自家 `juce_audio_processors_headless` 的默认值一致，该模块本工程未链接）。
+- **Waves Shell 在 macOS 扫描期死锁**：本机实测扫描 `WaveShell1-VST3` 时子进程主线程阻塞在 `dlopen`，Waves 的 `MainThreadFriendlyMutex` 后台线程互等主线程，扫描永不返回（14 分钟仍卡住）。只影响扫描子进程，宿主经 5 分钟开屏超时防御正常进入主界面（插件列表为空，扫描结束后缓存仍会被回读）。属第三方插件问题，非本项目缺陷；Windows 上同包可正常扫完（~220s 全量含 WaveShell）。规避：在 Preferences > Plugins 移除该路径，或暂时重命名/移走 Waves shell。
+
 **Linux 平台构建**：实测验证于 WSL2 Ubuntu 22.04（GCC 11.4 + CMake 3.22 + Ninja）；构建命令与依赖见 [Agents.md](Agents.md) §5。项目源码侧的平台守卫：`CrashHandler`（`#ifdef _WIN32`，POSIX 空实现）、`ScanProtector`（`#if defined(_WIN32)` SEH 路径 + POSIX 无保护路径——扫描始终在子进程，插件崩溃只影响子进程，两种平台宿主行为一致）。Linux 下无崩溃报告（POSIX 分支为空实现）与扫描崩溃跳过（子进程死亡，下次扫描重试）。
 
 ## 8. 跨平台构建参考
 
 | 平台 | 命令 |
 |------|------|
-| macOS | `xcode-select --install`; `cmake -B build -G "Xcode"`; `cmake --build build --config Debug` |
-| Linux (Ubuntu/Debian) | 见 [Agents.md](Agents.md) §5（Windows 命令同节） |
+| Windows | 见 [Agents.md](Agents.md) §5 |
+| macOS | 见 [Agents.md](Agents.md) §5（`Unix Makefiles` / `Xcode` 生成器均可） |
+| Linux (Ubuntu/Debian) | 见 [Agents.md](Agents.md) §5 |
 
 ### 8.1 自产插件工程（plugins/，独立 CMake 工程）
 

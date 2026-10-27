@@ -171,6 +171,15 @@ cmake --build ~/mixotype-build-linux
 
 产物：`~/mixotype-build-linux/Mixotype_artefacts/Debug/Mixotype`（ELF，字体/logo 由 POST_BUILD 拷到同目录；WSLg 下 GUI 可直接显示）。
 
+**macOS（实测验证于 Apple Silicon，macOS 15.5 + Xcode CLT AppleClang 17 + CMake 4.4）**：无需额外依赖（CoreAudio/ Cocoa 框架随 SDK 提供；JUCE 模块不需手动装 freetype/ X11）。首次配置前须确认 `src/ThirdParty/JUCE/extras/Build/` 存在（历史上被根 `.gitignore` 的 `build/` 误忽略，见 DevelopmentEnvironment.md §7）：
+
+```bash
+cmake -B build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j $(sysctl -n hw.ncpu)
+```
+
+产物：`build/Mixotype_artefacts/Debug/Mixotype.app`（app bundle，字体/logo/lang 由 POST_BUILD 拷到 `Contents/MacOS/`；RPC 端口 9832 与 Windows 一致）。macOS 上 JUCE 调试断言直接打到 stderr（MSVC 下只进调试器输出窗口），冒烟时应留意 stderr 噪音。
+
 完整工具链信息（VS 版本/CMake 参数/JUCE 模块/编译定义/已知环境问题）见 [DevelopmentEnvironment.md](DevelopmentEnvironment.md)。
 
 ## 6. 核心约束（红线）
