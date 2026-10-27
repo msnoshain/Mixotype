@@ -139,7 +139,9 @@ public:
     double getSamplesPerPixel() const { return samplesPerPixel; }
     // The zoom ceiling in samples per pixel — the strip slider's 100%
     // position: the project-fit value once computed, the fixed fallback
-    // before the first layout.
+    // before the first layout (the pre-layout value written into zoomFitSpp
+    // equals the minimum, so it is never mistaken for a real fit — see
+    // maxZoomSpp below).
     double getMaxZoomSpp() const { return maxZoomSpp(); }
     // Zoom limits (samples per pixel); the strip slider uses the same range.
     // Minimum = sample-level zoom (1 sample per pixel, slider at 0); the
@@ -676,8 +678,15 @@ private:
     void updateScrollbars();
     // The zoom ceiling in samples per pixel — the slider's 100% position:
     // the project-fit value once computed, the fixed fallback before the
-    // first layout.
-    double maxZoomSpp() const { return zoomFitSpp > 0.0 ? zoomFitSpp : maxSamplesPerPixel; }
+    // first layout. The pre-layout fallback stored in zoomFitSpp is
+    // minSamplesPerPixel itself (see updateScrollbars / zoomToFit), so it can
+    // only be told apart from a real fit by exceeding the minimum: comparing
+    // against 0 would hand the slider a degenerate [min, min] range (and a
+    // midpoint below its start), which trips NormalisableRange's invariants.
+    double maxZoomSpp() const
+    {
+        return zoomFitSpp > minSamplesPerPixel ? zoomFitSpp : maxSamplesPerPixel;
+    }
     // Writes a scrollbar position through the bar (which clamps to its range)
     // and reads the clamped value back into the member.
     void setHScroll(double start);
