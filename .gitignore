@@ -13,5 +13,8 @@ build/
 .vs/
 *.user
 
+# macOS Finder metadata
+.DS_Store
+
 # Personal agent workflow (local only)
 .dsh/
