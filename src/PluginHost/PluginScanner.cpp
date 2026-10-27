@@ -26,10 +26,23 @@ juce::StringArray PluginScanner::getDefaultScanPaths()
     // Windows / macOS standard VST3 locations (the only format this app
     // registers, so the scan paths are not per-format).
     juce::StringArray paths;
+
+#if JUCE_MAC
+    // macOS keeps VST3 bundles under the user's Library and the system
+    // Library, not under Program Files / Application Support: the Windows
+    // paths below resolve to /Applications and ~/Library/Application Support
+    // on macOS and would scan nothing. These are the locations the VST3 host
+    // defaults use as well (juce_audio_processors_headless, which this app
+    // does not link, is where JUCE keeps them).
+    paths.add(juce::File::getSpecialLocation(juce::File::userHomeDirectory)
+                  .getChildFile("Library/Audio/Plug-Ins/VST3").getFullPathName());
+    paths.add("/Library/Audio/Plug-Ins/VST3");
+#else
     paths.add(juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory)
                   .getChildFile("Common Files/VST3").getFullPathName());
     paths.add(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                   .getChildFile("VST3").getFullPathName());
+#endif
 
     // First-party plugins (see plugins/AGENTS.md §3.1): <exe>/plugins is a
     // default scan path — always scanned and not removable in Preferences
